@@ -28,7 +28,7 @@ spring:
   
   jpa:
     hibernate:
-      ddl-auto: none
+      ddl-auto: validate
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
@@ -47,7 +47,7 @@ spring:
     locations: classpath:db/migration
     default-schema: core
     create-schemas: true
-    # Auto repair checksums khi file migration thay đổi (chỉ dùng dev)
+    # Giữ false để tương thích DB hiện có từng chỉnh sửa V11/V36/V51/V57/V58/V59; vẫn bật ddl-auto=validate
     validate-on-migrate: false
   
   mail:
@@ -118,7 +118,7 @@ logging:
     org.flywaydb: DEBUG
     org.springframework.boot.autoconfigure: DEBUG
   pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level [req=%X{requestId:-} corr=%X{correlationId:-}] %logger{36} - %msg%n"
 
 app:
   name: ${APP_NAME:Finance Management}
@@ -137,9 +137,9 @@ app:
     lockout-duration-minutes: 15
   
   admin:
-    username: ${SUPER_ADMIN_USER:admin}
-    email: ${SUPER_ADMIN_EMAIL:admin@finance.com}
-    password: ${SUPER_ADMIN_PASSWORD:admin123}
+    username: ${SUPER_ADMIN_USER:}
+    email: ${SUPER_ADMIN_EMAIL:}
+    password: ${SUPER_ADMIN_PASSWORD:}
 
   ai:
     ocr-service-url: ${OCR_SERVICE_URL:http://ocr-service:8000}
@@ -149,9 +149,36 @@ app:
     service-secret: ${FINAI_SERVICE_SECRET:dev-only-finai-service-secret-change-me}
     internal-secret: ${FINAI_INTERNAL_SECRET:dev-only-finai-internal-secret-change-me}
     action-ttl-minutes: ${FINAI_ACTION_TTL_MINUTES:15}
+    connect-timeout-ms: ${FINAI_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${FINAI_READ_TIMEOUT_MS:70000}
+
+  analytics:
+    connect-timeout-ms: ${AI_ANALYTICS_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${AI_ANALYTICS_READ_TIMEOUT_MS:35000}
 
   attachments:
     url-ttl-seconds: ${ATTACHMENT_URL_TTL_SECONDS:300}
+
+  monitoring:
+    telemetry-enabled: ${MONITOR_TELEMETRY_ENABLED:true}
+    finai-url: ${MONITOR_FINAI_URL:}
+    ocr-url: ${MONITOR_OCR_URL:}
+    ocr-enabled: ${MONITOR_OCR_ENABLED:true}
+    minio-url: ${MONITOR_MINIO_URL:}
+    nginx-url: ${MONITOR_NGINX_URL:}
+    frontend-url: ${MONITOR_FRONTEND_URL:}
+  audit:
+    hmac-secret: ${AUDIT_HMAC_SECRET:${JWT_SECRET:dev-only-audit-hmac-secret-change-me}}
+    viewer:
+      password: ${SYSTEM_AUDIT_VIEW_PASSWORD:}
+      token-ttl-seconds: ${SYSTEM_AUDIT_TOKEN_TTL_SECONDS:600}
+    retention:
+      enabled: ${AUDIT_RETENTION_ENABLED:false}
+      dry-run: ${AUDIT_RETENTION_DRY_RUN:true}
+      operational-days: ${AUDIT_RETENTION_OPERATIONAL_DAYS:90}
+      security-days: ${AUDIT_RETENTION_SECURITY_DAYS:365}
+      financial-days: ${AUDIT_RETENTION_FINANCIAL_DAYS:365}
+      batch-size: ${AUDIT_RETENTION_BATCH_SIZE:500}
 
   oauth2:
     google:

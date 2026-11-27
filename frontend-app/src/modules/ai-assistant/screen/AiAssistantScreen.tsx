@@ -19,11 +19,15 @@ import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { authStorage } from '../../auth/api/authApi';
 import {
   finAiAgentApi,
+  FinAiHttpError,
   FinAiActionResponse,
   FinAiConversationSummary,
+  type FinAiClarification,
+  type FinAiSelection,
 } from '../api/finAiAgentApi';
 import { finAiSyncEmitter } from '../api/finAiSyncEmitter';
 import { FinAiActionCard } from '../components/FinAiActionCard';
+import { FinAiChoices } from '../components/FinAiChoices';
 import { useAppTheme } from '../../../context/ThemeContext';
 
 const finAiAvatarImg = require('../../../assets/finai-avatar.png');
@@ -34,6 +38,7 @@ interface DisplayMessage {
   author: 'user' | 'assistant';
   text: string;
   actions?: FinAiActionResponse[];
+  clarification?: FinAiClarification | null;
 }
 
 type Props = {
@@ -110,6 +115,7 @@ export function AiAssistantScreen({ onBack }: Props) {
   const [inputQuery, setInputQuery] = useState('');
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isTakingLong, setIsTakingLong] = useState(false);
   const [currentConversationId, setCurrentConversationId] = useState<string | undefined>(undefined);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
 
@@ -120,6 +126,10 @@ export function AiAssistantScreen({ onBack }: Props) {
 
   // Theo dõi trạng thái bàn phím để loại bỏ phần hở đệm đáy trên iOS
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const requestAbortRef = useRef<AbortController | null>(null);
+  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isSendingRef = useRef(false);
+  const retryKeyRef = useRef<{ prompt: string; key: string } | null>(null);
 
   useEffect(() => {
     const showSub = Keyboard.addListener(
@@ -133,6 +143,8 @@ export function AiAssistantScreen({ onBack }: Props) {
     return () => {
       showSub.remove();
       hideSub.remove();
+      requestAbortRef.current?.abort();
+      if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
     };
   }, []);
 
@@ -163,6 +175,8 @@ export function AiAssistantScreen({ onBack }: Props) {
 
   // Chọn 1 conversation cũ để tiếp tục trò chuyện
   const handleSelectConversation = async (conv: FinAiConversationSummary) => {
+    if (isSendingRef.current) return;
+    retryKeyRef.current = null;
     setCurrentConversationId(conv.conversationId);
     setIsHistoryModalVisible(false);
     setIsLoading(true);
@@ -185,6 +199,7 @@ export function AiAssistantScreen({ onBack }: Props) {
           author: m.author,
           text: m.text,
           actions: msgActions && msgActions.length > 0 ? msgActions : undefined,
+          clarification: m.clarification,
         };
       });
 
@@ -198,6 +213,8 @@ export function AiAssistantScreen({ onBack }: Props) {
 
   // Bắt đầu cuộc trò chuyện mới
   const handleNewChat = () => {
+    if (isSendingRef.current) return;
+    retryKeyRef.current = null;
     setCurrentConversationId(undefined);
     setMessages([]);
     setIsHistoryModalVisible(false);
@@ -325,9 +342,14 @@ export function AiAssistantScreen({ onBack }: Props) {
   };
 
   // Gửi tin nhắn đến FinAI Agent
-  const handleSend = async (customText?: string) => {
+  const handleCancelWait = () => {
+    requestAbortRef.current?.abort();
+  };
+
+  const handleSend = async (customText?: string, selection?: FinAiSelection) => {
     const textToSend = (customText || inputQuery).trim();
-    if (!textToSend || isLoading) return;
+    if (!textToSend || isLoading || isSendingRef.current) return;
+    isSendingRef.current = true;
 
     setInputQuery('');
 
@@ -339,10 +361,20 @@ export function AiAssistantScreen({ onBack }: Props) {
     };
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
+    setIsTakingLong(false);
+    const controller = new AbortController();
+    const retryTag = selection ? JSON.stringify(selection) : textToSend;
+    const idempotencyKey = retryKeyRef.current?.prompt === retryTag
+      ? retryKeyRef.current.key
+      : `finai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    retryKeyRef.current = { prompt: retryTag, key: idempotencyKey };
+    requestAbortRef.current = controller;
+    slowTimerRef.current = setTimeout(() => setIsTakingLong(true), 10000);
     scrollToBottom();
 
     try {
-      const res = await finAiAgentApi.sendMessage(textToSend, currentConversationId);
+      const res = await finAiAgentApi.sendMessage(textToSend, currentConversationId, controller.signal, idempotencyKey, selection);
+      retryKeyRef.current = null;
       if (res.conversationId) {
         setCurrentConversationId(res.conversationId);
       }
@@ -352,43 +384,32 @@ export function AiAssistantScreen({ onBack }: Props) {
         author: 'assistant',
         text: res.message || 'Tôi đã xử lý yêu cầu của bạn.',
         actions: res.actions && res.actions.length > 0 ? res.actions : undefined,
+        clarification: res.clarification,
       };
       setMessages((prev) => [...prev, aiMsg]);
-    } catch (err: any) {
-      // Timeout recovery: thử kiểm tra conversation xem server đã lưu chưa
-      let recovered = false;
-      if (currentConversationId) {
-        try {
-          const detail = await finAiAgentApi.getConversation(currentConversationId);
-          if (detail.messages && detail.messages.length > messages.length) {
-            const lastMsg = detail.messages[detail.messages.length - 1];
-            if (lastMsg.author === 'assistant') {
-              const recoveredAiMsg: DisplayMessage = {
-                id: lastMsg.id || `ai-${Date.now()}`,
-                author: 'assistant',
-                text: lastMsg.text,
-                actions: detail.actions || [],
-              };
-              setMessages((prev) => [...prev, recoveredAiMsg]);
-              recovered = true;
-            }
-          }
-        } catch {
-          // recovery failed
-        }
+    } catch (error: unknown) {
+      if (error instanceof FinAiHttpError && error.errorCode === 'REQUEST_CANCELLED') {
+        setMessages((prev) => prev.filter((item) => item.id !== userMsg.id));
+        if (!selection) setInputQuery((draft) => draft || textToSend);
+        return;
       }
-
-      if (!recovered) {
-        const errorMsg: DisplayMessage = {
-          id: `err-${Date.now()}`,
-          author: 'assistant',
-          text:
-            err?.message ||
-            'Xin lỗi bạn, kết nối tới máy chủ FinAI đang gặp gián đoạn. Vui lòng kiểm tra lại mạng hoặc thử lại sau giây lát!',
-        };
-        setMessages((prev) => [...prev, errorMsg]);
+      if (error instanceof FinAiHttpError && error.errorCode === 'AI_DRAFT_STALE') {
+        setMessages((prev) => prev.map((item) => ({ ...item, clarification: null })));
       }
+      const isBusinessNotice = error instanceof FinAiHttpError && (error.errorCode === 'BUSINESS_CONFLICT' || error.errorCode === 'INVALID_REQUEST');
+      if (isBusinessNotice) {
+        retryKeyRef.current = null;
+      }
+      const text = error instanceof FinAiHttpError
+        ? [error.message, !isBusinessNotice && error.requestId && `Mã yêu cầu: ${error.requestId}`].filter(Boolean).join(' ')
+        : 'FinAI đang tạm gián đoạn. Vui lòng thử lại sau.';
+      setMessages((prev) => [...prev, { id: `err-${Date.now()}`, author: 'assistant', text }]);
     } finally {
+      if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
+      slowTimerRef.current = null;
+      requestAbortRef.current = null;
+      isSendingRef.current = false;
+      setIsTakingLong(false);
       setIsLoading(false);
       scrollToBottom();
     }
@@ -564,6 +585,11 @@ export function AiAssistantScreen({ onBack }: Props) {
                 >
                   {renderFormattedText(m.text)}
                 </Text>
+                {m.clarification && (
+                  <FinAiChoices key={m.clarification.draftId} clarification={m.clarification}
+                    disabled={isLoading || messages.filter((item) => !item.id.startsWith('err-')).at(-1)?.id !== m.id}
+                    onSelect={handleSend} />
+                )}
 
                 {/* Render Action Proposal Cards if any */}
                 {m.actions && m.actions.length > 0 && (
@@ -585,7 +611,7 @@ export function AiAssistantScreen({ onBack }: Props) {
         })}
 
         {/* Loading Indicator khi AI đang suy nghĩ */}
-        {isLoading && (
+        {isLoading && requestAbortRef.current && (
           <View style={[styles.messageRow, styles.messageRowAi]}>
             <View
               style={[
@@ -604,8 +630,8 @@ export function AiAssistantScreen({ onBack }: Props) {
               ]}
             >
               <ActivityIndicator size="small" color={isDark ? themeColors.accentGreen : '#059669'} />
-              <Text style={[styles.typingText, isDark && { color: themeColors.accentGreen }]}>
-                FinAI đang xử lý yêu cầu của bạn...
+              <Text accessibilityLiveRegion="polite" style={[styles.typingText, isDark && { color: themeColors.accentGreen }]}>
+                {isTakingLong ? 'FinAI vẫn đang xử lý yêu cầu của bạn...' : 'FinAI đang suy nghĩ...'}
               </Text>
             </View>
           </View>
@@ -634,25 +660,38 @@ export function AiAssistantScreen({ onBack }: Props) {
             style={[styles.composerInput, isDark && { color: themeColors.textPrimary }]}
             multiline
             maxLength={500}
-            editable={!isLoading}
           />
-          <Pressable
-            onPress={() => handleSend()}
-            disabled={!inputQuery.trim() || isLoading}
-            style={({ pressed }) => [
-              styles.sendBtn,
-              inputQuery.trim() && !isLoading ? styles.sendBtnActive : styles.sendBtnDisabled,
-              inputQuery.trim() && !isLoading && isDark && { backgroundColor: themeColors.accentGreen },
-              !inputQuery.trim() && isDark && { backgroundColor: themeColors.surfaceSubtle },
-              pressed && styles.pressed,
-            ]}
-          >
-            {isLoading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
+          {isLoading && requestAbortRef.current ? (
+            <Pressable
+              onPress={handleCancelWait}
+              accessibilityRole="button"
+              accessibilityLabel="Dừng phản hồi FinAI"
+              style={({ pressed }) => [
+                styles.sendBtn,
+                styles.stopBtn,
+                isDark && styles.stopBtnDark,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={[styles.stopSquare, isDark && styles.stopSquareDark]} />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => handleSend()}
+              disabled={!inputQuery.trim() || isLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Gửi tin nhắn"
+              style={({ pressed }) => [
+                styles.sendBtn,
+                inputQuery.trim() && !isLoading ? styles.sendBtnActive : styles.sendBtnDisabled,
+                inputQuery.trim() && !isLoading && isDark && { backgroundColor: themeColors.accentGreen },
+                !inputQuery.trim() && isDark && { backgroundColor: themeColors.surfaceSubtle },
+                pressed && styles.pressed,
+              ]}
+            >
               <Text style={styles.sendIcon}>↑</Text>
-            )}
-          </Pressable>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -1016,6 +1055,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#059669',
     fontStyle: 'italic',
+    flexShrink: 1,
+  },
+  cancelWaitBtn: {
+    borderWidth: 1,
+    borderColor: '#94A3B8',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  cancelWaitText: {
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '600',
   },
   composerContainer: {
     backgroundColor: '#FFFFFF',
@@ -1054,6 +1106,21 @@ const styles = StyleSheet.create({
   },
   sendBtnDisabled: {
     backgroundColor: '#CBD5E1',
+  },
+  stopBtn: {
+    backgroundColor: '#0F172A',
+  },
+  stopBtnDark: {
+    backgroundColor: '#F1F5F9',
+  },
+  stopSquare: {
+    width: 11,
+    height: 11,
+    borderRadius: 2.5,
+    backgroundColor: '#FFFFFF',
+  },
+  stopSquareDark: {
+    backgroundColor: '#0F172A',
   },
   sendIcon: {
     color: '#FFFFFF',

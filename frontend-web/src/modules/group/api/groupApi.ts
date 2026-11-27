@@ -1,4 +1,6 @@
 import { api } from '../../core/api/api';
+import { getStoredUser } from '../../auth/api/authApi';
+import { compressImageForUpload } from '../../core/utils/imageCompress';
 
 export type GroupType = 'FAMILY' | 'ROOMMATE' | 'TRAVEL' | 'PROJECT' | 'COUPLE' | 'OTHER';
 export type MemberRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER' | 'CHILD';
@@ -233,6 +235,7 @@ export interface CreateExpenseRequest {
 }
 
 export interface CreateSettlementRequest {
+  fromUserId?: string;
   payeeId: string;
   sourceAccountId: string;
   amount: number;
@@ -621,6 +624,7 @@ export const groupApi = {
 
   async createSettlement(groupId: string, req: CreateSettlementRequest): Promise<SettlementResponse> {
     const res = await api.post(`/groups/${groupId}/settlements`, {
+      fromUserId: req.fromUserId || getStoredUser()?.id,
       toUserId: req.payeeId,
       sourceAccountId: req.sourceAccountId,
       amount: req.amount,
@@ -765,8 +769,13 @@ export const groupApi = {
   },
 
   async uploadChildWalletAvatar(groupId: string, file: File): Promise<string> {
+    const compressedFile = await compressImageForUpload(file, {
+      maxDimension: 512,
+      quality: 0.82,
+      skipIfSmallerThanBytes: 80 * 1024,
+    });
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', compressedFile);
     const res = await api.post(`/groups/${groupId}/child-wallets/avatar`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
@@ -776,8 +785,13 @@ export const groupApi = {
   },
 
   async uploadMessageAttachment(groupId: string, file: File): Promise<MessageAttachmentItem> {
+    const compressedFile = await compressImageForUpload(file, {
+      maxDimension: 1600,
+      quality: 0.82,
+      skipIfSmallerThanBytes: 200 * 1024,
+    });
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', compressedFile);
     const res = await api.post(`/groups/${groupId}/messages/upload`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',

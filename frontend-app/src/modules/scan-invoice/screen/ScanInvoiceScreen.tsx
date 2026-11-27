@@ -442,8 +442,15 @@ export function ScanInvoiceScreen({
       const combinedAccounts = [...accs, ...groupFundAccounts];
 
       if (cats.length > 0) {
-        setCategories(cats);
-        const foodCat = cats.find((c) => c.name.toLowerCase().includes('ăn uống')) || cats[0];
+        const seenNames = new Set<string>();
+        const uniqueCats = cats.filter((c) => {
+          const key = (c.name || '').trim().toLowerCase();
+          if (!key || seenNames.has(key)) return false;
+          seenNames.add(key);
+          return true;
+        });
+        setCategories(uniqueCats);
+        const foodCat = uniqueCats.find((c) => c.name.toLowerCase().includes('ăn uống')) || uniqueCats[0];
         setSelectedCategoryId(foodCat.id);
       }
 
@@ -530,7 +537,8 @@ export function ScanInvoiceScreen({
         };
         Alert.alert(
           'Không thể xử lý hóa đơn',
-          result.rejectReason || rejectMessages[result.kind] || 'Vui lòng thử lại với ảnh khác rõ nét hơn.'
+          result.rejectReason || rejectMessages[result.kind] || 'Vui lòng thử lại với ảnh khác rõ nét hơn.',
+          [{ text: 'Chụp lại', onPress: () => setPreviewUri(null) }]
         );
         return;
       }
@@ -544,7 +552,8 @@ export function ScanInvoiceScreen({
     } catch (err: any) {
       Alert.alert(
         'Không thể quét hóa đơn',
-        err?.message || 'Ảnh không hợp lệ hoặc không thể kết nối máy chủ OCR. Vui lòng thử lại.'
+        err?.message || 'Ảnh không hợp lệ hoặc không thể kết nối máy chủ OCR. Vui lòng thử lại.',
+        [{ text: 'Chụp lại', onPress: () => setPreviewUri(null) }]
       );
     } finally {
       setScanning(false);
@@ -657,8 +666,16 @@ export function ScanInvoiceScreen({
     }
   };
 
+  const isCurrentReceiptPaid = Boolean(
+    currentReceipt && (currentReceipt.transactionId || currentReceipt.kind === 'paid')
+  );
+
   // Lưu giao dịch từ kết quả quét OCR
   const handleCreateTransaction = async () => {
+    if (isCurrentReceiptPaid) {
+      Alert.alert('Chỉ xem', 'Hóa đơn này đã được tạo giao dịch trước đó.');
+      return;
+    }
     const cleanAmount = parseInt(amountStr.replace(/\D/g, ''), 10) || 0;
     if (cleanAmount <= 0) {
       Alert.alert('Số tiền chưa hợp lệ', 'Vui lòng kiểm tra lại số tiền trên hóa đơn.');
@@ -856,7 +873,9 @@ export function ScanInvoiceScreen({
         {/* Khung ngắm Camera thật trực tiếp (kéo dài xuống gần 3 nút dưới cùng) */}
         <View style={styles.cameraBody}>
           <View style={[styles.cameraViewportCard, isDark && { borderColor: themeColors.cardBorder, borderWidth: 1 }]}>
-            {cameraPermission?.granted && !cameraMountError ? (
+            {previewUri ? (
+              <Image source={{ uri: previewUri }} style={styles.cameraPreviewImage} resizeMode="contain" />
+            ) : cameraPermission?.granted && !cameraMountError ? (
               <CameraView
                 key={`live-cam-${facing}`}
                 ref={cameraRef}
@@ -869,8 +888,6 @@ export function ScanInvoiceScreen({
                 onCameraReady={() => setCameraReady(true)}
                 onMountError={() => setCameraMountError(true)}
               />
-            ) : previewUri ? (
-              <Image source={{ uri: previewUri }} style={styles.cameraPreviewImage} resizeMode="cover" />
             ) : (
               <View style={styles.permissionFallbackBox}>
                 <RealisticReceiptPaper />
@@ -1051,10 +1068,14 @@ export function ScanInvoiceScreen({
               ) : (
                 <>
                   <View style={styles.fieldLabelLeft}>
-                    <Calendar size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                    <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                      <Calendar size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                    </View>
                     <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Thời gian</Text>
                   </View>
-                  <Text style={[styles.fieldValueStrong, isDark && { color: themeColors.textPrimary }]}>{formatDisplayDateTime(dateStr, timeStr)}</Text>
+                  <View style={[styles.fieldValuePill, isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder }]}>
+                    <Text style={[styles.fieldValueStrong, isDark && { color: themeColors.textPrimary }]}>{formatDisplayDateTime(dateStr, timeStr)}</Text>
+                  </View>
                 </>
               )}
             </View>
@@ -1062,7 +1083,9 @@ export function ScanInvoiceScreen({
             {/* Dòng 2: Cửa hàng */}
             <View style={[styles.extractedFieldRow, isDark && { borderBottomColor: themeColors.cardBorder }]}>
               <View style={styles.fieldLabelLeft}>
-                <Store size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                  <Store size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                </View>
                 <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Cửa hàng</Text>
               </View>
               {isEditingResult ? (
@@ -1074,23 +1097,28 @@ export function ScanInvoiceScreen({
                   style={[styles.inlineTextInput, isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder, color: themeColors.textPrimary }]}
                 />
               ) : (
-                <Text style={[styles.fieldValueStrong, isDark && { color: themeColors.textPrimary }]}>{merchant}</Text>
+                <View style={[styles.fieldValuePill, isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder }]}>
+                  <Text style={[styles.fieldValueStrong, isDark && { color: themeColors.textPrimary }]}>{merchant}</Text>
+                </View>
               )}
             </View>
 
             {/* Dòng 3: Danh mục (Dropdown pill) */}
             <View style={[styles.extractedFieldRow, isDark && { borderBottomColor: themeColors.cardBorder }]}>
               <View style={styles.fieldLabelLeft}>
-                <Tag size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                  <Tag size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                </View>
                 <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Danh mục</Text>
               </View>
 
               <Pressable
-                onPress={() => setCategoryPickerVisible(true)}
+                onPress={() => !isCurrentReceiptPaid && setCategoryPickerVisible(true)}
+                disabled={isCurrentReceiptPaid}
                 style={({ pressed }) => [
                   styles.categorySelectPill,
                   isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder },
-                  pressed && styles.pressed,
+                  !isCurrentReceiptPaid && pressed && styles.pressed,
                 ]}
               >
                 <View style={styles.categorySelectLeft}>
@@ -1101,18 +1129,27 @@ export function ScanInvoiceScreen({
                       selectedCategoryObj.name
                     )}
                     size={15}
-                    color={isDark ? themeColors.accentGreen : '#15803D'}
+                    color={isDark ? '#F87171' : '#DC2626'}
                   />
                   <Text style={[styles.categorySelectText, isDark && { color: themeColors.textPrimary }]}>{selectedCategoryObj.name}</Text>
                 </View>
-                <ChevronDown size={16} color={isDark ? themeColors.textSecondary : '#334155'} strokeWidth={2.2} />
+                {!isCurrentReceiptPaid && (
+                  <ChevronDown
+                    size={16}
+                    color={isDark ? themeColors.textSecondary : '#334155'}
+                    strokeWidth={2.2}
+                    style={{ position: 'absolute', right: 10 }}
+                  />
+                )}
               </Pressable>
             </View>
 
             {/* Dòng 4: Số tiền (Nền xanh nhạt nổi bật) */}
             <View style={[styles.extractedFieldRow, isDark && { borderBottomColor: themeColors.cardBorder }]}>
               <View style={styles.fieldLabelLeft}>
-                <CircleDollarSign size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                  <CircleDollarSign size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                </View>
                 <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Số tiền</Text>
               </View>
 
@@ -1130,7 +1167,8 @@ export function ScanInvoiceScreen({
                 />
               ) : (
                 <Pressable
-                  onPress={() => setIsEditingResult(true)}
+                  onPress={() => !isCurrentReceiptPaid && setIsEditingResult(true)}
+                  disabled={isCurrentReceiptPaid}
                   style={[styles.amountHighlightBadge, isDark && { backgroundColor: '#064E3B' }]}
                 >
                   <Text style={[styles.amountHighlightText, isDark && { color: '#A7F3D0' }]}>{formatVND(amountStr)}</Text>
@@ -1142,37 +1180,50 @@ export function ScanInvoiceScreen({
             {accounts.length > 0 && (
               <View style={[styles.extractedFieldRow, isDark && { borderBottomColor: themeColors.cardBorder }]}>
                 <View style={styles.fieldLabelLeft}>
-                  <Wallet size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                  <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                    <Wallet size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                  </View>
                   <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Tài khoản</Text>
                 </View>
 
                 <Pressable
-                  onPress={() => setAccountPickerVisible(true)}
+                  onPress={() => !isCurrentReceiptPaid && setAccountPickerVisible(true)}
+                  disabled={isCurrentReceiptPaid}
                   style={({ pressed }) => [
                     styles.categorySelectPill,
                     isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder },
-                    pressed && styles.pressed,
+                    !isCurrentReceiptPaid && pressed && styles.pressed,
                   ]}
                 >
                   <Text style={[styles.categorySelectText, isDark && { color: themeColors.textPrimary }]} numberOfLines={1}>
                     {selectedAccountObj?.name || 'Chọn ví'}
                   </Text>
-                  <ChevronDown size={15} color={isDark ? themeColors.textSecondary : '#334155'} strokeWidth={2.2} />
+                  {!isCurrentReceiptPaid && (
+                    <ChevronDown
+                      size={15}
+                      color={isDark ? themeColors.textSecondary : '#334155'}
+                      strokeWidth={2.2}
+                      style={{ position: 'absolute', right: 10 }}
+                    />
+                  )}
                 </Pressable>
               </View>
             )}
 
             {/* Dòng 5: Ghi chú */}
             <View style={[styles.extractedFieldRow, { alignItems: 'flex-start', borderBottomWidth: 0 }]}>
-              <View style={[styles.fieldLabelLeft, { marginTop: 10 }]}>
-                <FileText size={18} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+              <View style={[styles.fieldLabelLeft, { marginTop: 8 }]}>
+                <View style={[styles.fieldIconBox, isDark && { backgroundColor: '#064E3B' }]}>
+                  <FileText size={16} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={2.1} />
+                </View>
                 <Text style={[styles.fieldLabelText, isDark && { color: themeColors.textSecondary }]}>Ghi chú</Text>
               </View>
 
               <TextInput
                 value={note}
                 onChangeText={setNote}
-                placeholder="Nhập ghi chú..."
+                editable={!isCurrentReceiptPaid}
+                placeholder={isCurrentReceiptPaid ? 'Không có ghi chú' : 'Nhập ghi chú...'}
                 placeholderTextColor={isDark ? themeColors.textSecondary : '#94A3B8'}
                 multiline
                 style={[
@@ -1183,66 +1234,70 @@ export function ScanInvoiceScreen({
             </View>
           </View>
 
-          {/* 3. Cụm nút hành động dưới cùng: [✓ Tạo giao dịch] và [✏️ Chỉnh sửa] | [🗑️ Hủy] */}
-          <Pressable
-            onPress={handleCreateTransaction}
-            disabled={submitting}
-            style={({ pressed }) => [
-              styles.primaryGreenPillBtn,
-              pressed && styles.pressed,
-              submitting && { opacity: 0.7 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Tạo giao dịch"
-          >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <Check size={20} color="#FFFFFF" strokeWidth={2.8} />
-                <Text style={styles.primaryGreenPillText}>Tạo giao dịch</Text>
-              </>
-            )}
-          </Pressable>
+          {/* 3. Cụm nút hành động dưới cùng: ẩn hoàn toàn nếu hóa đơn đã tạo giao dịch (chỉ xem) */}
+          {!isCurrentReceiptPaid && (
+            <>
+              <Pressable
+                onPress={handleCreateTransaction}
+                disabled={submitting}
+                style={({ pressed }) => [
+                  styles.primaryGreenPillBtn,
+                  pressed && styles.pressed,
+                  submitting && { opacity: 0.7 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Tạo giao dịch"
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Check size={20} color="#FFFFFF" strokeWidth={2.8} />
+                    <Text style={styles.primaryGreenPillText}>Tạo giao dịch</Text>
+                  </>
+                )}
+              </Pressable>
 
-          <View style={styles.resultSecondaryBtnsRow}>
-            <Pressable
-              onPress={() => setIsEditingResult((prev) => !prev)}
-              style={({ pressed }) => [
-                styles.outlineActionBtn,
-                isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
-                isEditingResult && styles.outlineActionBtnActive,
-                isEditingResult && isDark && { backgroundColor: '#064E3B', borderColor: themeColors.accentGreen },
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Chỉnh sửa"
-            >
-              <Pencil size={16} color={isDark ? themeColors.accentGreen : '#065F46'} strokeWidth={2.2} />
-              <Text style={[styles.outlineActionBtnText, isDark && { color: themeColors.accentGreen }]}>
-                {isEditingResult ? 'Xong' : 'Chỉnh sửa'}
-              </Text>
-            </Pressable>
+              <View style={styles.resultSecondaryBtnsRow}>
+                <Pressable
+                  onPress={() => setIsEditingResult((prev) => !prev)}
+                  style={({ pressed }) => [
+                    styles.outlineActionBtn,
+                    isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
+                    isEditingResult && styles.outlineActionBtnActive,
+                    isEditingResult && isDark && { backgroundColor: '#064E3B', borderColor: themeColors.accentGreen },
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Chỉnh sửa"
+                >
+                  <Pencil size={16} color={isDark ? themeColors.accentGreen : '#065F46'} strokeWidth={2.2} />
+                  <Text style={[styles.outlineActionBtnText, isDark && { color: themeColors.accentGreen }]}>
+                    {isEditingResult ? 'Xong' : 'Chỉnh sửa'}
+                  </Text>
+                </Pressable>
 
-            <Pressable
-              onPress={() => {
-                setPreviewUri(null);
-                setCurrentReceipt(null);
-                setIsEditingResult(false);
-                setStep('HOME');
-              }}
-              style={({ pressed }) => [
-                styles.outlineActionBtn,
-                isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Hủy"
-            >
-              <Trash2 size={16} color={isDark ? '#F87171' : '#065F46'} strokeWidth={2.2} />
-              <Text style={[styles.outlineActionBtnText, isDark && { color: '#F87171' }]}>Hủy</Text>
-            </Pressable>
-          </View>
+                <Pressable
+                  onPress={() => {
+                    setPreviewUri(null);
+                    setCurrentReceipt(null);
+                    setIsEditingResult(false);
+                    setStep('HOME');
+                  }}
+                  style={({ pressed }) => [
+                    styles.outlineActionBtn,
+                    isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hủy"
+                >
+                  <Trash2 size={16} color={isDark ? '#F87171' : '#065F46'} strokeWidth={2.2} />
+                  <Text style={[styles.outlineActionBtnText, isDark && { color: '#F87171' }]}>Hủy</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </ScrollView>
 
         {/* Modal chọn Danh mục */}
@@ -1266,7 +1321,7 @@ export function ScanInvoiceScreen({
                       { id: 'c5', name: 'Sức khỏe', kind: 'EXPENSE' as const, icon: 'pill' },
                     ]
                 ).map((cat) => {
-                  const active = cat.id === selectedCategoryObj.id || cat.name === selectedCategoryObj.name;
+                  const active = cat.id === selectedCategoryObj.id;
                   return (
                     <Pressable
                       key={cat.id}
@@ -1276,20 +1331,25 @@ export function ScanInvoiceScreen({
                       }}
                       style={[
                         styles.pickerOptionRow,
-                        active && (isDark ? { backgroundColor: themeColors.surfaceSubtle } : styles.pickerOptionRowActive),
+                        active && (isDark ? { backgroundColor: 'rgba(239, 68, 68, 0.14)' } : { backgroundColor: '#FEF2F2' }),
                       ]}
                     >
                       <View style={styles.pickerOptionLeft}>
-                        <View style={[styles.pickerIconCircle, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
+                        <View
+                          style={[
+                            styles.pickerIconCircle,
+                            { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.18)' : '#FEE2E2' },
+                          ]}
+                        >
                           <FinanceIcon
                             name={resolveCategoryIconName(cat.icon, 'EXPENSE', cat.name)}
                             size={17}
-                            color={isDark ? themeColors.accentGreen : '#059669'}
+                            color={isDark ? '#F87171' : '#DC2626'}
                           />
                         </View>
                         <Text style={[styles.pickerOptionName, isDark && { color: themeColors.textPrimary }]}>{cat.name}</Text>
                       </View>
-                      {active && <Check size={18} color={isDark ? themeColors.accentGreen : '#059669'} strokeWidth={2.6} />}
+                      {active && <Check size={18} color={isDark ? '#F87171' : '#DC2626'} strokeWidth={2.6} />}
                     </Pressable>
                   );
                 })}
@@ -2075,7 +2135,7 @@ const styles = StyleSheet.create({
   },
   scanningOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    backgroundColor: 'rgba(15, 23, 42, 0.42)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
@@ -2296,25 +2356,45 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F8FAFC',
+    paddingVertical: 6,
     gap: 10,
   },
   fieldLabelLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    width: 118,
+  },
+  fieldIconBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#DCFCE7',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   fieldLabelText: {
     fontSize: 13.5,
     fontWeight: '500',
     color: '#475569',
   },
+  fieldValuePill: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   fieldValueStrong: {
     fontSize: 14,
     fontWeight: '700',
     color: '#0F172A',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   inlineEditRow: {
     flexDirection: 'row',
@@ -2335,57 +2415,62 @@ const styles = StyleSheet.create({
   },
   inlineTextInput: {
     flex: 1,
-    maxWidth: 190,
-    height: 34,
-    borderRadius: 8,
+    height: 36,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     fontSize: 13.5,
     fontWeight: '700',
     color: '#0F172A',
-    textAlign: 'right',
+    textAlign: 'center',
     backgroundColor: '#F8FAFC',
   },
   categorySelectPill: {
+    position: 'relative',
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    minWidth: 150,
   },
   categorySelectLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
   },
   categorySelectText: {
     fontSize: 13.5,
     fontWeight: '700',
     color: '#0F172A',
+    textAlign: 'center',
   },
 
   amountHighlightBadge: {
+    flex: 1,
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: 7,
     borderRadius: 10,
     backgroundColor: '#DCFCE7',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   amountHighlightText: {
     fontSize: 15.5,
     fontWeight: '800',
     color: '#065F46',
+    textAlign: 'center',
   },
   amountHighlightInput: {
-    minWidth: 120,
+    flex: 1,
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 10,
     backgroundColor: '#DCFCE7',
     borderWidth: 1,
@@ -2393,7 +2478,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: '#065F46',
-    textAlign: 'right',
+    textAlign: 'center',
   },
 
   noteInputBox: {
@@ -2441,14 +2526,21 @@ const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
   },
   modalSheet: {
+    width: '100%',
+    maxWidth: 420,
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderRadius: 22,
     padding: 18,
-    paddingBottom: 28,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
   },
   modalHeader: {
     flexDirection: 'row',

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, type FormEvent } from 'react'
 import { FinanceIcon } from '../../core/components/FinanceIcon'
-import { finAiAgentApi, type FinAiActionResponse } from '../api/finAiAgentApi'
+import { FinAiClientError, finAiAgentApi, type FinAiActionResponse, type FinAiClarification, type FinAiSelection } from '../api/finAiAgentApi'
 import { FinAiActionCard } from './FinAiActionCard'
+import { FinAiChoices } from './FinAiChoices'
 import { FormattedMarkdown } from './FormattedMarkdown'
 import { notifyFinAiActionCompleted } from '../../core/utils/finaiSyncEvents'
 import './MiniAIChatWidget.css'
@@ -11,6 +12,7 @@ interface Message {
   author: 'assistant' | 'user'
   text: string
   actions?: FinAiActionResponse[]
+  clarification?: FinAiClarification | null
 }
 
 interface MiniAIChatWidgetProps {
@@ -63,10 +65,15 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
   ])
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [isTakingLong, setIsTakingLong] = useState(false)
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [actionProcessingId, setActionProcessingId] = useState<string | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const pollingRef = useRef<Record<string, ReturnType<typeof setInterval>>>({})
+  const requestAbortRef = useRef<AbortController | null>(null)
+  const slowTimerRef = useRef<number | null>(null)
+  const isSendingRef = useRef(false)
+  const retryKeyRef = useRef<{ prompt: string; key: string } | null>(null)
 
   useEffect(() => {
     if (isOpen) {
@@ -78,6 +85,8 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
   useEffect(() => {
     return () => {
       Object.values(pollingRef.current).forEach((t) => clearInterval(t))
+      requestAbortRef.current?.abort()
+      if (slowTimerRef.current) window.clearTimeout(slowTimerRef.current)
     }
   }, [])
 
@@ -177,17 +186,28 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
     }
   }
 
-  const handleSend = async (textToSend?: string) => {
+  const handleSend = async (textToSend?: string, selection?: FinAiSelection) => {
     const prompt = (textToSend || input).trim()
-    if (!prompt || isLoading) return
+    if (!prompt || isLoading || isSendingRef.current) return
+    isSendingRef.current = true
 
     const userMsg: Message = { id: `user-${Date.now()}`, author: 'user', text: prompt }
     setMessages((prev) => [...prev, userMsg])
     if (!textToSend) setInput('')
     setIsLoading(true)
+    setIsTakingLong(false)
+    const controller = new AbortController()
+    const retryTag = selection ? JSON.stringify(selection) : prompt
+    const idempotencyKey = retryKeyRef.current?.prompt === retryTag
+      ? retryKeyRef.current.key
+      : (globalThis.crypto?.randomUUID?.() || `finai-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    retryKeyRef.current = { prompt: retryTag, key: idempotencyKey }
+    requestAbortRef.current = controller
+    slowTimerRef.current = window.setTimeout(() => setIsTakingLong(true), 10000)
 
     try {
-      const res = await finAiAgentApi.sendMessage(prompt, conversationId || undefined)
+      const res = await finAiAgentApi.sendMessage(prompt, conversationId || undefined, controller.signal, idempotencyKey, selection)
+      retryKeyRef.current = null
       if (res.conversationId) {
         setConversationId(res.conversationId)
         // Đồng bộ danh sách hội thoại nếu trang toàn màn hình đang mở
@@ -199,6 +219,7 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
         author: 'assistant',
         text: res.message || 'Mình đã xử lý yêu cầu của bạn.',
         actions: res.actions && res.actions.length > 0 ? res.actions : undefined,
+        clarification: res.clarification,
       }
       setMessages((prev) => [...prev, assistantMsg])
 
@@ -209,16 +230,35 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
           }
         })
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof FinAiClientError && error.errorCode === 'REQUEST_CANCELLED') {
+        setMessages((prev) => prev.filter((item) => item.id !== userMsg.id))
+        if (!selection) setInput((draft) => draft || prompt)
+        return
+      }
+      if (error instanceof FinAiClientError && error.errorCode === 'AI_DRAFT_STALE') {
+        setMessages((prev) => prev.map((item) => ({ ...item, clarification: null })))
+      }
+      const isBusinessNotice = error instanceof FinAiClientError && (error.errorCode === 'BUSINESS_CONFLICT' || error.errorCode === 'INVALID_REQUEST')
+      if (isBusinessNotice) {
+        retryKeyRef.current = null
+      }
       setMessages((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           author: 'assistant',
-          text: 'Xin lỗi bạn, kết nối đến Trợ lý AI đang gián đoạn. Vui lòng thử lại sau!',
+          text: error instanceof FinAiClientError
+            ? [error.message, !isBusinessNotice && error.requestId && `Mã yêu cầu: ${error.requestId}`].filter(Boolean).join(' ')
+            : 'FinAI đang tạm gián đoạn. Vui lòng thử lại sau.',
         },
       ])
     } finally {
+      if (slowTimerRef.current) window.clearTimeout(slowTimerRef.current)
+      slowTimerRef.current = null
+      requestAbortRef.current = null
+      isSendingRef.current = false
+      setIsTakingLong(false)
       setIsLoading(false)
     }
   }
@@ -229,7 +269,7 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
       <div className="mini-ai-header">
         <div className="mini-ai-header-info">
           <span className="mini-ai-avatar">
-            <img src="/finai-avatar.png" alt="FinAI" className="mini-ai-avatar-img" />
+            <img src="/finai-avatar.jpg" alt="FinAI" className="mini-ai-avatar-img" />
           </span>
           <div>
             <h4 className="mini-ai-title">FinAI Copilot</h4>
@@ -264,7 +304,7 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
             <div key={m.id} className={`mini-msg-row ${isAssistant ? 'assistant' : 'user'}`}>
               {isAssistant && (
                 <div className="mini-msg-avatar">
-                  <img src="/finai-avatar.png" alt="FinAI" className="mini-ai-avatar-img" />
+                  <img src="/finai-avatar.jpg" alt="FinAI" className="mini-ai-avatar-img" />
                 </div>
               )}
               <div className="mini-msg-content-col">
@@ -295,6 +335,11 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
                   </div>
                 )}
 
+                {m.clarification && (
+                  <FinAiChoices key={m.clarification.draftId} clarification={m.clarification}
+                    disabled={isLoading || messages.filter((item) => !String(item.id).startsWith('err-')).at(-1)?.id !== m.id}
+                    onSelect={handleSend} />
+                )}
                 {/* Các thẻ đề xuất hành động nếu có */}
                 {isAssistant && m.actions && m.actions.length > 0 && (
                   <div className="mini-actions-container">
@@ -317,12 +362,13 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
         {isLoading && (
           <div className="mini-msg-row assistant typing-row">
             <div className="mini-msg-avatar">
-              <img src="/finai-avatar.png" alt="FinAI" className="mini-ai-avatar-img" />
+              <img src="/finai-avatar.jpg" alt="FinAI" className="mini-ai-avatar-img" />
             </div>
             <div className="mini-typing-bubble">
               <span className="mini-dot" />
               <span className="mini-dot" />
               <span className="mini-dot" />
+              <span role="status" className="mini-typing-label">{isTakingLong ? 'FinAI vẫn đang xử lý...' : 'FinAI đang suy nghĩ...'}</span>
             </div>
           </div>
         )}
@@ -345,9 +391,27 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
           className="mini-ai-input"
           autoFocus
         />
-        <button type="submit" disabled={!input.trim() || isLoading} className="mini-ai-btn-send">
-          <FinanceIcon name="arrow" size={15} />
-        </button>
+        {isLoading && requestAbortRef.current ? (
+          <button
+            type="button"
+            onClick={() => requestAbortRef.current?.abort()}
+            className="mini-ai-btn-send mini-ai-btn-stop"
+            title="Dừng phản hồi"
+            aria-label="Dừng phản hồi"
+          >
+            <span className="mini-stop-square" aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!input.trim() || isLoading}
+            className="mini-ai-btn-send"
+            title="Gửi tin nhắn"
+            aria-label="Gửi tin nhắn"
+          >
+            <FinanceIcon name="arrow" size={15} />
+          </button>
+        )}
       </form>
     </div>
   )

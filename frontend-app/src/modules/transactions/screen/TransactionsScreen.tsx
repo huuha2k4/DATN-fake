@@ -2,6 +2,7 @@ import { AppAlert as Alert } from '../../../context/DialogContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -30,6 +31,7 @@ import { findBankOrWalletPreset } from '../../accounts/constants/banksData';
 import { exportTransactionHistoryToExcel } from '../utils/exportTransactionHistoryHelper';
 import { ocrApi } from '../../scan-invoice/api';
 import { useAppTheme } from '../../../context/ThemeContext';
+import { useMobileQueryRevalidation } from '../../core/utils/useMobileQueryRevalidation';
 
 type Props = {
   onBack: () => void;
@@ -52,6 +54,8 @@ export interface TransactionItem {
   receiptUrl?: string;
   note?: string;
   notes?: string;
+  balanceBefore?: number;
+  balanceAfter?: number;
   version?: number;
   createdAt?: string;
   category?: {
@@ -552,6 +556,11 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
     });
     return () => unsubscribe();
   }, [selectedMonth]);
+
+  useMobileQueryRevalidation(['transactions:', 'accounts:'], () => {
+    fetchTransactions(true);
+    reloadAccountsAndCategories();
+  });
 
   // Lọc giao dịch theo Tab, Tìm kiếm & Ví cụ thể
   const filteredTransactions = useMemo(() => {
@@ -1471,6 +1480,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
           }
 
           return (
+            <View style={{ flex: 1 }}>
             <KeyboardAvoidingView
               style={styles.modalOverlay}
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1977,6 +1987,63 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                         </View>
                       )}
 
+                      {/* Số dư ví trước & sau giao dịch */}
+                      {(selectedTxDetail.balanceBefore != null || selectedTxDetail.balanceAfter != null) && (
+                        <>
+                          <View
+                            style={[
+                              styles.detailInfoRow,
+                              isDark && { borderBottomColor: themeColors.divider },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.detailInfoLabel,
+                                isDark && { color: themeColors.textSecondary },
+                              ]}
+                            >
+                              Số dư ví trước GD
+                            </Text>
+                            <Text
+                              style={[
+                                styles.detailInfoValueText,
+                                isDark && { color: themeColors.textPrimary },
+                              ]}
+                            >
+                              {selectedTxDetail.balanceBefore != null
+                                ? `${Number(selectedTxDetail.balanceBefore).toLocaleString('vi-VN')} ₫`
+                                : '—'}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.detailInfoRow,
+                              isDark && { borderBottomColor: themeColors.divider },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.detailInfoLabel,
+                                isDark && { color: themeColors.textSecondary },
+                              ]}
+                            >
+                              Số dư ví sau GD
+                            </Text>
+                            <Text
+                              style={[
+                                styles.detailInfoValueText,
+                                { color: isDark ? themeColors.accentGreen : '#007F53', fontWeight: '700' },
+                              ]}
+                            >
+                              {selectedTxDetail.balanceAfter != null
+                                ? `${Number(selectedTxDetail.balanceAfter).toLocaleString('vi-VN')} ₫`
+                                : '—'}
+                            </Text>
+                          </View>
+                        </>
+                      )}
+
                       {/* Thời gian giao dịch (Giờ trước, ngày sau: HH:mm ngày DD/MM/YYYY) */}
                       <View
                         style={[
@@ -2009,7 +2076,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                         <View
                           style={[
                             styles.detailInfoRow,
-                            isDark && { borderBottomColor: themeColors.divider },
+                            { borderBottomWidth: 0 },
                           ]}
                         >
                           <Text
@@ -2030,26 +2097,6 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                           </Text>
                         </View>
                       ) : null}
-
-                      {/* Mã giao dịch */}
-                      <View style={[styles.detailInfoRow, { borderBottomWidth: 0 }]}>
-                        <Text
-                          style={[
-                            styles.detailInfoLabel,
-                            isDark && { color: themeColors.textSecondary },
-                          ]}
-                        >
-                          Mã giao dịch
-                        </Text>
-                        <Text
-                          style={[
-                            styles.detailCodeText,
-                            isDark && { color: themeColors.accentGreen },
-                          ]}
-                        >
-                          #{selectedTxDetail.id ? selectedTxDetail.id.slice(0, 10).toUpperCase() : 'TXN'}
-                        </Text>
-                      </View>
                     </View>
                   )}
 
@@ -2224,16 +2271,12 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                     </View>
                   )}
                 </ScrollView>
+              </View>
+            </KeyboardAvoidingView>
 
                 {/* ── OVERLAY PICKER CHỌN DANH MỤC / TÀI KHOẢN (ĐỒNG BỘ CHUẨN SỔ NỢ) ── */}
                 {editPickerType !== 'NONE' && (
-                  <View
-                    style={[
-                      StyleSheet.absoluteFill,
-                      styles.pickerModalBackdrop,
-                      { zIndex: 9999, elevation: 9999 },
-                    ]}
-                  >
+                  <View style={styles.pickerModalBackdrop}>
                     <Pressable
                       style={StyleSheet.absoluteFill}
                       onPress={() => setEditPickerType('NONE')}
@@ -2406,7 +2449,6 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                     </View>
                   </View>
                 )}
-              </View>
 
               {/* ── LỚP PHÓNG TO ẢNH HÓA ĐƠN TOÀN MÀN HÌNH NGAY TRONG MODAL ── */}
               {fullReceiptUri ? (
@@ -2430,7 +2472,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                   </Pressable>
                 </View>
               ) : null}
-            </KeyboardAvoidingView>
+            </View>
           );
         })()}
       </Modal>
@@ -3291,12 +3333,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pickerModalBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: Dimensions.get('window').width,
+    height: Dimensions.get('window').height,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    zIndex: 99999,
+    elevation: 99999,
   },
   pickerModalBox: {
     width: '100%',

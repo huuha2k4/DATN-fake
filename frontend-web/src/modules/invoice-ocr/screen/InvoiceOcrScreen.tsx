@@ -5,6 +5,8 @@ import { DatePicker } from '../../core/components/DatePicker';
 import { ocrApi, type OcrReceiptResult } from '../api/ocrApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
 import { transactionApi, type CategoryItem } from '../../cash-flow-management/api/transactionApi';
+import { groupApi, type GroupFundResponse, type GroupResponse } from '../../group/api/groupApi';
+import { getStoredUser } from '../../auth/api/authApi';
 import './InvoiceOcrScreen.css';
 
 function formatIsoToDdMmYyyy(iso?: string): string {
@@ -55,9 +57,12 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   const [loadingReceipts, setLoadingReceipts] = useState(false);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [groups, setGroups] = useState<GroupResponse[]>([]);
+  const [groupFunds, setGroupFunds] = useState<Record<string, GroupFundResponse>>({});
 
   // Form fields
   const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [selectedGroupFundId, setSelectedGroupFundId] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [merchant, setMerchant] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -93,8 +98,19 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   }, [categories, selectedCategoryId]);
 
   const selectedAccountObj = useMemo(() => {
+    if (selectedGroupFundId) return undefined;
     return accounts.find((a) => a.id === selectedAccountId) || accounts[0];
-  }, [accounts, selectedAccountId]);
+  }, [accounts, selectedAccountId, selectedGroupFundId]);
+
+  const selectedGroupFund = useMemo(() => {
+    return groups.find((g) => g.id === selectedGroupFundId);
+  }, [groups, selectedGroupFundId]);
+
+  const selectedGroupFundBalance = selectedGroupFundId ? (groupFunds[selectedGroupFundId]?.balance || 0) : 0;
+
+  const isSelectedReceiptPaid = Boolean(
+    scanResult && (scanResult.transactionId || scanResult.kind === 'paid')
+  );
 
   // History filter
   const [historySearch, setHistorySearch] = useState('');
@@ -120,18 +136,30 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   const loadInitialData = async () => {
     setLoadingReceipts(true);
     try {
-      const [accs, cats, receiptsResp] = await Promise.all([
+      const [accs, cats, receiptsResp, groupsRes] = await Promise.all([
         accountApi.getAccounts().catch(() => []),
         transactionApi.getCategories('EXPENSE').catch(() => []),
         ocrApi.getReceipts().catch(() => ({ receipts: [] })),
+        groupApi.getGroups().catch(() => []),
       ]);
       setAccounts(accs);
-      if (accs.length > 0 && !selectedAccountId) {
+      if (accs.length > 0 && !selectedAccountId && !selectedGroupFundId) {
         setSelectedAccountId(accs[0].id);
       }
       setCategories(cats);
       const list = receiptsResp.receipts || [];
       setRecentReceipts(list);
+      setGroups(groupsRes);
+      if (groupsRes.length > 0) {
+        const funds = await Promise.all(
+          groupsRes.map(async (g) => [g.id, await groupApi.getFund(g.id).catch(() => null)] as const)
+        );
+        setGroupFunds(
+          Object.fromEntries(funds.filter((entry): entry is readonly [string, GroupFundResponse] => entry[1] !== null))
+        );
+      } else {
+        setGroupFunds({});
+      }
     } catch {
       onNotify('Không thể nạp dữ liệu tài khoản và danh mục');
     } finally {
@@ -273,8 +301,12 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
       onNotify('Vui lòng quét hóa đơn trước khi lưu giao dịch.');
       return;
     }
-    if (!selectedAccountId) {
-      onNotify('Vui lòng chọn tài khoản thanh toán.');
+    if (isSelectedReceiptPaid) {
+      onNotify('Hóa đơn này đã được tạo giao dịch trước đó (chỉ xem).');
+      return;
+    }
+    if (!selectedAccountId && !selectedGroupFundId) {
+      onNotify('Vui lòng chọn tài khoản thanh toán hoặc quỹ nhóm.');
       return;
     }
     const numericAmount = parseFloat(amount.replace(/\D/g, ''));
@@ -285,16 +317,41 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
     setSubmitting(true);
     try {
-      await ocrApi.createTransaction({
-        receiptId: scanResult.id,
-        accountId: selectedAccountId,
-        categoryId: selectedCategoryId || undefined,
-        description: merchant.trim() || 'Hóa đơn OCR',
-        note: note.trim() || undefined,
-        overrideAmount: numericAmount,
-      });
+      if (selectedGroupFundId && selectedGroupFund) {
+        const members = await groupApi.getMembers(selectedGroupFundId).catch(() => []);
+        if (!members.length) {
+          throw new Error('Không tìm thấy thành viên đang hoạt động trong nhóm');
+        }
+        const baseShare = Math.floor(numericAmount / members.length);
+        const remainder = numericAmount - baseShare * members.length;
+        const desc = [merchant.trim(), note.trim()].filter(Boolean).join(' - ') || 'Hóa đơn OCR';
+        await groupApi.createExpense(selectedGroupFundId, {
+          description: desc,
+          amount: numericAmount,
+          currency: selectedGroupFund.baseCurrency || 'VND',
+          paidByUserId: getStoredUser()?.id || members[0].userId,
+          paymentSource: 'GROUP_FUND',
+          categoryId: selectedCategoryId || categories[0]?.id || '',
+          splitMethod: 'EQUAL',
+          expenseDate: date || new Date().toISOString().split('T')[0],
+          splits: members.map((member, index) => ({
+            userId: member.userId,
+            amount: baseShare + (index === 0 ? remainder : 0),
+          })),
+        });
+        onNotify(`Đã ghi nhận hóa đơn ${Number(numericAmount).toLocaleString('vi-VN')} ₫ vào quỹ “${selectedGroupFund.name}”!`);
+      } else {
+        await ocrApi.createTransaction({
+          receiptId: scanResult.id,
+          accountId: selectedAccountId,
+          categoryId: selectedCategoryId || undefined,
+          description: merchant.trim() || 'Hóa đơn OCR',
+          note: note.trim() || undefined,
+          overrideAmount: numericAmount,
+        });
 
-      onNotify(`Đã lưu giao dịch thành công: ${Number(numericAmount).toLocaleString('vi-VN')} ₫`);
+        onNotify(`Đã lưu giao dịch thành công: ${Number(numericAmount).toLocaleString('vi-VN')} ₫`);
+      }
       resetCurrentScan();
       await reloadReceipts();
       setActiveRightTab('HISTORY');
@@ -608,15 +665,25 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                       placeholder="0"
                       value={amount ? Number(amount.replace(/\D/g, '')).toLocaleString('vi-VN') : ''}
                       onChange={(e) => {
+                        if (isSelectedReceiptPaid) return;
                         const raw = e.target.value.replace(/\D/g, '');
                         setAmount(raw);
                       }}
+                      readOnly={isSelectedReceiptPaid}
+                      disabled={isSelectedReceiptPaid}
                       className="ocr-amount-input"
                     />
                     <span className="ocr-amount-currency">
                       ₫
                     </span>
                   </div>
+
+                  {isSelectedReceiptPaid && (
+                    <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 px-2.5 py-1 text-[11px] font-bold text-[#007F53] dark:text-emerald-300">
+                      <FinanceIcon name="check" size={11} />
+                      <span>Đã tạo giao dịch · Chế độ chỉ xem</span>
+                    </div>
+                  )}
 
                   {scanResult?.aiCategoryName && (
                     <div className="ocr-ai-chip">
@@ -635,7 +702,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                       <input
                         type="text"
                         value={merchant}
-                        onChange={(e) => setMerchant(e.target.value)}
+                        onChange={(e) => !isSelectedReceiptPaid && setMerchant(e.target.value)}
+                        readOnly={isSelectedReceiptPaid}
+                        disabled={isSelectedReceiptPaid}
                         placeholder="VD: Highlands Coffee, WinMart, Siêu thị..."
                         className="ocr-field-control"
                       />
@@ -661,11 +730,15 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
                     <button
                       type="button"
+                      disabled={isSelectedReceiptPaid}
                       onClick={() => {
+                        if (isSelectedReceiptPaid) return;
                         setIsCategoryDropdownOpen((prev) => !prev);
                         setIsAccountDropdownOpen(false);
                       }}
-                      className={`h-[42px] w-full rounded-[13px] border px-3 text-left transition flex items-center justify-between cursor-pointer ${
+                      className={`h-[42px] w-full rounded-[13px] border px-3 text-left transition flex items-center justify-between ${
+                        isSelectedReceiptPaid ? 'cursor-default opacity-80' : 'cursor-pointer'
+                      } ${
                         isCategoryDropdownOpen
                           ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:bg-[#1F2937] ring-2 ring-[#007F53]/20'
                           : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] hover:bg-white dark:hover:bg-[#1F2937] hover:border-[#c4dacf]'
@@ -733,20 +806,25 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                       <span className="text-[11.5px] font-bold text-gray-700 dark:text-slate-300">
                         Tài khoản thanh toán
                       </span>
-                      {selectedAccountObj && (
+                      {(selectedAccountObj || selectedGroupFund) && (
                         <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                          {Number(selectedAccountObj.balance || 0).toLocaleString('vi-VN')} {selectedAccountObj.currencyCode || 'VND'}
+                          {Number(selectedGroupFund ? selectedGroupFundBalance : (selectedAccountObj?.balance || 0)).toLocaleString('vi-VN')}{' '}
+                          {selectedGroupFund ? (selectedGroupFund.baseCurrency || 'VND') : (selectedAccountObj?.currencyCode || 'VND')}
                         </span>
                       )}
                     </div>
 
                     <button
                       type="button"
+                      disabled={isSelectedReceiptPaid}
                       onClick={() => {
+                        if (isSelectedReceiptPaid) return;
                         setIsAccountDropdownOpen((prev) => !prev);
                         setIsCategoryDropdownOpen(false);
                       }}
-                      className={`h-[42px] w-full rounded-[13px] border px-3 text-left transition flex items-center justify-between cursor-pointer ${
+                      className={`h-[42px] w-full rounded-[13px] border px-3 text-left transition flex items-center justify-between ${
+                        isSelectedReceiptPaid ? 'cursor-default opacity-80' : 'cursor-pointer'
+                      } ${
                         isAccountDropdownOpen
                           ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:bg-[#1F2937] ring-2 ring-[#007F53]/20'
                           : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] hover:bg-white dark:hover:bg-[#1F2937] hover:border-[#c4dacf]'
@@ -754,11 +832,13 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="size-6 rounded-lg bg-emerald-100/80 dark:bg-emerald-950 text-[#007F53] dark:text-emerald-300 grid place-items-center shrink-0">
-                          <FinanceIcon name="wallet" size={13} />
+                          <FinanceIcon name={selectedGroupFund ? 'users' : 'wallet'} size={13} />
                         </div>
                         <div className="min-w-0 truncate">
                           <span className="text-xs font-bold text-gray-800 dark:text-white">
-                            {selectedAccountObj?.name || 'Chọn tài khoản'}
+                            {selectedGroupFund
+                              ? `Quỹ chung · ${selectedGroupFund.name}`
+                              : selectedAccountObj?.name || 'Chọn tài khoản'}
                           </span>
                         </div>
                       </div>
@@ -773,16 +853,17 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
                     {/* Popup Menu */}
                     {isAccountDropdownOpen && (
-                      <div className="absolute top-full left-0 right-0 mt-1 z-50 max-h-56 overflow-y-auto rounded-xl border border-[#d8e3dc] dark:border-slate-700 bg-white dark:bg-[#111827] p-1.5 shadow-xl animate-fadeIn">
+                      <div className="absolute top-full left-0 right-0 mt-1 z-50 max-h-64 overflow-y-auto rounded-xl border border-[#d8e3dc] dark:border-slate-700 bg-white dark:bg-[#111827] p-1.5 shadow-xl animate-fadeIn">
                         <div className="flex flex-col gap-1">
                           {accounts.map((a) => {
-                            const isSelected = a.id === selectedAccountId;
+                            const isSelected = !selectedGroupFundId && a.id === selectedAccountId;
                             return (
                               <button
                                 key={a.id}
                                 type="button"
                                 onClick={() => {
                                   setSelectedAccountId(a.id);
+                                  setSelectedGroupFundId('');
                                   setIsAccountDropdownOpen(false);
                                 }}
                                 className={`flex items-center justify-between rounded-lg px-2.5 py-2 text-left transition text-xs cursor-pointer ${
@@ -801,6 +882,42 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                               </button>
                             );
                           })}
+
+                          {groups.length > 0 && (
+                            <>
+                              <p className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                                Quỹ chung của nhóm
+                              </p>
+                              {groups.map((group) => {
+                                const isSelected = selectedGroupFundId === group.id;
+                                const fundBal = groupFunds[group.id]?.balance || 0;
+                                return (
+                                  <button
+                                    key={group.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedGroupFundId(group.id);
+                                      setSelectedAccountId('');
+                                      setIsAccountDropdownOpen(false);
+                                    }}
+                                    className={`flex items-center justify-between rounded-lg px-2.5 py-2 text-left transition text-xs cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-[#007F53] dark:text-emerald-300 font-bold border border-emerald-200/80 dark:border-emerald-800/60'
+                                        : 'text-gray-700 dark:text-slate-200 hover:bg-[#F1F5F9] dark:hover:bg-slate-800/80 border border-transparent'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <FinanceIcon name="users" size={13} className="text-[#007F53] dark:text-emerald-400 shrink-0" />
+                                      <span className="truncate font-semibold">Quỹ · {group.name}</span>
+                                    </div>
+                                    <span className="text-[11px] font-bold text-[#007F53] dark:text-emerald-400 shrink-0">
+                                      {Number(fundBal).toLocaleString('vi-VN')} {group.baseCurrency || 'VND'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </>
+                          )}
                         </div>
                       </div>
                     )}
@@ -809,11 +926,13 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                   {/* Ngày hóa đơn */}
                   <label className="ocr-field-label">
                     <span>Ngày hóa đơn</span>
-                    <DatePicker
-                      value={date.length === 10 ? date : ''}
-                      onChange={(newVal) => setDate(newVal)}
-                      placeholder="dd/mm/yyyy"
-                    />
+                    <div className={isSelectedReceiptPaid ? 'pointer-events-none opacity-80' : ''}>
+                      <DatePicker
+                        value={date.length === 10 ? date : ''}
+                        onChange={(newVal) => !isSelectedReceiptPaid && setDate(newVal)}
+                        placeholder="dd/mm/yyyy"
+                      />
+                    </div>
                   </label>
 
                   {/* Giờ giao dịch */}
@@ -823,7 +942,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                       <input
                         type="time"
                         value={time}
-                        onChange={(e) => setTime(e.target.value)}
+                        onChange={(e) => !isSelectedReceiptPaid && setTime(e.target.value)}
+                        readOnly={isSelectedReceiptPaid}
+                        disabled={isSelectedReceiptPaid}
                         className="ocr-field-control font-mono"
                       />
                       <span className="ocr-input-icon-btn pointer-events-none">
@@ -838,7 +959,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                     <textarea
                       rows={2}
                       value={note}
-                      onChange={(e) => setNote(e.target.value)}
+                      onChange={(e) => !isSelectedReceiptPaid && setNote(e.target.value)}
+                      readOnly={isSelectedReceiptPaid}
+                      disabled={isSelectedReceiptPaid}
                       placeholder="Nhập ghi chú chi tiết hóa đơn..."
                       className="ocr-field-control"
                     />
@@ -846,38 +969,40 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                 </div>
               </div>
 
-              {/* Form Action Footer */}
-              <div className="ocr-form-footer">
-                {scanResult && (
+              {/* Form Action Footer — ẩn hoàn toàn nút thao tác nếu hóa đơn đã tạo giao dịch */}
+              {!isSelectedReceiptPaid && (
+                <div className="ocr-form-footer">
+                  {scanResult && (
+                    <button
+                      type="button"
+                      onClick={resetCurrentScan}
+                      disabled={submitting}
+                      className="ocr-btn-reset"
+                    >
+                      Xóa form
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={resetCurrentScan}
-                    disabled={submitting}
-                    className="ocr-btn-reset"
+                    onClick={handleConfirmTransaction}
+                    disabled={submitting || !scanResult}
+                    className="ocr-btn-submit"
                   >
-                    Xóa form
+                    {submitting ? (
+                      <>
+                        <span className="size-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                        <span>Đang lưu...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FinanceIcon name="plus" size={14} />
+                        <span>Xác nhận &amp; Lưu giao dịch</span>
+                      </>
+                    )}
                   </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleConfirmTransaction}
-                  disabled={submitting || !scanResult}
-                  className="ocr-btn-submit"
-                >
-                  {submitting ? (
-                    <>
-                      <span className="size-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                      <span>Đang lưu...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FinanceIcon name="plus" size={14} />
-                      <span>Xác nhận &amp; Lưu giao dịch</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -914,14 +1039,14 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                     onClick={() => setHistoryTab('PAID')}
                     className={`ocr-filter-pill ${historyTab === 'PAID' ? 'is-active' : ''}`}
                   >
-                    Đã lưu
+                    Đã tạo
                   </button>
                   <button
                     type="button"
                     onClick={() => setHistoryTab('DRAFT')}
                     className={`ocr-filter-pill ${historyTab === 'DRAFT' ? 'is-active' : ''}`}
                   >
-                    Chưa lưu
+                    Chưa tạo
                   </button>
                 </div>
               </div>
@@ -950,7 +1075,12 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                     return (
                       <div
                         key={r.id}
-                        onClick={() => handleSelectRecentReceipt(r)}
+                        onClick={() => {
+                          handleSelectRecentReceipt(r);
+                          if (isPaid) {
+                            setActiveRightTab('FORM');
+                          }
+                        }}
                         className={`ocr-history-item ${isSelected ? 'is-selected' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1019,7 +1149,7 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                                   : 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300'
                               }`}
                             >
-                              {isPaid ? 'Đã lưu GD' : 'Chưa lưu'}
+                              {isPaid ? 'Đã tạo GD' : 'Chưa tạo'}
                             </span>
                           </div>
 
@@ -1028,7 +1158,7 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                               {r.totalAmount != null ? `-${Number(r.totalAmount).toLocaleString('vi-VN')} ₫` : '—'}
                             </span>
 
-                            {isSelected && (
+                            {isSelected && !isPaid && (
                               <button
                                 type="button"
                                 onClick={(e) => {

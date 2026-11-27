@@ -11,6 +11,7 @@ import { isAuthenticated, clearAuthData, getStoredUser } from '../../auth/api/au
 import { accountApi } from '../../account-management/api/accountApi'
 import { FinoraOnboardingWalkthroughWeb } from '../../onboarding/components/FinoraOnboardingWalkthrough'
 import { CompleteProfileModalWeb } from '../../onboarding/components/CompleteProfileModal'
+import { prefetchCoreRoutesOnIdle } from '../../core/utils/routePrefetch'
 
 const AddTransactionScreen = lazy(() => import('../../add-transaction/screen/AddTransactionScreen').then(m => ({ default: m.AddTransactionScreen })))
 const AccountManagementScreen = lazy(() => import('../../account-management/screen/AccountManagementScreen').then(m => ({ default: m.AccountManagementScreen })))
@@ -37,7 +38,6 @@ const PrivacyPolicyScreen = lazy(() => import('../../legal/screen/PrivacyPolicyS
 const TermsOfServiceScreen = lazy(() => import('../../legal/screen/TermsOfServiceScreen').then(m => ({ default: m.TermsOfServiceScreen })))
 const AdminDashboardScreen = lazy(() => import('../../admin/screen/AdminDashboardScreen').then(m => ({ default: m.AdminDashboardScreen })))
 const AdminUserManagementScreen = lazy(() => import('../../admin/screen/AdminUserManagementScreen').then(m => ({ default: m.AdminUserManagementScreen })))
-const AdminRolesScreen = lazy(() => import('../../admin/screen/AdminRolesScreen').then(m => ({ default: m.AdminRolesScreen })))
 const AdminCategoriesScreen = lazy(() => import('../../admin/screen/AdminCategoriesScreen').then(m => ({ default: m.AdminCategoriesScreen })))
 const AdminAIManagementScreen = lazy(() => import('../../admin/screen/AdminAIManagementScreen').then(m => ({ default: m.AdminAIManagementScreen })))
 const AdminOcrManagementScreen = lazy(() => import('../../admin/screen/AdminOcrManagementScreen').then(m => ({ default: m.AdminOcrManagementScreen })))
@@ -49,8 +49,14 @@ const AdminSystemHealthScreen = lazy(() => import('../../admin/screen/AdminSyste
 const AdminSettingsScreen = lazy(() => import('../../admin/screen/AdminSettingsScreen').then(m => ({ default: m.AdminSettingsScreen })))
 
 const RouteSuspenseFallback = () => (
-  <div className="flex min-h-[50vh] w-full items-center justify-center p-8 text-sm font-medium text-slate-500 dark:text-slate-400">
-    Đang tải màn hình...
+  <div className="w-full space-y-5 p-4 md:p-6 animate-pulse" aria-busy="true" aria-label="Đang tải nội dung">
+    <div className="h-8 w-56 rounded-xl bg-slate-200/80 dark:bg-slate-800/80" />
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70" />
+    </div>
+    <div className="h-72 rounded-2xl bg-slate-200/60 dark:bg-slate-800/60" />
   </div>
 )
 
@@ -107,12 +113,17 @@ export default function AppScreen() {
     }
     
     checkAuth()
+
+    const cancelIdlePrefetch = isAuthenticated()
+      ? prefetchCoreRoutesOnIdle(getStoredUser()?.systemRole === 'ADMIN')
+      : () => {}
     
     // Listen to custom auth events and storage events
     window.addEventListener('storage', checkAuth)
     window.addEventListener('auth:logout', checkAuth)
     
     return () => {
+      cancelIdlePrefetch()
       window.removeEventListener('storage', checkAuth)
       window.removeEventListener('auth:logout', checkAuth)
     }
@@ -126,6 +137,7 @@ export default function AppScreen() {
       const accounts = await accountApi.getAccounts()
       // Nếu user chưa có ví nào (accounts rỗng hoặc 0), luôn luôn bật Onboarding Walkthrough để thiết lập ví
       if (!accounts || accounts.length === 0) {
+        localStorage.removeItem(`finora_onboarding_done_${user.id}`)
         setShowOnboardingWizard(true)
       } else {
         setShowOnboardingWizard(false)
@@ -199,7 +211,7 @@ export default function AppScreen() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardScreen />} />
             <Route path="users" element={<AdminUserManagementScreen />} />
-            <Route path="roles" element={<AdminRolesScreen />} />
+            <Route path="roles" element={<Navigate to="/admin/users?tab=access" replace />} />
             <Route path="categories" element={<AdminCategoriesScreen />} />
             <Route path="ai-management" element={<AdminAIManagementScreen />} />
             <Route path="ocr-management" element={<AdminOcrManagementScreen />} />
@@ -227,6 +239,7 @@ export default function AppScreen() {
     '/child-chores': 'Nhiệm vụ nhận thưởng',
     '/child-requests': 'Xin tiền bố mẹ',
     '/add-transaction': 'Thêm giao dịch',
+    '/scan-invoice': 'Thêm giao dịch',
     '/transactions': 'Quản lý Thu & Chi',
     '/budget': 'Quản lý Ngân sách',
     '/goals': 'Mục tiêu & Tiết kiệm',
@@ -372,12 +385,12 @@ export default function AppScreen() {
         userName={storedUser?.fullName}
         onClose={() => {
           setShowOnboardingWizard(false)
-          if (storedUser?.id) {
-            localStorage.setItem(`finora_onboarding_done_${storedUser.id}`, 'true')
-          }
           // Kích hoạt cập nhật lại số lượng ví trên thanh header / dashboard
           accountApi.getAccounts().then((accs) => {
             setWalletCount(accs.length)
+            if (storedUser?.id && accs.length > 0) {
+              localStorage.setItem(`finora_onboarding_done_${storedUser.id}`, 'true')
+            }
           })
         }}
       />

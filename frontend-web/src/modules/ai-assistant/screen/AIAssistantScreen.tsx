@@ -2,10 +2,14 @@ import React, { useState, useEffect, useRef, type FormEvent } from 'react'
 import { FinanceIcon } from '../../core/components/FinanceIcon'
 import { FormattedMarkdown } from '../components/FormattedMarkdown'
 import { FinAiActionCard } from '../components/FinAiActionCard'
+import { FinAiChoices } from '../components/FinAiChoices'
 import {
   finAiAgentApi,
+  FinAiClientError,
   type FinAiActionResponse,
   type FinAiConversationSummary,
+  type FinAiClarification,
+  type FinAiSelection,
 } from '../api/finAiAgentApi'
 import { notifyFinAiActionCompleted } from '../../core/utils/finaiSyncEvents'
 import './AIAssistantScreen.css'
@@ -15,6 +19,7 @@ interface Message {
   author: 'assistant' | 'user'
   text: string
   actions?: FinAiActionResponse[]
+  clarification?: FinAiClarification | null
 }
 
 const quickQuestions = [
@@ -46,10 +51,15 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   const [conversations, setConversations] = useState<FinAiConversationSummary[]>([])
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  const [isTakingLong, setIsTakingLong] = useState(false)
   const [actionProcessingId, setActionProcessingId] = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const pollingRef = useRef<{ [actionId: string]: any }>({})
+  const requestAbortRef = useRef<AbortController | null>(null)
+  const slowTimerRef = useRef<number | null>(null)
+  const isSendingRef = useRef(false)
+  const retryKeyRef = useRef<{ prompt: string; key: string } | null>(null)
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -63,6 +73,8 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   useEffect(() => {
     return () => {
       Object.values(pollingRef.current).forEach((timer) => clearInterval(timer))
+      requestAbortRef.current?.abort()
+      if (slowTimerRef.current) window.clearTimeout(slowTimerRef.current)
     }
   }, [])
 
@@ -91,6 +103,8 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
 
   // Bắt đầu cuộc trò chuyện mới
   const handleNewChat = () => {
+    if (isSendingRef.current) return
+    retryKeyRef.current = null
     // Clear active polling
     Object.values(pollingRef.current).forEach((timer) => clearInterval(timer))
     pollingRef.current = {}
@@ -99,8 +113,14 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
     setMessages([])
   }
 
+  const handleCancelWait = () => {
+    requestAbortRef.current?.abort()
+  }
+
   // Khôi phục một cuộc trò chuyện cũ (Recovery full messages & action states)
   const handleSelectConversation = async (item: FinAiConversationSummary) => {
+    if (isSendingRef.current || isLoading) return
+    retryKeyRef.current = null
     setCurrentConversationId(item.conversationId)
     setIsLoading(true)
     try {
@@ -130,6 +150,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
           author: m.author,
           text: m.text,
           actions: msgActions && msgActions.length > 0 ? msgActions : undefined,
+          clarification: m.clarification,
         }
       })
 
@@ -236,7 +257,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         }
       } catch {}
 
-      const msg = err?.response?.data?.message || 'Có lỗi xảy ra khi xác nhận hành động.'
+      const msg = err instanceof FinAiClientError ? err.message : 'Có lỗi xảy ra khi xác nhận hành động.'
       onNotify(msg)
     } finally {
       setActionProcessingId(null)
@@ -251,24 +272,35 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
       updateActionState(res)
       onNotify('Đã hủy bỏ đề xuất hành động.')
     } catch (err: any) {
-      const msg = err?.response?.data?.message || 'Không thể hủy hành động này.'
+      const msg = err instanceof FinAiClientError ? err.message : 'Không thể hủy hành động này.'
       onNotify(msg)
     } finally {
       setActionProcessingId(null)
     }
   }
 
-  const handleSendMessage = async (textToSend: string) => {
+  const handleSendMessage = async (textToSend: string, selection?: FinAiSelection) => {
     const prompt = textToSend.trim()
-    if (!prompt || isLoading) return
+    if (!prompt || isLoading || isSendingRef.current) return
+    isSendingRef.current = true
 
     const userMsg: Message = { id: `user-${Date.now()}`, author: 'user', text: prompt }
     setMessages((prev) => [...prev, userMsg])
     setQuery('')
     setIsLoading(true)
+    setIsTakingLong(false)
+    const controller = new AbortController()
+    const retryTag = selection ? JSON.stringify(selection) : prompt
+    const idempotencyKey = retryKeyRef.current?.prompt === retryTag
+      ? retryKeyRef.current.key
+      : (globalThis.crypto?.randomUUID?.() || `finai-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    retryKeyRef.current = { prompt: retryTag, key: idempotencyKey }
+    requestAbortRef.current = controller
+    slowTimerRef.current = window.setTimeout(() => setIsTakingLong(true), 10000)
 
     try {
-      const res = await finAiAgentApi.sendMessage(prompt, currentConversationId || undefined)
+      const res = await finAiAgentApi.sendMessage(prompt, currentConversationId || undefined, controller.signal, idempotencyKey, selection)
+      retryKeyRef.current = null
 
       if (res.conversationId && res.conversationId !== currentConversationId) {
         setCurrentConversationId(res.conversationId)
@@ -280,6 +312,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         author: 'assistant',
         text: res.message || 'Tôi đã xử lý yêu cầu của bạn.',
         actions: res.actions && res.actions.length > 0 ? res.actions : undefined,
+        clarification: res.clarification,
       }
       setMessages((prev) => [...prev, assistantMsg])
 
@@ -291,24 +324,22 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
           }
         })
       }
-    } catch (err: any) {
-      // If client timeout and we have a conversationId, recover conversation instead of showing generic failure
-      if (currentConversationId) {
-        try {
-          const recovered = await finAiAgentApi.getConversation(currentConversationId)
-          if (recovered && recovered.messages && recovered.messages.length > 0) {
-            handleSelectConversation({
-              conversationId: currentConversationId,
-              title: recovered.title,
-              createdAt: recovered.createdAt,
-              updatedAt: recovered.updatedAt,
-            })
-            return
-          }
-        } catch {}
+    } catch (err: unknown) {
+      if (err instanceof FinAiClientError && err.errorCode === 'REQUEST_CANCELLED') {
+        setMessages((prev) => prev.filter((item) => item.id !== userMsg.id))
+        if (!selection) setQuery((draft) => draft || prompt)
+        return
       }
-
-      const errMsg = err?.response?.data?.message || 'Kết nối đến Trợ lý AI đang gián đoạn. Vui lòng thử lại!'
+      if (err instanceof FinAiClientError && err.errorCode === 'AI_DRAFT_STALE') {
+        setMessages((prev) => prev.map((item) => ({ ...item, clarification: null })))
+      }
+      const isBusinessNotice = err instanceof FinAiClientError && (err.errorCode === 'BUSINESS_CONFLICT' || err.errorCode === 'INVALID_REQUEST')
+      if (isBusinessNotice) {
+        retryKeyRef.current = null
+      }
+      const errMsg = err instanceof FinAiClientError
+        ? [err.message, !isBusinessNotice && err.requestId && `Mã yêu cầu: ${err.requestId}`].filter(Boolean).join(' ')
+        : 'FinAI đang tạm gián đoạn. Vui lòng thử lại sau.'
       setMessages((prev) => [
         ...prev,
         {
@@ -318,6 +349,11 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         },
       ])
     } finally {
+      if (slowTimerRef.current) window.clearTimeout(slowTimerRef.current)
+      slowTimerRef.current = null
+      requestAbortRef.current = null
+      isSendingRef.current = false
+      setIsTakingLong(false)
       setIsLoading(false)
     }
   }
@@ -394,7 +430,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         <header className="ai-chat-header">
           <div className="ai-chat-header-left">
             <div className="ai-avatar-badge">
-              <img src="/finai-avatar.png" alt="FinAI" className="ai-avatar-img" />
+              <img src="/finai-avatar.jpg" alt="FinAI" className="ai-avatar-img" />
             </div>
             <div>
               <h2 className="ai-header-title">FinAI Agent</h2>
@@ -419,7 +455,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
           {messages.length === 0 ? (
             <div className="welcome-hero-box">
               <div className="welcome-logo-badge">
-                <img src="/finai-avatar.png" alt="FinAI" className="ai-avatar-img" />
+                <img src="/finai-avatar.jpg" alt="FinAI" className="ai-avatar-img" />
               </div>
               <h1 className="welcome-title">Xin chào! Tôi có thể giúp gì cho bạn hôm nay?</h1>
               <p className="welcome-desc">
@@ -450,11 +486,16 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
                 >
                   {isAssistant && (
                     <div className="message-avatar assistant-avatar">
-                      <img src="/finai-avatar.png" alt="FinAI" className="ai-avatar-img" />
+                      <img src="/finai-avatar.jpg" alt="FinAI" className="ai-avatar-img" />
                     </div>
                   )}
                   <div className="message-bubble">
                     {isAssistant ? <FormattedMarkdown content={msg.text} /> : msg.text}
+                    {msg.clarification && (
+                      <FinAiChoices key={msg.clarification.draftId} clarification={msg.clarification}
+                        disabled={isLoading || messages.filter((item) => !String(item.id).startsWith('err-')).at(-1)?.id !== msg.id}
+                        onSelect={handleSendMessage} />
+                    )}
 
                     {/* Hiển thị danh sách Action Proposals nếu có */}
                     {msg.actions && msg.actions.length > 0 && (
@@ -476,16 +517,16 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
             })
           )}
 
-          {isLoading && (
+          {isLoading && requestAbortRef.current && (
             <div className="chat-row assistant-row typing-row">
               <div className="message-avatar assistant-avatar">
-                <img src="/finai-avatar.png" alt="FinAI" className="ai-avatar-img" />
+                <img src="/finai-avatar.jpg" alt="FinAI" className="ai-avatar-img" />
               </div>
               <div className="ai-typing-indicator">
                 <div className="typing-dot" />
                 <div className="typing-dot" />
                 <div className="typing-dot" />
-                <span>FinAI đang suy luận dữ liệu...</span>
+                <span role="status">{isTakingLong ? 'FinAI vẫn đang xử lý yêu cầu của bạn...' : 'FinAI đang suy nghĩ...'}</span>
               </div>
             </div>
           )}
@@ -509,14 +550,27 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
               placeholder="Nhập câu hỏi hoặc ra lệnh (ví dụ: 'Ăn trưa 45k ví Momo', 'Tạo ngân sách 2 triệu')..."
               className="ai-textarea"
             />
-            <button
-              type="submit"
-              disabled={!query.trim() || isLoading}
-              className="btn-send-message"
-              title="Gửi tin nhắn (Enter)"
-            >
-              <FinanceIcon name="arrow" size={18} />
-            </button>
+            {isLoading && requestAbortRef.current ? (
+              <button
+                type="button"
+                onClick={handleCancelWait}
+                className="btn-send-message btn-stop-message"
+                title="Dừng phản hồi"
+                aria-label="Dừng phản hồi"
+              >
+                <span className="stop-square-icon" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!query.trim() || isLoading}
+                className="btn-send-message"
+                title="Gửi tin nhắn (Enter)"
+                aria-label="Gửi tin nhắn"
+              >
+                <FinanceIcon name="arrow" size={18} />
+              </button>
+            )}
           </form>
           <p className="ai-input-hint">
             Nhấn Enter để gửi, Shift + Enter để xuống dòng. Các hành động ghi dữ liệu luôn cần bạn xác nhận trước khi thực hiện.

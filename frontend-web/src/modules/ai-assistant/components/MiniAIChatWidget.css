@@ -271,8 +271,39 @@
   padding: 10px 14px;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom-left-radius: 4px;
+}
+
+.mini-typing-label {
+  margin-left: 4px;
+  color: #64748b;
+  font-size: 0.75rem;
+}
+
+.mini-cancel-wait {
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  padding: 3px 6px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mini-cancel-wait:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+
+html.dark .mini-cancel-wait,
+body.dark .mini-cancel-wait,
+html.dark .mini-typing-label,
+body.dark .mini-typing-label {
+  color: #cbd5e1;
 }
 
 .mini-dot {
@@ -369,6 +400,36 @@
 .mini-ai-btn-send:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.mini-ai-btn-stop {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.mini-ai-btn-stop:hover:not(:disabled) {
+  background: #dc2626;
+  transform: scale(1.05);
+}
+
+.mini-stop-square {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: currentColor;
+  display: block;
+}
+
+html.dark .mini-ai-btn-stop,
+body.dark .mini-ai-btn-stop {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+html.dark .mini-ai-btn-stop:hover:not(:disabled),
+body.dark .mini-ai-btn-stop:hover:not(:disabled) {
+  background: #ef4444;
+  color: #ffffff;
 }
 
 /* ==============================================================
@@ -475,12 +536,13 @@ body.dark .mini-ai-input:focus {
    ======================================================== */
 @media (max-width: 768px) {
   .mini-ai-chat-window {
-    right: 12px;
-    bottom: 84px;
-    width: calc(100vw - 24px);
-    max-width: 420px;
-    height: 75vh;
-    max-height: 580px;
+    left: 10px;
+    right: 10px;
+    bottom: 68px;
+    width: auto;
+    max-width: none;
+    height: min(74dvh, 560px);
+    max-height: calc(100dvh - 84px);
     border-radius: 18px;
   }
 

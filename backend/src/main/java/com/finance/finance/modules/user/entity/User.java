@@ -87,6 +87,7 @@ public class User implements UserDetails {
     private Instant subscriptionExpiresAt;
     
     @Column(name = "preferred_currency", length = 3, nullable = false)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.CHAR)
     @Builder.Default
     private String preferredCurrency = "VND";
     
@@ -102,6 +103,7 @@ public class User implements UserDetails {
     private String avatarUrl;
     
     @Column(name = "failed_login_attempts", nullable = false)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.SMALLINT)
     @Builder.Default
     private int failedLoginAttempts = 0;
     
@@ -121,6 +123,9 @@ public class User implements UserDetails {
     
     @Column(name = "deleted_at")
     private Instant deletedAt;
+
+    @Column(name = "session_version", nullable = false)
+    private long sessionVersion;
     
     @Version
     @Column(name = "version", nullable = false)
@@ -154,10 +159,8 @@ public class User implements UserDetails {
     
     @Override
     public boolean isAccountNonLocked() {
-        if (lockedUntil != null) {
-            return Instant.now().isAfter(lockedUntil);
-        }
-        return userStatus != UserStatus.LOCKED && userStatus != UserStatus.DISABLED && userStatus != UserStatus.INACTIVE;
+        return userStatus != UserStatus.LOCKED
+                && (lockedUntil == null || !lockedUntil.isAfter(Instant.now()));
     }
     
     @Override
@@ -167,7 +170,7 @@ public class User implements UserDetails {
     
     @Override
     public boolean isEnabled() {
-        return userStatus == UserStatus.ACTIVE;
+        return deletedAt == null && userStatus == UserStatus.ACTIVE;
     }
     
     // Business methods
@@ -204,7 +207,6 @@ public class User implements UserDetails {
     }
     
     public void lockAccount(long durationMillis) {
-        this.userStatus = UserStatus.LOCKED;
         this.lockedUntil = Instant.now().plusMillis(durationMillis);
     }
     

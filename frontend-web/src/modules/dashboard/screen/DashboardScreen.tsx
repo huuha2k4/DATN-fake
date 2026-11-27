@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { FinanceIcon, resolveCategoryIconName, type IconName } from '../../core/components/FinanceIcon';
 import { subscribeFinAiActionCompleted } from '../../core/utils/finaiSyncEvents';
+import { subscribeQueryRevalidated } from '../../core/utils/queryCache';
 import { accountApi, type AccountItem, type AccountSummary } from '../../account-management/api/accountApi';
 import { transactionApi, type TransactionItem } from '../../cash-flow-management/api/transactionApi';
 import { budgetApi, type BudgetResponse } from '../../budget-management/api/budgetApi';
@@ -84,9 +85,9 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
   }, [currentMonthKey]);
 
   // Tải dữ liệu toàn diện cho Dashboard
-  const loadDashboardData = async () => {
+  const loadDashboardData = async (silent = false) => {
     try {
-      setIsLoading(true);
+      if (!silent) setIsLoading(true);
 
       // Ví của bé là nguồn tiền độc lập do phụ huynh cấp, không được lẫn với
       // tài khoản riêng của trẻ hay cho phép thêm nhiều ví.
@@ -263,9 +264,18 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
   useEffect(() => {
     loadDashboardData();
     const unsubscribeFinAi = subscribeFinAiActionCompleted(() => {
-      loadDashboardData();
+      loadDashboardData(true);
     });
-    return () => unsubscribeFinAi();
+    const unsubscribeSwr = subscribeQueryRevalidated(
+      ['accounts:', 'transactions:', 'budgets:', 'debts:'],
+      () => {
+        loadDashboardData(true);
+      }
+    );
+    return () => {
+      unsubscribeFinAi();
+      unsubscribeSwr();
+    };
   }, []);
 
   // Tính toán dữ liệu 4 tuần trong tháng hoàn toàn từ các giao dịch thực tế
@@ -396,11 +406,11 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
               <button
                 type="button"
                 onClick={() => setIsBalanceHidden(!isBalanceHidden)}
-                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-white/80 hover:bg-white/15 hover:text-white transition cursor-pointer"
                 title={isBalanceHidden ? 'Hiện số dư' : 'Ẩn số dư'}
                 aria-label={isBalanceHidden ? 'Hiện số dư' : 'Ẩn số dư'}
               >
-                <FinanceIcon name="more" size={16} />
+                <FinanceIcon name={isBalanceHidden ? 'eye-off' : 'eye'} size={18} />
               </button>
               <span className="wallet-icon-box">
                 <FinanceIcon name="wallet" size={20} />
@@ -409,11 +419,11 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           </div>
 
           <div className="my-2">
-            <div className="text-3xl sm:text-[34px] font-black text-white tracking-tight flex items-baseline gap-1">
+            <div className="text-2xl sm:text-[34px] font-black text-white tracking-tight flex items-baseline gap-1 flex-wrap">
               {isBalanceHidden ? '••••••••' : isLoading ? '...' : (
                 <>
                   <span>{Math.round(totalAssets).toLocaleString('vi-VN')}</span>
-                  <span className="text-[#34d399] font-extrabold text-2xl sm:text-[28px]">₫</span>
+                  <span className="text-[#34d399] font-extrabold text-xl sm:text-[28px]">₫</span>
                 </>
               )}
             </div>
