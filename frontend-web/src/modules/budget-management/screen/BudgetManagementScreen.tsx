@@ -521,10 +521,10 @@ export function BudgetManagementScreen({ onNotify }: Props) {
   };
 
   return (
-    <main className="budget-management-page mx-auto flex min-h-[calc(100vh-64px)] w-full max-w-[1560px] flex-col gap-6 bg-[#F8FAFC] px-3 pb-24 pt-4 text-[#0F172A] sm:gap-6 sm:px-[22px] lg:px-[34px] lg:pb-10 lg:pt-6" aria-label="Quản lý ngân sách">
+    <main className="budget-management-page mx-auto flex min-h-[calc(100vh-64px)] w-full min-w-0 max-w-[1560px] flex-col gap-4 overflow-x-clip bg-[#F8FAFC] px-3 pb-24 pt-4 text-[#0F172A] sm:px-[22px] lg:h-[calc(100vh-76px)] lg:overflow-hidden lg:px-[34px] lg:pb-5 lg:pt-5" aria-label="Quản lý ngân sách">
 
       {/* 4 Cards thống kê tổng quan của tháng đang chọn */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Thống kê ngân sách">
+      <section className="grid shrink-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Thống kê ngân sách">
         {/* Card 1: Tổng hạn mức tháng */}
         <article className="budget-stat-card flex min-h-[135px] flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between">
@@ -603,8 +603,8 @@ export function BudgetManagementScreen({ onNotify }: Props) {
       </section>
 
       {/* Thanh công cụ: Chọn tháng, Bộ lọc & Nút Thêm ngân sách */}
-      <section className="flex flex-col gap-4" aria-label="Danh sách hạn mức ngân sách">
-        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+      <section className="flex flex-col gap-3 min-w-0 lg:flex-1 lg:min-h-0" aria-label="Danh sách hạn mức ngân sách">
+        <div className="flex shrink-0 flex-col justify-between gap-3 md:flex-row md:items-center min-w-0">
           {/* Trái: Tiêu đề gọn gàng giống App */}
           <div className="shrink-0">
             <h2 className="text-base sm:text-lg font-bold text-[#0F172A]">Ngân Sách Chi Tiêu</h2>
@@ -612,9 +612,9 @@ export function BudgetManagementScreen({ onNotify }: Props) {
           </div>
 
           {/* Phải: Cụm bộ lọc, Chọn tháng (ở giữa), Nút Thêm ngân sách */}
-          <div className="flex flex-nowrap items-center gap-2 py-0.5">
+          <div className="flex flex-wrap items-center gap-2 py-0.5 min-w-0 max-w-full">
             {/* Bộ lọc trạng thái kiểu pill xanh chuẩn theme */}
-            <div className="budget-filter-box inline-flex h-9 shrink-0 items-center rounded-xl bg-[#F1F5F9] p-1 gap-1">
+            <div className="budget-filter-box inline-flex h-9 max-w-full overflow-x-auto no-scrollbar items-center rounded-xl bg-[#F1F5F9] p-1 gap-1">
               {([
                 ['all', 'Tất cả'],
                 ['safe', 'An toàn'],
@@ -664,7 +664,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                     className="fixed inset-0 z-40"
                     onClick={() => setIsMonthDropdownOpen(false)}
                   />
-                  <div className="absolute right-0 top-full mt-1.5 z-50 w-44 rounded-2xl border border-[#e2eae4] dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-xl transition-all max-h-60 overflow-y-auto">
+                  <div className="absolute left-0 md:left-auto md:right-0 top-full mt-1.5 z-50 w-44 rounded-2xl border border-[#e2eae4] dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-xl transition-all max-h-60 overflow-y-auto">
                     <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
                       Chọn kỳ ngân sách
                     </div>
@@ -721,22 +721,40 @@ export function BudgetManagementScreen({ onNotify }: Props) {
           </div>
         </div>
 
-        {/* Danh sách các hạn mức ngân sách nhỏ của từng danh mục */}
-        {isLoading ? (
-          <div className="grid place-items-center rounded-2xl border border-[#E2E8F0] bg-white py-16 text-sm text-[#64748B]">
-            <span className="inline-block size-6 animate-spin rounded-full border-2 border-[#007F53] border-t-transparent" />
-            <p className="mt-2">Đang tải hạn mức ngân sách...</p>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#cbd5e1] bg-white py-14 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-[#F1F5F9] text-[#64748B]">
-              <FinanceIcon name="wallet" size={24} />
+        {/* Danh sách các hạn mức ngân sách nhỏ của từng danh mục (Khung trắng trượt độc lập) */}
+        <div className="flex flex-col rounded-3xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between border-b border-[#F1F5F9] dark:border-slate-800 px-5 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="grid size-8 place-items-center rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-[#007F53] dark:text-emerald-400">
+                <FinanceIcon name="wallet" size={16} />
+              </span>
+              <div>
+                <h3 className="m-0 text-sm font-bold text-[#0F172A] dark:text-slate-100">Ngân sách Chi tiêu</h3>
+                <p className="m-0 text-[11px] text-[#64748B] dark:text-slate-400">Định mức theo từng danh mục</p>
+              </div>
+            </div>
+            <span className="rounded-full bg-[#F1F5F9] dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-[#475569] dark:text-slate-300">
+              {filteredItems.length} danh mục
             </span>
-            <p className="mt-3 text-sm font-semibold text-[#0F172A]">Chưa có hạn mức ngân sách nào trong tháng này</p>
-            <p className="mt-1 text-xs text-[#64748B]">Hãy bấm nút &quot;+ Thêm ngân sách&quot; để thiết lập hạn mức cho từng danh mục chi tiêu.</p>
           </div>
-        ) : (
-          <div className="grid gap-3">
+
+          {isLoading ? (
+            <div className="grid flex-1 place-items-center py-16 text-sm text-[#64748B]">
+              <div className="flex flex-col items-center">
+                <span className="inline-block size-6 animate-spin rounded-full border-2 border-[#007F53] border-t-transparent" />
+                <p className="mt-2">Đang tải hạn mức ngân sách...</p>
+              </div>
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center py-14 text-center px-4">
+              <span className="grid size-12 place-items-center rounded-2xl bg-[#F1F5F9] text-[#64748B]">
+                <FinanceIcon name="wallet" size={24} />
+              </span>
+              <p className="mt-3 text-sm font-semibold text-[#0F172A] dark:text-slate-100">Chưa có hạn mức ngân sách nào trong tháng này</p>
+              <p className="mt-1 text-xs text-[#64748B]">Hãy bấm nút &quot;+ Thêm ngân sách&quot; để thiết lập hạn mức cho từng danh mục chi tiêu.</p>
+            </div>
+          ) : (
+            <div className="budget-pane-scroll flex-1 space-y-2.5 p-3.5 sm:p-4 min-w-0 lg:min-h-0 lg:overflow-y-auto">
             {filteredItems.map((item) => {
               const pct = Math.round(item.percentageUsed || 0);
               const isOver = pct > 100;
@@ -759,13 +777,13 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                 <div
                   key={item.id}
                   onClick={() => handleOpenDetail(item)}
-                  className="budget-item-card group flex w-full cursor-pointer flex-col items-start gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md hover:border-[#007F53]/40"
+                  className="budget-item-card group flex w-full min-w-0 cursor-pointer flex-col items-start gap-3 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md hover:border-[#007F53]/40"
                 >
-                  <div className="flex w-full items-center justify-between gap-3">
+                  <div className="flex w-full min-w-0 items-start sm:items-center justify-between gap-2.5 sm:gap-3">
                     {/* Trái: Icon & Tên danh mục */}
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-start sm:items-center gap-3">
                       <span
-                        className="budget-cat-icon-box grid size-11 shrink-0 place-items-center rounded-xl transition"
+                        className="budget-cat-icon-box grid size-10 sm:size-11 shrink-0 place-items-center rounded-xl transition"
                         style={{
                           backgroundColor: catTheme.bgLight,
                           borderColor: catTheme.border,
@@ -776,11 +794,16 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                       >
                         <FinanceIcon name={catIcon} size={20} />
                       </span>
-                      <div className="min-w-0">
-                        <span className="budget-item-title block truncate text-sm font-semibold text-[#0F172A] group-hover:text-[#007F53]">
-                          {item.name || catName}
-                        </span>
-                        <span className="budget-item-sub mt-0.5 block truncate text-xs text-[#64748B]">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2 sm:block">
+                          <span className="budget-item-title block truncate text-sm font-semibold text-[#0F172A] group-hover:text-[#007F53]">
+                            {item.name || catName}
+                          </span>
+                          <span className={`inline-flex shrink-0 sm:hidden rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBg} ${statusColor}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <span className="budget-item-sub mt-0.5 block text-xs text-[#64748B] sm:truncate">
                           {item.name && item.name !== catName && (
                             <span
                               className="budget-item-tag font-semibold mr-1.5"
@@ -791,11 +814,14 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                           )}
                           Đã dùng {spent.toLocaleString('vi-VN')} đ / {limit.toLocaleString('vi-VN')} đ
                         </span>
+                        <span className="budget-item-rem mt-1 block sm:hidden text-xs text-[#64748B]">
+                          Còn lại: <strong className={rem >= 0 ? 'text-[#16a34a] budget-val-safe' : 'text-[#dc2626] budget-val-over'}>{rem.toLocaleString('vi-VN')} đ</strong>
+                        </span>
                       </div>
                     </div>
 
-                    {/* Phải: Trạng thái & Số tiền còn lại */}
-                    <div className="shrink-0 text-right">
+                    {/* Phải (Desktop >= sm): Trạng thái & Số tiền còn lại */}
+                    <div className="hidden sm:block shrink-0 text-right">
                       <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold ${statusBg} ${statusColor}`}>
                         {statusLabel}
                       </span>
@@ -810,8 +836,9 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                 </div>
               );
             })}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Modal Thêm ngân sách hỗ trợ 2 chế độ: Gộp danh mục & Bảng cả tháng */}

@@ -299,7 +299,7 @@ export default function AppScreen() {
         }} 
       />
       
-      <div className={`main-shell ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <div className={`main-shell ${isSidebarCollapsed ? 'sidebar-collapsed' : ''} ${['/ai-assistant', '/groups', '/debts', '/budget', '/goals'].includes(location.pathname) ? 'viewport-locked' : ''}`}>
         <DashboardHeaderSection 
           onNotify={setNotice} 
           onOpenProfile={() => navigate('/profile')}
@@ -346,7 +346,7 @@ export default function AppScreen() {
       </div>
 
       {/* Floating Action Buttons */}
-      {location.pathname !== '/scan-invoice' && (
+      {location.pathname !== '/scan-invoice' && location.pathname !== '/ai-assistant' && (
         <FloatingActions 
           onAddTransaction={() => navigate('/add-transaction')}
           onOpenInvoiceScanner={() => navigate('/scan-invoice')}
