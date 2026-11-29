@@ -11,7 +11,8 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Eye, EyeOff, ChevronLeft, AlertTriangle, CheckCircle2, Lock } from 'lucide-react-native';
+import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { Eye, EyeOff, ChevronLeft, AlertTriangle, CheckCircle2, Lock, Calendar } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authApi } from '../api/authApi';
 import { styles } from './RegisterScreen.styles';
@@ -34,6 +35,8 @@ export function RegisterScreen({
   const [fullName, setFullName] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [username, setUsername] = React.useState('');
+  const [dateOfBirth, setDateOfBirth] = React.useState('');
+  const [showDobPicker, setShowDobPicker] = React.useState(false);
   const [otp, setOtp] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [confirmPassword, setConfirmPassword] = React.useState('');
@@ -50,10 +53,11 @@ export function RegisterScreen({
 
   const [loading, setLoading] = React.useState(false);
   const [sendingOtp, setSendingOtp] = React.useState(false);
+  const [verifyingOtp, setVerifyingOtp] = React.useState(false);
   const [otpSent, setOtpSent] = React.useState(false);
+  const [emailVerified, setEmailVerified] = React.useState(false);
   const [countdown, setCountdown] = React.useState(0);
   const [error, setError] = React.useState('');
-  const [successMsg, setSuccessMsg] = React.useState('');
   const [legalModalVisible, setLegalModalVisible] = React.useState(false);
   const [legalModalTab, setLegalModalTab] = React.useState<'terms' | 'privacy'>('terms');
 
@@ -99,18 +103,41 @@ export function RegisterScreen({
     }
 
     setError('');
-    setSuccessMsg('');
     setSendingOtp(true);
 
     try {
-      const res = await authApi.sendRegisterOtp(cleanEmail);
-      setSuccessMsg(res.message || 'Mã OTP 6 số đã được gửi tới email của bạn!');
+      await authApi.sendRegisterOtp(cleanEmail);
       setOtpSent(true);
+      setEmailVerified(false);
       startCountdown();
     } catch (err: any) {
       setError(err?.message || 'Không thể gửi mã xác thực. Vui lòng kiểm tra lại.');
     } finally {
       setSendingOtp(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    const cleanEmail = email.trim();
+    const cleanOtp = otp.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return setError('Vui lòng nhập địa chỉ email hợp lệ.');
+    }
+    if (cleanOtp.length < 6) {
+      return setError('Vui lòng nhập đủ 6 số mã OTP.');
+    }
+
+    setError('');
+    setVerifyingOtp(true);
+    try {
+      await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
+      setEmailVerified(true);
+      if (countdownRef.current) clearInterval(countdownRef.current);
+      setCountdown(0);
+    } catch (err: any) {
+      setError(err?.message || 'Mã OTP không đúng hoặc đã hết hạn.');
+    } finally {
+      setVerifyingOtp(false);
     }
   };
 
@@ -134,6 +161,9 @@ export function RegisterScreen({
     }
     if (!email.trim() || !email.includes('@')) {
       return setError('Vui lòng nhập địa chỉ email hợp lệ.');
+    }
+    if (!emailVerified) {
+      return setError('Vui lòng lấy mã OTP và nhấn "Xác nhận" để xác thực email trước khi đăng ký.');
     }
     if (!otp.trim() || otp.trim().length < 6) {
       return setError('Vui lòng nhập mã OTP 6 số đã gửi về email của bạn.');
@@ -159,6 +189,7 @@ export function RegisterScreen({
         fullName: fullName.trim(),
         email: email.trim().toLowerCase(),
         username: username.trim() || undefined,
+        dateOfBirth: dateOfBirth || undefined,
         otp: otp.trim(),
         password,
       });
@@ -211,14 +242,6 @@ export function RegisterScreen({
                 <View style={styles.alertBox}>
                   <AlertTriangle size={16} color="#DC2626" strokeWidth={2.2} />
                   <Text style={styles.alertText}>{error}</Text>
-                </View>
-              ) : null}
-
-              {/* Thông báo thành công gửi OTP */}
-              {successMsg ? (
-                <View style={styles.successBox}>
-                  <CheckCircle2 size={16} color={isDark ? themeColors.accentGreen : '#00A86B'} strokeWidth={2.2} />
-                  <Text style={[styles.successText, isDark && { color: themeColors.accentGreen }]}>{successMsg}</Text>
                 </View>
               ) : null}
             </View>
@@ -293,6 +316,57 @@ export function RegisterScreen({
                 </View>
               </View>
 
+              {/* Ngày sinh (thay vào vị trí cũ, ngay trước/sau Email) */}
+              <View style={styles.formGroup}>
+                <Text style={[styles.formLabel, isDark && { color: themeColors.textSecondary }]}>
+                  Ngày sinh <Text style={styles.formOptionalText}>(tùy chọn)</Text>
+                </Text>
+                <Pressable
+                  onPress={() => setShowDobPicker(true)}
+                  style={[
+                    styles.formInputWrap,
+                    { height: inputHeight, justifyContent: 'space-between' },
+                    isDark && {
+                      backgroundColor: themeColors.surfaceSubtle,
+                      borderColor: themeColors.cardBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      color: dateOfBirth
+                        ? (isDark ? themeColors.textPrimary : '#0f172a')
+                        : (isDark ? themeColors.textMuted : '#9ca3af'),
+                    }}
+                  >
+                    {dateOfBirth
+                      ? `${dateOfBirth.slice(8, 10)}/${dateOfBirth.slice(5, 7)}/${dateOfBirth.slice(0, 4)}`
+                      : 'dd/mm/yyyy'}
+                  </Text>
+                  <Calendar size={17} color={isDark ? themeColors.textMuted : '#64748b'} />
+                </Pressable>
+                {showDobPicker && (
+                  <DateTimePicker
+                    value={dateOfBirth ? new Date(`${dateOfBirth}T00:00:00`) : new Date(2000, 0, 1)}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    maximumDate={new Date()}
+                    onChange={(event: DateTimePickerEvent, selected?: Date) => {
+                      if (Platform.OS !== 'ios') setShowDobPicker(false);
+                      if (event.type === 'set' && selected) {
+                        const y = selected.getFullYear();
+                        const m = String(selected.getMonth() + 1).padStart(2, '0');
+                        const d = String(selected.getDate()).padStart(2, '0');
+                        setDateOfBirth(`${y}-${m}-${d}`);
+                      } else if (event.type === 'dismissed') {
+                        setShowDobPicker(false);
+                      }
+                    }}
+                  />
+                )}
+              </View>
+
               {/* Email */}
               <View style={styles.formGroup}>
                 <Text style={[styles.formLabel, isDark && { color: themeColors.textSecondary }]}>
@@ -312,8 +386,15 @@ export function RegisterScreen({
                 >
                   <TextInput
                     value={email}
+                    editable={!emailVerified}
                     onChangeText={(val) => {
                       setEmail(val);
+                      setOtp('');
+                      if (otpSent || emailVerified) {
+                        setOtpSent(false);
+                        setEmailVerified(false);
+                        setCountdown(0);
+                      }
                       if (error) setError('');
                     }}
                     onFocus={() => setEmailFocused(true)}
@@ -327,64 +408,122 @@ export function RegisterScreen({
                     returnKeyType="next"
                   />
                 </View>
+
+                {/* Thông báo đã gửi OTP ngay dưới dòng nhập Email */}
+                {otpSent && !emailVerified ? (
+                  <View style={[styles.successBox, { marginTop: 6, marginBottom: 0 }]}>
+                    <CheckCircle2 size={15} color={isDark ? themeColors.accentGreen : '#00A86B'} strokeWidth={2.2} />
+                    <Text style={[styles.successText, isDark && { color: themeColors.accentGreen }]}>
+                      Đã gửi mã OTP đến {email.trim()}. Nếu không tìm thấy, vui lòng kiểm tra mục Thư rác (Spam).
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
-              {/* Mã OTP */}
-              <View style={styles.formGroup}>
-                <Text style={[styles.formLabel, isDark && { color: themeColors.textSecondary }]}>
-                  Mã OTP <Text style={styles.formLabelRequired}>*</Text>
-                </Text>
-                <View style={styles.otpRowWrap}>
-                  <View
-                    style={[
-                      styles.formInputWrap,
-                      styles.otpInputWrap,
-                      { height: inputHeight },
-                      isDark && {
-                        backgroundColor: themeColors.surfaceSubtle,
-                        borderColor: themeColors.cardBorder,
-                      },
-                      otpFocused && styles.formInputWrapFocused,
-                      otpFocused && isDark && { borderColor: themeColors.accentGreen },
-                    ]}
-                  >
-                    <TextInput
-                      value={otp}
-                      onChangeText={(val) => {
-                        setOtp(val.replace(/\D/g, ''));
-                        if (error) setError('');
-                      }}
-                      onFocus={() => setOtpFocused(true)}
-                      onBlur={() => setOtpFocused(false)}
-                      keyboardType="number-pad"
-                      maxLength={6}
-                      placeholder="Nhập 6 số OTP"
-                      placeholderTextColor={isDark ? themeColors.textMuted : '#9ca3af'}
-                      style={[styles.formInput, isDark && { color: themeColors.textPrimary }]}
-                      returnKeyType="next"
-                    />
+              {/* Mã OTP (ẩn khi đã xác nhận đúng OTP) */}
+              {emailVerified ? (
+                <View style={[styles.successBox, { justifyContent: 'space-between', marginBottom: 8 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <CheckCircle2 size={16} color={isDark ? themeColors.accentGreen : '#007F53'} strokeWidth={2.2} />
+                    <Text style={[styles.successText, isDark && { color: themeColors.accentGreen }]}>
+                      Email đã được xác nhận thành công
+                    </Text>
                   </View>
                   <Pressable
-                    onPress={handleSendOtp}
-                    disabled={sendingOtp || countdown > 0}
-                    style={({ pressed }) => [
-                      styles.otpSendBtn,
-                      { height: inputHeight },
-                      isDark && { backgroundColor: themeColors.primaryDark },
-                      (sendingOtp || countdown > 0) && styles.otpSendBtnDisabled,
-                      pressed && styles.pressed,
-                    ]}
+                    onPress={() => {
+                      setEmailVerified(false);
+                      setOtpSent(false);
+                      setOtp('');
+                    }}
                   >
-                    {sendingOtp ? (
-                      <ActivityIndicator size="small" color="#ffffff" />
-                    ) : (
-                      <Text style={styles.otpSendBtnText}>
-                        {countdown > 0 ? `${countdown}s` : otpSent ? 'Gửi lại mã' : 'Lấy mã OTP'}
-                      </Text>
-                    )}
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? themeColors.accentGreen : '#007F53', textDecorationLine: 'underline' }}>
+                      Đổi email
+                    </Text>
                   </Pressable>
                 </View>
-              </View>
+              ) : (
+                <View style={styles.formGroup}>
+                  <Text style={[styles.formLabel, isDark && { color: themeColors.textSecondary }]}>
+                    Mã OTP xác thực email <Text style={styles.formLabelRequired}>*</Text>
+                  </Text>
+                  <View style={styles.otpRowWrap}>
+                    <View
+                      style={[
+                        styles.formInputWrap,
+                        styles.otpInputWrap,
+                        { height: inputHeight },
+                        isDark && {
+                          backgroundColor: themeColors.surfaceSubtle,
+                          borderColor: themeColors.cardBorder,
+                        },
+                        otpFocused && styles.formInputWrapFocused,
+                        otpFocused && isDark && { borderColor: themeColors.accentGreen },
+                      ]}
+                    >
+                      <TextInput
+                        value={otp}
+                        onChangeText={(val) => {
+                          setOtp(val.replace(/\D/g, ''));
+                          if (error) setError('');
+                        }}
+                        onFocus={() => setOtpFocused(true)}
+                        onBlur={() => setOtpFocused(false)}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        placeholder="6 số OTP"
+                        placeholderTextColor={isDark ? themeColors.textMuted : '#9ca3af'}
+                        style={[styles.formInput, isDark && { color: themeColors.textPrimary }]}
+                        returnKeyType="next"
+                      />
+                    </View>
+                    <Pressable
+                      onPress={handleSendOtp}
+                      disabled={sendingOtp || countdown > 0}
+                      style={({ pressed }) => [
+                        styles.otpSendBtn,
+                        { height: inputHeight, paddingHorizontal: 10 },
+                        isDark && { backgroundColor: themeColors.primaryDark },
+                        (sendingOtp || countdown > 0) && styles.otpSendBtnDisabled,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      {sendingOtp ? (
+                        <ActivityIndicator size="small" color="#ffffff" />
+                      ) : (
+                        <Text style={styles.otpSendBtnText}>
+                          {countdown > 0 ? `${countdown}s` : otpSent ? 'Gửi lại' : 'Lấy mã'}
+                        </Text>
+                      )}
+                    </Pressable>
+                    {otpSent && (
+                      <Pressable
+                        onPress={handleVerifyOtp}
+                        disabled={verifyingOtp || otp.trim().length < 6}
+                        style={({ pressed }) => [
+                          styles.otpSendBtn,
+                          {
+                            height: inputHeight,
+                            paddingHorizontal: 12,
+                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5',
+                            borderWidth: 1,
+                            borderColor: '#007F53',
+                          },
+                          (verifyingOtp || otp.trim().length < 6) && { opacity: 0.45 },
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        {verifyingOtp ? (
+                          <ActivityIndicator size="small" color="#007F53" />
+                        ) : (
+                          <Text style={[styles.otpSendBtnText, { color: isDark ? '#6EE7B7' : '#007F53' }]}>
+                            Xác nhận
+                          </Text>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              )}
 
               {/* Mật khẩu */}
               <View style={styles.formGroup}>

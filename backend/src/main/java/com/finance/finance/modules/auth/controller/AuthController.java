@@ -57,6 +57,30 @@ public class AuthController {
     }
 
     /**
+     * Verify OTP for email verification before registration
+     * POST /api/v1/auth/verify-register-otp
+     */
+    @PostMapping("/verify-register-otp")
+    public ResponseEntity<Map<String, Object>> verifyRegisterOtp(@RequestBody Map<String, String> body) {
+        String email = body.get("email");
+        String otp = body.get("otp");
+        if (email == null || email.isBlank() || otp == null || otp.isBlank()) {
+            Map<String, Object> errResponse = new HashMap<>();
+            errResponse.put("success", false);
+            errResponse.put("message", "Vui lòng nhập đầy đủ email và mã OTP 6 số");
+            return ResponseEntity.badRequest().body(errResponse);
+        }
+
+        MessageResponse messageResponse = authService.verifyRegistrationOtp(email, otp);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("message", messageResponse.getMessage());
+
+        return ResponseEntity.ok(response);
+    }
+
+    /**
      * Register a new user
      * POST /api/v1/auth/register
      */

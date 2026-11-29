@@ -115,6 +115,7 @@ public class TransactionService {
         // Update balances
         if (request.getTransactionType() == TransactionType.EXPENSE) {
             balanceAfter = balanceBefore.subtract(request.getAmount());
+            ensureNonNegativeBalance(account, balanceAfter, "thực hiện giao dịch chi tiêu");
             account.setBalance(balanceAfter);
             accountRepository.save(account);
         } else if (request.getTransactionType() == TransactionType.INCOME) {
@@ -126,6 +127,7 @@ public class TransactionService {
             if (request.getTransferFee() != null && request.getTransferFee().compareTo(BigDecimal.ZERO) > 0) {
                 balanceAfter = balanceAfter.subtract(request.getTransferFee());
             }
+            ensureNonNegativeBalance(account, balanceAfter, "thực hiện chuyển khoản");
             account.setBalance(balanceAfter);
             accountRepository.save(account);
 
@@ -458,6 +460,13 @@ public class TransactionService {
         }
     }
 
+    private void ensureNonNegativeBalance(Account account, BigDecimal nextBalance, String actionLabel) {
+        if (!account.isCreditCard() && nextBalance.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(
+                    "Số dư tài khoản \"" + account.getName() + "\" không đủ để " + actionLabel);
+        }
+    }
+
     private void revertAccountBalancesForTransaction(UUID userId, Transaction transaction) {
         if (transaction.getAccountId() == null) return;
         Account account = requireOwnedAccount(transaction.getAccountId(), userId, "source");
@@ -465,7 +474,9 @@ public class TransactionService {
             account.setBalance(account.getBalance().add(transaction.getAmount()));
             accountRepository.save(account);
         } else if (transaction.getType() == TransactionType.INCOME) {
-            account.setBalance(account.getBalance().subtract(transaction.getAmount()));
+            BigDecimal nextBalance = account.getBalance().subtract(transaction.getAmount());
+            ensureNonNegativeBalance(account, nextBalance, "hoàn tác giao dịch thu nhập");
+            account.setBalance(nextBalance);
             accountRepository.save(account);
         } else if (transaction.getType() == TransactionType.TRANSFER) {
             BigDecimal revertAmount = transaction.getAmount();
@@ -477,7 +488,9 @@ public class TransactionService {
 
             Account toAccount = requireOwnedAccount(transaction.getToAccountId(), userId, "destination");
             BigDecimal toAmount = transaction.getToAmount() != null ? transaction.getToAmount() : transaction.getAmount();
-            toAccount.setBalance(toAccount.getBalance().subtract(toAmount));
+            BigDecimal nextDestBalance = toAccount.getBalance().subtract(toAmount);
+            ensureNonNegativeBalance(toAccount, nextDestBalance, "hoàn tác giao dịch nhận chuyển khoản");
+            toAccount.setBalance(nextDestBalance);
             accountRepository.save(toAccount);
         }
     }
@@ -490,6 +503,7 @@ public class TransactionService {
 
         if (transaction.getType() == TransactionType.EXPENSE) {
             balanceAfter = balanceBefore.subtract(transaction.getAmount());
+            ensureNonNegativeBalance(account, balanceAfter, "cập nhật giao dịch chi tiêu");
             account.setBalance(balanceAfter);
             accountRepository.save(account);
         } else if (transaction.getType() == TransactionType.INCOME) {
@@ -502,6 +516,7 @@ public class TransactionService {
                 deductAmount = deductAmount.add(transaction.getFeeAmount());
             }
             balanceAfter = balanceBefore.subtract(deductAmount);
+            ensureNonNegativeBalance(account, balanceAfter, "cập nhật chuyển khoản");
             account.setBalance(balanceAfter);
             accountRepository.save(account);
 

@@ -61,6 +61,7 @@ import { finAiSyncEmitter } from '../modules/ai-assistant/api/finAiSyncEmitter';
 import { floatingChatEmitter } from './floatingChatEmitter';
 
 const finAiAvatarImg = require('../assets/finai-avatar.png');
+const finAiAvatarDarkImg = require('../assets/finai-avatar-dark.png');
 const floatingChatDarkImg = require('../assets/icons/floating_chat_dark.png');
 const floatingChatLightImg = require('../assets/icons/floating_chat_light.png');
 
@@ -908,7 +909,11 @@ export function FloatingChatIcons({
           {activePopup === 'AI' ? (
             <X size={26} color="#FFFFFF" strokeWidth={2.4} />
           ) : (
-            <Image source={finAiAvatarImg} style={styles.finAiAvatarImg} resizeMode="cover" />
+            <Image
+              source={isDark ? finAiAvatarDarkImg : finAiAvatarImg}
+              style={styles.finAiAvatarImg}
+              resizeMode="cover"
+            />
           )}
         </Pressable>
       </View>

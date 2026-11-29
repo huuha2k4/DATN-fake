@@ -85,6 +85,108 @@ abstract class FinAiWriteAcceptance {
         secondCategory = categories.get(1);
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void childWalletReadUsesLinkedWalletAndActualReceiptDates() {
+        UUID parent = newUser();
+        UUID child = newUser();
+        UUID group = database.queryForObject("""
+                insert into core.groups(name, group_type, owner_id, base_currency)
+                values ('FinAI wallet fixture', 'FAMILY', ?, 'VND') returning id
+                """, UUID.class, parent);
+        database.update("insert into core.group_members(group_id,user_id,is_child_profile) values (?,?,true)", group, child);
+        UUID wallet = database.queryForObject("""
+                insert into core.child_wallets(group_id, user_id, child_name, date_of_birth, balance, currency, privacy_level)
+                values (?, ?, 'Synthetic child', date '2016-01-01', 42000, 'VND', 'FULL_ACCESS') returning id
+                """, UUID.class, group, child);
+        UUID categoryId = database.queryForObject("""
+                select id from core.categories where kind = 'EXPENSE' and is_system and deleted_at is null limit 1
+                """, UUID.class);
+
+        recordChildWalletEntry(wallet, categoryId, parent, 30000, "[INCOME_DEPOSIT] Weekly", "APPROVED",
+                "2026-11-15T17:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, parent, 20000, "[MONEY_REQUEST] School", "APPROVED",
+                "2026-11-14T10:00:00Z", "2026-11-16T17:30:00Z");
+        recordChildWalletEntry(wallet, categoryId, null, 10000, "[INCOME_ALLOWANCE] Scheduled", "APPROVED",
+                "2026-11-16T10:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, parent, 6000, "[MONEY_REQUEST] Later", "PENDING",
+                "2026-11-16T10:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, parent, 7000, "[INCOME_CHORE] Reward", "APPROVED",
+                "2026-11-16T10:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, child, 8000, "[INCOME_DEPOSIT] Self recorded", "APPROVED",
+                "2026-11-16T10:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, parent, 9000, "[INCOME_DEPOSIT] Next day", "APPROVED",
+                "2026-11-17T17:00:00Z", null);
+
+        recordChildWalletEntry(wallet, categoryId, child, 20000, "Bút thước", "APPROVED",
+                "2026-11-16T15:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, child, 12000, "Ăn trưa", "APPROVED",
+                "2026-11-15T15:00:00Z", "2026-11-16T18:15:00Z");
+        recordChildWalletEntry(wallet, categoryId, child, 12000, "Nộp tiền vào quỹ/mục tiêu: Mua sách", "APPROVED",
+                "2026-11-16T15:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, child, 11000, "[INCOME_GIFT] Rút từ mục tiêu tiết kiệm", "APPROVED",
+                "2026-11-16T15:00:00Z", null);
+        recordChildWalletEntry(wallet, categoryId, child, 99000, "Đang chờ", "PENDING",
+                "2026-11-16T15:00:00Z", null);
+
+        var period = Map.<String, Object>of("fromDate", "2026-11-16", "toDate", "2026-11-17",
+                "timezone", "Asia/Ho_Chi_Minh");
+        var result = (Map<?, ?>) tools.executeRead(child, "get_child_wallet_info", period);
+        var data = (Map<?, ?>) result.get("data");
+        assertThat((BigDecimal) data.get("balance")).isEqualByComparingTo("42000");
+        assertThat((BigDecimal) data.get("allowanceReceived")).isEqualByComparingTo("60000");
+        var parentResult = (Map<?, ?>) tools.executeRead(parent, "get_child_wallet_info", period);
+        assertThat(parentResult.get("data")).isEqualTo(Map.of("hasChildWallet", false));
+
+        var overview = (Map<?, ?>) tools.executeRead(child, "get_financial_overview", period);
+        var cashflow = (Map<?, ?>) ((Map<?, ?>) overview.get("data")).get("cashflow");
+        var summary = (Map<?, ?>) cashflow.get("summary");
+        assertThat((BigDecimal) summary.get("totalExpense")).isEqualByComparingTo("32000");
+        assertThat((BigDecimal) summary.get("totalIncome")).isEqualByComparingTo("75000");
+        var expenses = new LinkedHashMap<>(period);
+        expenses.put("transactionType", "EXPENSE");
+        expenses.put("pageSize", 1);
+        var history = (Map<?, ?>) tools.executeRead(child, "get_transactions", expenses);
+        var historyData = (Map<?, ?>) history.get("data");
+        assertThat(historyData.get("totalElements")).isEqualTo(2);
+        assertThat((java.util.List<?>) historyData.get("content")).hasSize(1);
+        assertThat(historyData.get("content").toString()).contains("Ăn trưa", "2026-11-17");
+
+        var childSpend = new LinkedHashMap<>(Map.<String, Object>of("groupId", group, "walletId", wallet,
+                "amount", 2000, "categoryId", categoryId, "description", "Bút chì", "transactionType", "EXPENSE"));
+        var proposal = actions.createPending(child, null, null, "create_child_spend", childSpend);
+        assertThat(proposal.getStatus()).isEqualTo(FinAiActionStatus.PENDING);
+        assertThat(database.queryForObject("select balance from core.child_wallets where id=?", BigDecimal.class, wallet))
+                .isEqualByComparingTo("42000");
+        assertThat(actions.confirm(child, proposal.getActionId()).getStatus()).isEqualTo(FinAiActionStatus.COMPLETED);
+        assertThat(database.queryForObject("select balance from core.child_wallets where id=?", BigDecimal.class, wallet))
+                .isEqualByComparingTo("40000");
+        childSpend.put("walletId", UUID.randomUUID());
+        assertThatThrownBy(() -> tools.prepareWrite(child, "create_child_spend", childSpend))
+                .isInstanceOf(BusinessException.class);
+
+        var goal = (com.finance.finance.modules.goal.dto.response.GoalResponse) tools.executeWrite(child, "create_goal",
+                Map.of("name", "Mua sách", "targetAmount", 100000, "goalType", "EDUCATION", "currencyCode", "VND"));
+        var contribution = new LinkedHashMap<>(Map.<String, Object>of("goalId", goal.getId(), "amount", 5000));
+        assertThatThrownBy(() -> tools.prepareWrite(child, "contribute_to_goal", contribution))
+                .isInstanceOf(BusinessException.class);
+        contribution.put("sourceAccountId", wallet);
+        var goalPreview = tools.prepareWrite(child, "contribute_to_goal", contribution);
+        assertThat(goalPreview.preview()).containsEntry("balanceImpact", true).containsEntry("accountId", wallet);
+        assertThatThrownBy(() -> tools.prepareWrite(child, "deposit_child_wallet",
+                Map.of("groupId", group, "walletId", wallet, "amount", 5000, "source", "GROUP_FUND")))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    private void recordChildWalletEntry(UUID wallet, UUID categoryId, UUID responder, int amount, String description,
+                                        String status, String createdAt, String respondedAt) {
+        database.update("""
+                insert into core.child_spend_requests
+                    (wallet_id, category_id, amount, description, status, responded_by_user_id, created_at, responded_at)
+                values (?, ?, ?, ?, ?, ?, cast(? as timestamptz), cast(? as timestamptz))
+                """, wallet, categoryId, amount, description, status, responder, createdAt, respondedAt);
+    }
+
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"create_transaction", "transfer", "create_budget", "update_budget",
             "create_goal", "contribute_to_goal", "create_debt", "record_debt_payment", "collect_debt",

@@ -6,6 +6,7 @@ import {
   GroupBalanceResponse,
   GroupMemberResponse,
   GroupResponse,
+  SettlementResponse,
   SimplifiedDebt,
 } from '../../api/groupApi';
 import { useAppTheme } from '../../../../context/ThemeContext';
@@ -13,6 +14,7 @@ import { useAppTheme } from '../../../../context/ThemeContext';
 export interface GroupBalancesTabProps {
   balanceData: GroupBalanceResponse | null;
   members: GroupMemberResponse[];
+  settlements?: SettlementResponse[];
   currentUser: { id?: string; fullName?: string; username?: string; email?: string } | null;
   onSettleDebt: (debt: { toUserId: string; toUserName: string; amount: number }) => void;
   onRemindDebt?: (debt: { fromUserId: string; fromUserName: string; amount: number }) => void;
@@ -25,6 +27,7 @@ function formatVND(val: number) {
 export const GroupBalancesTab: React.FC<GroupBalancesTabProps> = ({
   balanceData,
   members,
+  settlements = [],
   currentUser,
   onSettleDebt,
   onRemindDebt,
@@ -73,9 +76,23 @@ export const GroupBalancesTab: React.FC<GroupBalancesTabProps> = ({
     }
   });
 
-  // Tìm khoản gợi ý thanh toán đầu tiên (nếu mình đang nợ ai đó)
+  const isDebtPending = (fromId: string, toId: string, amount: number) => {
+    const pendingSum = settlements
+      .filter(
+        (s) =>
+          s.status === 'PENDING' &&
+          String(s.fromUserId).toLowerCase() === String(fromId).toLowerCase() &&
+          String(s.toUserId).toLowerCase() === String(toId).toLowerCase()
+      )
+      .reduce((sum, s) => sum + (s.amount || 0), 0);
+    return pendingSum > 0 && pendingSum >= amount;
+  };
+
+  // Tìm khoản gợi ý thanh toán đầu tiên (nếu mình đang nợ ai đó và chưa có yêu cầu chờ duyệt đủ)
   const firstDebtOfMine = simplifiedDebts.find(
-    (d) => String(d.fromUserId).toLowerCase() === currentUserIdStr
+    (d) =>
+      String(d.fromUserId).toLowerCase() === currentUserIdStr &&
+      !isDebtPending(d.fromUserId, d.toUserId, d.amount)
   );
 
   return (
@@ -236,7 +253,11 @@ export const GroupBalancesTab: React.FC<GroupBalancesTabProps> = ({
                     )}
 
                     {/* Nút hành động ngay bên dưới số tiền */}
-                    {isMeBorrower ? (
+                    {isDebtPending(debt.fromUserId, debt.toUserId, debt.amount) ? (
+                      <View style={[styles.neutralBtn, { backgroundColor: isDark ? '#451A03' : '#FEF3C7', borderColor: isDark ? '#92400E' : '#FDE68A' }]}>
+                        <Text style={[styles.neutralBtnText, { color: isDark ? '#FCD34D' : '#B45309' }]}>Chờ xác nhận</Text>
+                      </View>
+                    ) : isMeBorrower ? (
                       <Pressable
                         onPress={() =>
                           onSettleDebt({

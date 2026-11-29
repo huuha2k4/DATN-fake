@@ -469,7 +469,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
   };
 
   return (
-    <div className="debt-page-container flex flex-col gap-4 lg:h-[calc(100vh-76px)] lg:overflow-hidden">
+    <div className="debt-page-container mx-auto flex min-h-[calc(100vh-64px)] w-full max-w-[1560px] flex-col gap-5 px-4 pb-24 pt-5 sm:px-6 lg:px-8 lg:pb-12">
       {/* Top Banner Stats (Pinned) */}
       <div className="grid shrink-0 grid-cols-1 gap-3.5 sm:grid-cols-2">
         <div className="flex items-center gap-4 rounded-2xl border border-rose-200/80 bg-gradient-to-br from-rose-50/90 via-white to-rose-50/40 p-4 shadow-2xs dark:border-rose-900/50 dark:from-rose-950/35 dark:via-slate-900 dark:to-rose-950/20">
@@ -572,8 +572,8 @@ export function DebtManagementScreen({ onNotify }: Props) {
         </button>
       </div>
 
-      {/* Main Scrollable List Card */}
-      <div className="flex flex-1 flex-col rounded-3xl border border-[#E2E8F0] bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:min-h-0 lg:overflow-hidden">
+      {/* Main List Card */}
+      <div className="flex flex-col rounded-3xl border border-[#E2E8F0] bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
         {isLoading ? (
           <div className="grid flex-1 place-items-center py-20 text-xs font-semibold text-gray-500">
             <div className="flex flex-col items-center">
@@ -601,7 +601,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
             </div>
           </div>
         ) : (
-          <div className="debt-pane-scroll flex-1 space-y-2.5 p-3 sm:p-4 lg:min-h-0 lg:overflow-y-auto">
+          <div className="space-y-2.5 p-3 sm:p-4">
             {debts.map((item) => {
               const isBorrowing = item.debt_type === 'BORROWING';
               const partnerName = isBorrowing ? item.creditor_name || 'Người cho vay' : item.debtor_name || 'Người vay';

@@ -22,7 +22,7 @@ import { useAppTheme } from '../../../context/ThemeContext';
 import { useAppDialog, AppAlert as Alert } from '../../../context/DialogContext';
 import { useMobileQueryRevalidation } from '../../core/utils/useMobileQueryRevalidation';
 
-const BG_INCOME_WAVE = require('../../add-transaction/assets/bg-income-wave.jpg');
+const BG_INCOME_WAVE = require('../../../assets/icons/groups/family_banner_clean_bg.png');
 const WALLET_3D_ICON = require('../../../assets/icons/hero_wallet_3d.png');
 import {
   accountApi,

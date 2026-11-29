@@ -1,4 +1,4 @@
-FROM python:3.10-slim
+FROM python:3.10-slim AS base
 
 # Thư viện hệ thống cần cho OpenCV và PaddleOCR
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,3 +24,10 @@ COPY classify_data ./classify_data
 EXPOSE 8000
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM base AS pooled
+RUN pip install --no-cache-dir "redis>=5,<7" "tzdata>=2024.1"
+COPY --from=finora_ai /ai_gateway.py ./ai_gateway.py
+COPY --from=finora_ai /gateway_ops.py ./gateway_ops.py
+
+FROM base AS standalone

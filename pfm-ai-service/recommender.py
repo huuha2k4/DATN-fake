@@ -39,16 +39,9 @@ def get_llm():
         except Exception:
             return None
     else:
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key or "YOUR_GEMINI_API_KEY" in api_key:
-            return None
         try:
-            from langchain_google_genai import ChatGoogleGenerativeAI
-            return ChatGoogleGenerativeAI(
-                model="gemini-3.5-flash",
-                temperature=0.3,
-                google_api_key=api_key
-            )
+            from gemini_models import pooled_model
+            return pooled_model("gemini-3.5-flash", 0.3)
         except Exception:
             return None
 
@@ -441,9 +434,9 @@ YÊU CẦU ĐẦU RA (BẮT BUỘC TRẢ VỀ ĐÚNG ĐỊNH DẠNG JSON SAU, KH
                         r["action_steps"] = enh["action_steps"]
 
             return new_overall, recommendations
-        except Exception as err:
+        except Exception:
             # Fallback an toàn về template nếu LLM quá tải hoặc lỗi parse
-            print(f"[AI 5 Recommender] LLM enhancement fallback: {err}")
+            print("[AI 5 Recommender] LLM enhancement fallback")
             return baseline_overall_advice, recommendations
 
 

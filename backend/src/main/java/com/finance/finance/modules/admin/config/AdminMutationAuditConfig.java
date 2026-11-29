@@ -1,6 +1,7 @@
 package com.finance.finance.modules.admin.config;
 
 import com.finance.finance.modules.admin.controller.AdminController;
+import com.finance.finance.modules.admin.gateway.AdminGatewayController;
 import com.finance.finance.modules.audit.model.AuditEventType;
 import com.finance.finance.modules.audit.model.AuditOutcome;
 import com.finance.finance.modules.audit.model.AuditSource;
@@ -32,7 +33,8 @@ public class AdminMutationAuditConfig implements WebMvcConfigurer {
             public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                         Object handler, Exception exception) {
                 if (!(handler instanceof HandlerMethod method)
-                        || !AdminController.class.isAssignableFrom(method.getBeanType())
+                        || !(AdminController.class.isAssignableFrom(method.getBeanType())
+                            || AdminGatewayController.class.isAssignableFrom(method.getBeanType()))
                         || !Set.of("POST", "PUT", "PATCH", "DELETE").contains(request.getMethod())
                         || (exception == null && response.getStatus() < 400)) {
                     return;

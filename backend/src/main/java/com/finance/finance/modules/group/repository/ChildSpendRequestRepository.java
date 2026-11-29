@@ -26,6 +26,32 @@ public interface ChildSpendRequestRepository extends JpaRepository<ChildSpendReq
                                                       @Param("status") SpendRequestStatus status,
                                                       Pageable pageable);
     
+    interface PostedEntry {
+        UUID getId();
+        BigDecimal getAmount();
+        UUID getCategoryId();
+        String getCategoryName();
+        String getDescription();
+        String getOccurredDate();
+    }
+
+    @Query(value = """
+            SELECT entry.id, entry.amount, entry.category_id AS "categoryId", category.name AS "categoryName",
+                   entry.description,
+                   to_char(COALESCE(entry.responded_at, entry.created_at) AT TIME ZONE :timezone, 'YYYY-MM-DD')
+                       AS "occurredDate"
+            FROM core.child_spend_requests entry
+            LEFT JOIN core.categories category ON category.id = entry.category_id AND category.deleted_at IS NULL
+            WHERE entry.wallet_id = :walletId AND entry.status = 'APPROVED'
+              AND COALESCE(entry.responded_at, entry.created_at) >= :fromInclusive
+              AND COALESCE(entry.responded_at, entry.created_at) < :toExclusive
+            ORDER BY COALESCE(entry.responded_at, entry.created_at) DESC, entry.id DESC
+            """, nativeQuery = true)
+    List<PostedEntry> findPostedEntries(@Param("walletId") UUID walletId,
+                                        @Param("fromInclusive") java.time.Instant fromInclusive,
+                                        @Param("toExclusive") java.time.Instant toExclusive,
+                                        @Param("timezone") String timezone);
+
     long countByWalletId(@Param("walletId") UUID walletId);
     
     @Query("SELECT COUNT(csr) FROM ChildSpendRequest csr " +
@@ -36,12 +62,4 @@ public interface ChildSpendRequestRepository extends JpaRepository<ChildSpendReq
            "WHERE csr.walletId = :walletId AND csr.status = 'APPROVED'")
     BigDecimal sumApprovedAmountByWalletId(@Param("walletId") UUID walletId);
 
-    @Query("SELECT csr FROM ChildSpendRequest csr " +
-           "WHERE csr.walletId = :walletId " +
-           "AND csr.createdAt >= :fromDateTime AND csr.createdAt <= :toDateTime " +
-           "ORDER BY csr.createdAt DESC")
-    List<ChildSpendRequest> findByWalletIdAndDateRange(
-            @Param("walletId") UUID walletId,
-            @Param("fromDateTime") java.time.Instant fromDateTime,
-            @Param("toDateTime") java.time.Instant toDateTime);
 }

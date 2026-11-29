@@ -14,10 +14,14 @@ public class FinAiToolRegistry {
         Map<String, FinAiToolDefinition> registry = new LinkedHashMap<>();
         registerReadRequired(registry, "get_categories", "Read selectable income or expense categories visible to this user.",
                 Map.of("kind", Map.of("type", "string", "enum", List.of("INCOME", "EXPENSE"))), Set.of("kind"));
+        registerRead(registry, "get_child_wallet_info", "Read the signed-in child's wallet balance and allowance received in a date range.",
+                Map.of("fromDate", Map.of("type", "string", "format", "date"),
+                        "toDate", Map.of("type", "string", "format", "date"),
+                        "timezone", Map.of("type", "string", "maxLength", 64)));
         registerRead(registry, "get_spending_profile", "Read the recorded spending profile and 50/30/20 ratios.", Map.of());
         registry.put("get_transactions", definition(
                 "get_transactions", "List the authenticated user's transactions with bounded filters.", FinAiToolMode.READ,
-                set("fromDate", "toDate", "accountId", "categoryId", "transactionType", "minAmount", "maxAmount", "search", "page", "pageSize"),
+                set("fromDate", "toDate", "accountId", "categoryId", "transactionType", "minAmount", "maxAmount", "search", "page", "pageSize", "timezone"),
                 Set.of(), objectSchema(Map.ofEntries(
                         Map.entry("fromDate", Map.of("type", "string", "format", "date")),
                         Map.entry("toDate", Map.of("type", "string", "format", "date")),
@@ -27,6 +31,7 @@ public class FinAiToolRegistry {
                         Map.entry("minAmount", Map.of("type", "number", "minimum", 0)),
                         Map.entry("maxAmount", Map.of("type", "number", "minimum", 0)),
                         Map.entry("search", Map.of("type", "string", "maxLength", 200)),
+                        Map.entry("timezone", Map.of("type", "string", "maxLength", 64)),
                         Map.entry("page", Map.of("type", "integer", "minimum", 1)),
                         Map.entry("pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50))
                 ), List.of()), readOutputSchema()));
@@ -40,6 +45,7 @@ public class FinAiToolRegistry {
                         "comparisonFromDate", Map.of("type", "string", "format", "date"),
                         "comparisonToDate", Map.of("type", "string", "format", "date"),
                         "accountId", Map.of("type", "string", "format", "uuid"),
+                        "timezone", Map.of("type", "string", "maxLength", 64),
                         "sections", Map.of("type", "array", "maxItems", 5, "uniqueItems", true,
                                 "items", Map.of("type", "string", "enum", List.of("cashflow", "accounts", "budgets", "goals", "debts"))),
                         "groupBy", Map.of("type", "string", "enum", List.of("day", "week", "month", "year"))));
@@ -284,7 +290,7 @@ public class FinAiToolRegistry {
                 ), List.of("groupId", "sourceAccountId", "amount", "contributedAt")), Map.of("type", "object")));
         registry.put("create_child_spend", definition(
                 "create_child_spend", "Propose recording a spending or earning transaction directly on a child wallet.", FinAiToolMode.WRITE,
-                set("groupId", "walletId", "amount", "description", "categoryId", "notes"),
+                set("groupId", "walletId", "amount", "description", "categoryId", "notes", "transactionType"),
                 set("groupId", "walletId", "amount", "description", "categoryId"),
                 objectSchema(Map.of(
                         "groupId", Map.of("type", "string", "format", "uuid"),
@@ -292,7 +298,8 @@ public class FinAiToolRegistry {
                         "amount", Map.of("type", "number", "exclusiveMinimum", 0),
                         "description", Map.of("type", "string", "minLength", 1, "maxLength", 300),
                         "categoryId", Map.of("type", "string", "format", "uuid"),
-                        "notes", Map.of("type", "string", "maxLength", 1000)
+                        "notes", Map.of("type", "string", "maxLength", 1000),
+                        "transactionType", Map.of("type", "string", "enum", List.of("INCOME", "EXPENSE"))
                 ), List.of("groupId", "walletId", "amount", "description", "categoryId")), Map.of("type", "object")));
         registry.put("deposit_child_wallet", definition(
                 "deposit_child_wallet", "Propose topping up / giving allowance to a child wallet from personal account or group fund.", FinAiToolMode.WRITE,
@@ -302,7 +309,7 @@ public class FinAiToolRegistry {
                         "groupId", Map.of("type", "string", "format", "uuid"),
                         "walletId", Map.of("type", "string", "format", "uuid"),
                         "amount", Map.of("type", "number", "exclusiveMinimum", 0),
-                        "source", Map.of("type", "string", "enum", List.of("PERSONAL_ACCOUNT", "GROUP_FUND", "allowance", "gift", "other")),
+                        "source", Map.of("type", "string", "enum", List.of("PERSONAL_ACCOUNT", "GROUP_FUND")),
                         "sourceAccountId", Map.of("type", "string", "format", "uuid"),
                         "description", Map.of("type", "string", "maxLength", 300)
                 ), List.of("groupId", "walletId", "amount", "source")), Map.of("type", "object")));

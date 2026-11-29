@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { authApi, saveAuthData, type RegisterRequest } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { DatePicker } from '../../core/components/DatePicker';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { LegalTermsModal } from '../../legal/components/LegalTermsModal';
 import './AuthModal.css';
@@ -18,25 +19,36 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     password: '',
     fullName: '',
     username: '',
+    dateOfBirth: '',
     otp: '',
   });
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
   const [legalModalTab, setLegalModalTab] = useState<'privacy' | 'terms' | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+    };
+  }, []);
 
   // Đếm ngược gửi lại mã OTP (60s)
   const startCountdown = () => {
+    if (timerRef.current) window.clearInterval(timerRef.current);
     setCountdown(60);
-    const interval = setInterval(() => {
+    timerRef.current = window.setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
-          clearInterval(interval);
+          if (timerRef.current) window.clearInterval(timerRef.current);
+          timerRef.current = null;
           return 0;
         }
         return prev - 1;
@@ -55,14 +67,43 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     setSendingOtp(true);
 
     try {
-      const res = await authApi.sendRegisterOtp(cleanEmail);
-      setSuccessMsg(res.message || 'Mã OTP 6 số đã được gửi tới email của bạn!');
+      await authApi.sendRegisterOtp(cleanEmail);
       setOtpSent(true);
+      setEmailVerified(false);
       startCountdown();
     } catch (err: any) {
       setError(err?.message || 'Không thể gửi mã xác thực. Vui lòng kiểm tra lại');
     } finally {
       setSendingOtp(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    const cleanEmail = formData.email.trim();
+    const cleanOtp = (formData.otp || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Vui lòng nhập địa chỉ email hợp lệ');
+      return;
+    }
+    if (cleanOtp.length < 6) {
+      setError('Vui lòng nhập đủ 6 số mã OTP');
+      return;
+    }
+
+    setError('');
+    setVerifyingOtp(true);
+    try {
+      await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
+      setEmailVerified(true);
+      if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setCountdown(0);
+    } catch (err: any) {
+      setError(err?.message || 'Mã OTP không đúng hoặc đã hết hạn');
+    } finally {
+      setVerifyingOtp(false);
     }
   };
 
@@ -74,6 +115,11 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
 
     if (!formData.email.trim() || !formData.email.includes('@')) {
       setError('Email không hợp lệ');
+      return false;
+    }
+
+    if (!emailVerified) {
+      setError('Vui lòng lấy mã OTP và nhấn "Xác nhận" để xác thực email trước khi đăng ký');
       return false;
     }
 
@@ -116,6 +162,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
         password: formData.password,
         fullName: formData.fullName.trim(),
         username: formData.username?.trim() || undefined,
+        dateOfBirth: formData.dateOfBirth || undefined,
         otp: formData.otp?.trim(),
       });
       saveAuthData(response.data.user, response.data.tokens);
@@ -134,7 +181,8 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
           ✕
         </button>
 
-        <div className="modal-top-header">
+        <div className="modal-sheet-body">
+          <div className="modal-top-header">
           <h2 className="modal-header-title">Đăng ký tài khoản</h2>
           <p className="modal-subtitle">Trải nghiệm quản lý chi tiêu và trợ lý thông minh ngay hôm nay</p>
         </div>
@@ -146,15 +194,8 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
           </div>
         )}
 
-        {successMsg && (
-          <div className="form-alert success" role="alert" style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#166534', padding: '10px 14px', borderRadius: '10px', fontSize: '12.5px', marginBottom: '8px' }}>
-            <span>✅ </span>
-            <span>{successMsg}</span>
-          </div>
-        )}
-
         <form onSubmit={handleSubmit} className="auth-form compact-form">
-          {/* Row 1: Họ và tên & Tên tài khoản chung hàng gọn đẹp */}
+          {/* Row 1: Họ và tên & Username */}
           <div className="form-row-2col">
             <div className="form-field">
               <label className="form-label" htmlFor="reg-fullname">Họ và tên *</label>
@@ -194,9 +235,9 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
             </div>
           </div>
 
-          {/* Row 2: Email & Mã OTP chung một hàng (Email chiếm 60%, OTP 40% có nút Gửi mã) */}
+          {/* Row 2: Email & Ngày sinh */}
           <div className="form-row-2col">
-            <div className="form-field" style={{ flex: '1.4' }}>
+            <div className="form-field">
               <label className="form-label" htmlFor="reg-email">Email *</label>
               <div className="form-input-wrapper">
                 <span className="input-icon">✉️</span>
@@ -204,7 +245,15 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                   id="reg-email"
                   type="email"
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  disabled={emailVerified}
+                  onChange={(e) => {
+                    setFormData({ ...formData, email: e.target.value, otp: '' });
+                    if (otpSent || emailVerified) {
+                      setOtpSent(false);
+                      setEmailVerified(false);
+                      setCountdown(0);
+                    }
+                  }}
                   placeholder="name@email.com"
                   required
                   autoComplete="email"
@@ -212,9 +261,57 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
               </div>
             </div>
 
-            <div className="form-field" style={{ flex: '1.2' }}>
-              <label className="form-label" htmlFor="reg-otp">Mã OTP *</label>
-              <div className="flex gap-2 items-center">
+            <div className="form-field">
+              <label className="form-label">
+                <span>Ngày sinh</span>
+                <span className="form-optional-tag">(tùy chọn)</span>
+              </label>
+              <DatePicker
+                value={formData.dateOfBirth}
+                onChange={(val) => setFormData({ ...formData, dateOfBirth: val })}
+                placeholder="dd/mm/yyyy"
+                maxDate={new Date()}
+                className="h-[42px] rounded-[11px] border-[#dfe5e1] text-[13px] shadow-none"
+              />
+            </div>
+          </div>
+
+          {/* Thông báo đã gửi OTP nằm ngay dưới dòng nhập Email */}
+          {otpSent && !emailVerified && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[12px] leading-relaxed text-[#065f46]"
+            >
+              ✅ Đã gửi mã OTP 6 số đến <strong>{formData.email.trim()}</strong>. Nếu không tìm thấy trong hộp thư đến, vui lòng kiểm tra trong mục <strong>Thư rác (Spam)</strong>.
+            </div>
+          )}
+
+          {/* Row 3: Mã OTP (ẩn khi đã xác nhận đúng OTP và thay bằng trạng thái đã xác nhận) */}
+          {emailVerified ? (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-semibold text-[#007F53]"
+            >
+              <span className="flex items-center gap-2">
+                <CheckCircle2 size={16} />
+                <span>Email đã được xác nhận thành công</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmailVerified(false);
+                  setOtpSent(false);
+                  setFormData((prev) => ({ ...prev, otp: '' }));
+                }}
+                className="text-[11.5px] font-bold text-[#007F53] underline hover:text-[#065f46]"
+              >
+                Đổi email
+              </button>
+            </div>
+          ) : (
+            <div className="form-field">
+              <label className="form-label" htmlFor="reg-otp">Mã OTP xác thực email *</label>
+              <div className="flex items-center gap-2">
                 <div className="form-input-wrapper flex-1">
                   <span className="input-icon">🔑</span>
                   <input
@@ -223,8 +320,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                     maxLength={6}
                     value={formData.otp}
                     onChange={(e) => setFormData({ ...formData, otp: e.target.value.replace(/\D/g, '') })}
-                    placeholder="6 số OTP"
-                    required
+                    placeholder="Nhập 6 số OTP"
                   />
                 </div>
                 <button
@@ -239,14 +335,30 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                     fontSize: '12.5px',
                     fontWeight: 600,
                     borderRadius: '11px',
-                    minWidth: '82px',
+                    minWidth: '92px',
                   }}
                 >
-                  {sendingOtp ? 'Đang gửi...' : countdown > 0 ? `${countdown}s` : otpSent ? 'Gửi lại' : 'Lấy mã'}
+                  {sendingOtp
+                    ? 'Đang gửi...'
+                    : countdown > 0
+                      ? `Gửi lại (${countdown}s)`
+                      : otpSent
+                        ? 'Gửi lại'
+                        : 'Lấy mã'}
                 </button>
+                {otpSent && (
+                  <button
+                    type="button"
+                    onClick={handleVerifyOtp}
+                    disabled={verifyingOtp || (formData.otp || '').trim().length < 6}
+                    className="whitespace-nowrap rounded-[11px] border border-[#007F53] bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-bold text-[#007F53] transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {verifyingOtp ? 'Đang kiểm tra...' : 'Xác nhận'}
+                  </button>
+                )}
               </div>
             </div>
-          </div>
+          )}
 
           {/* Row 4: Password and Confirm password in 2 columns */}
           <div className="form-row-2col">
@@ -320,61 +432,42 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
             >
               Chính sách bảo mật
             </button>{' '}
-            của Finora Intelligence.
+            của Finora.
           </p>
 
-          <button
-            type="submit"
-            className="btn-submit-emerald"
-            disabled={loading}
-          >
-            {loading ? (
-              <>
-                <span className="spinner" />
-                <span>Đang xử lý tạo tài khoản...</span>
-              </>
-            ) : (
-              <>
-                <span>Hoàn tất tạo tài khoản</span>
-                <FinanceIcon name="arrow" size={17} />
-              </>
-            )}
+          <button type="submit" className="btn-submit-emerald" disabled={loading}>
+            {loading ? 'Đang tạo tài khoản...' : 'Đăng ký ngay'}
           </button>
         </form>
 
-        {/* Hoặc đăng ký nhanh bằng Google */}
-        <div className="mt-3 mb-1">
-          <div className="relative flex py-1.5 items-center">
+        <div className="mt-4 mb-2">
+          <div className="relative flex py-2 items-center">
             <div className="flex-grow border-t border-gray-200 dark:border-slate-700"></div>
             <span className="flex-shrink mx-3 text-gray-400 text-xs font-semibold uppercase">Hoặc</span>
             <div className="flex-grow border-t border-gray-200 dark:border-slate-700"></div>
           </div>
-          <GoogleSignInButton
-            onSuccess={(res) => onSuccess(res)}
-            onError={(msg) => setError(msg)}
-            text="signup_with"
-          />
+          <GoogleSignInButton onSuccess={onSuccess} onError={setError} text="signup_with" />
         </div>
 
-        <div className="modal-footer-box compact-footer">
+        <div className="modal-footer-box">
           <p className="modal-footer-text">
-            Đã có tài khoản Finora?{' '}
+            Đã có tài khoản?{' '}
             <button
               type="button"
-              className="btn-text-emerald"
               onClick={onSwitchToLogin}
+              className="btn-text-emerald"
             >
               Đăng nhập ngay
             </button>
           </p>
         </div>
+        </div>
       </div>
 
-      {/* Popup nổi Điều khoản & Chính sách */}
       <LegalTermsModal
-        isOpen={Boolean(legalModalTab)}
-        initialTab={legalModalTab || 'terms'}
+        isOpen={legalModalTab !== null}
         onClose={() => setLegalModalTab(null)}
+        initialTab={legalModalTab || 'terms'}
       />
     </div>
   );

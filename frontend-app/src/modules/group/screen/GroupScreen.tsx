@@ -58,7 +58,7 @@ import { FinanceSettings } from '../components/fund/FinanceSettings';
 import { ContributionPeriods } from '../components/fund/ContributionPeriods';
 import { FundOperations } from '../components/fund/FundOperations';
 import { SettlementOperations, type DebtTarget } from '../components/balances/SettlementOperations';
-import { ChildWalletResponse, CreateChildWalletRequest, type GroupFinanceConfigResponse, type ContributionPeriodResponse, type FundReimbursementResponse } from '../api/groupApi';
+import { ChildWalletResponse, CreateChildWalletRequest, type GroupFinanceConfigResponse, type ContributionPeriodResponse, type FundReimbursementResponse, type SettlementResponse } from '../api/groupApi';
 import { useAppTheme } from '../../../context/ThemeContext';
 
 const GROUP_ICONS: Record<string, any> = {
@@ -349,6 +349,7 @@ export function GroupScreen({
   const [financeConfig, setFinanceConfig] = useState<GroupFinanceConfigResponse | null>(null);
   const [activeContributionPeriod, setActiveContributionPeriod] = useState<ContributionPeriodResponse | null>(null);
   const [fundReimbursements, setFundReimbursements] = useState<FundReimbursementResponse[]>([]);
+  const [settlements, setSettlements] = useState<SettlementResponse[]>([]);
   const [settlementTarget, setSettlementTarget] = useState<DebtTarget | null>(null);
   const [expPurpose, setExpPurpose] = useState<'FUND_EXPENSE' | 'MEMBER_SPLIT' | 'FUND_REIMBURSEMENT' | 'VOLUNTARY_SPEND'>('FUND_EXPENSE');
   const [viewingExpense, setViewingExpense] = useState<GroupExpenseResponse | null>(null);
@@ -752,7 +753,7 @@ export function GroupScreen({
   const loadGroupDetailData = async (groupId: string) => {
     setLoadingDetail(true);
     try {
-      const [expList, memList, bal, fund, contributions, msgList, wallets, pendingInvs, cfg, activePeriod, reimbList] = await Promise.all([
+      const [expList, memList, bal, fund, contributions, msgList, wallets, pendingInvs, cfg, activePeriod, reimbList, settlementList] = await Promise.all([
         groupApi.getExpenses(groupId),
         groupApi.getMembers(groupId),
         groupApi.getBalances(groupId),
@@ -764,6 +765,7 @@ export function GroupScreen({
         groupApi.getFinanceConfig(groupId).catch(() => null),
         groupApi.getActiveContributionPeriod(groupId).catch(() => null),
         groupApi.getFundReimbursements(groupId).catch(() => []),
+        groupApi.getSettlements(groupId).catch(() => []),
       ]);
       setExpenses(expList);
       setMembers(memList);
@@ -776,6 +778,7 @@ export function GroupScreen({
       setFinanceConfig(cfg);
       setActiveContributionPeriod(activePeriod);
       setFundReimbursements(reimbList || []);
+      setSettlements(settlementList || []);
       loadMonthlyFundStats(groupId, selectedMonth);
 
       // Nạp danh sách ví cá nhân & danh mục cho modal thêm giao dịch

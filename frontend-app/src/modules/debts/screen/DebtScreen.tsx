@@ -188,12 +188,40 @@ function getDaysRemaining(dueDateStr?: string, isPaidOff?: boolean): { text: str
   }
 }
 
-function resolveDebtVisual(title: string, debtType: DebtType): { icon?: IconName; image?: any; color: string; bg: string } {
-  // Chỉ dùng 2 icon duy nhất: Nợ (BORROWING) và Vay (LENDING)
+function resolveDebtVisual(
+  _title: string,
+  debtType: DebtType,
+  isDark = false
+): { icon: IconName; color: string; bg: string; borderColor: string } {
+  // Đồng bộ icon Vay (borrowing) & Cho vay (lending) giống bản web
   if (debtType === 'LENDING') {
-    return { image: LENDING_3D_IMG, icon: 'lending', color: '#16A34A', bg: 'transparent' };
+    return isDark
+      ? {
+          icon: 'lending',
+          color: '#34D399',
+          bg: 'rgba(16, 185, 129, 0.15)',
+          borderColor: 'rgba(16, 185, 129, 0.3)',
+        }
+      : {
+          icon: 'lending',
+          color: '#059669',
+          bg: '#ECFDF5',
+          borderColor: '#A7F3D0',
+        };
   }
-  return { image: BORROWING_3D_IMG, icon: 'borrowing', color: '#EF4444', bg: 'transparent' };
+  return isDark
+    ? {
+        icon: 'borrowing',
+        color: '#F43F5E',
+        bg: 'rgba(244, 63, 94, 0.18)',
+        borderColor: 'rgba(244, 63, 94, 0.35)',
+      }
+    : {
+        icon: 'borrowing',
+        color: '#E11D48',
+        bg: '#FFF1F2',
+        borderColor: '#FFE4E6',
+      };
 }
 
 type TabFilter = 'ALL' | 'BORROWING' | 'LENDING';
@@ -2289,7 +2317,7 @@ export function DebtScreen({ onBack }: DebtScreenProps) {
                   isDark && { backgroundColor: 'rgba(239, 68, 68, 0.2)' },
                 ]}
               >
-                <FinanceIcon name="arrow-down" size={19} color="#DC2626" />
+                <FinanceIcon name="borrowing" size={20} color="#E11D48" />
               </View>
               <View style={styles.summaryCardInfoCol}>
                 <Text style={[styles.summaryCardLabel, isDark && { color: themeColors.textSecondary }]}>
@@ -2317,7 +2345,7 @@ export function DebtScreen({ onBack }: DebtScreenProps) {
                   isDark && { backgroundColor: 'rgba(52, 211, 153, 0.2)' },
                 ]}
               >
-                <FinanceIcon name="arrow-up" size={19} color={isDark ? themeColors.accentGreen : '#059669'} />
+                <FinanceIcon name="lending" size={20} color={isDark ? themeColors.accentGreen : '#007F53'} />
               </View>
               <View style={styles.summaryCardInfoCol}>
                 <Text style={[styles.summaryCardLabel, isDark && { color: themeColors.textSecondary }]}>
@@ -2437,7 +2465,7 @@ export function DebtScreen({ onBack }: DebtScreenProps) {
             ) : (
               filteredDebts.map((item) => {
                 const isPaidOff = item.status === 'PAID_OFF' || item.status === 'PAID' || item.remainingAmount <= 0;
-                const visual = resolveDebtVisual(item.counterpartyName, item.debtType);
+                const visual = resolveDebtVisual(item.counterpartyName, item.debtType, isDark);
                 const countdown = getDaysRemaining(item.dueDate, isPaidOff);
 
                 return (
@@ -2454,16 +2482,17 @@ export function DebtScreen({ onBack }: DebtScreenProps) {
                     ]}
                   >
                     {/* 1. Icon bên trái */}
-                    <View style={[styles.cleanDebtIconBox, { backgroundColor: visual.bg }]}>
-                      {visual.image ? (
-                        <Image
-                          source={visual.image}
-                          style={styles.debtItem3dImg}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <FinanceIcon name={visual.icon as IconName} size={26} color={visual.color} />
-                      )}
+                    <View
+                      style={[
+                        styles.cleanDebtIconBox,
+                        {
+                          backgroundColor: visual.bg,
+                          borderWidth: 1,
+                          borderColor: visual.borderColor,
+                        },
+                      ]}
+                    >
+                      <FinanceIcon name={visual.icon} size={22} color={visual.color} />
                     </View>
 
                     {/* 2. Cột thông tin ở giữa */}

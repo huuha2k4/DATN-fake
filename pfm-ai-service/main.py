@@ -64,8 +64,10 @@ async def require_internal_authentication(request, call_next):
             }, headers={"X-Request-Id": request_id})
     if request.url.path == "/api/v1/agent/chat":
         from operation_observation import Observation, current
+        from gateway_ops import context, operation
         observation = Observation()
         token = current.set(observation)
+        gateway_token = context.set(operation("FINAI", request_id))
         try:
             response = await call_next(request)
             try:
@@ -73,7 +75,15 @@ async def require_internal_authentication(request, call_next):
             except Exception:
                 logging.getLogger("finora.monitoring").warning("FinAI observation serialization failed")
         finally:
+            context.reset(gateway_token)
             current.reset(token)
+    elif request.url.path == "/api/chat":
+        from gateway_ops import context, operation
+        gateway_token = context.set(operation("FINAI", request_id))
+        try:
+            response = await call_next(request)
+        finally:
+            context.reset(gateway_token)
     else:
         response = await call_next(request)
     response.headers["X-Request-Id"] = request_id
@@ -89,6 +99,10 @@ async def require_internal_authentication(request, call_next):
 def internal_health():
     """Process responsiveness only. This endpoint never invokes the model."""
     return {"status": "UP"}
+
+from gateway_admin import router as gateway_admin_router
+
+app.include_router(gateway_admin_router)
 
 HTML_CHAT_UI = """<!DOCTYPE html>
 <html lang="vi">
@@ -775,6 +789,7 @@ class ActionChatRequest(BaseModel):
     history: list[ActionHistoryItem] = []
     draft: dict[str, Any] | None = None
     selectedOption: str | None = None
+    childWalletAccount: bool = False
 
 
 class ActionProposal(BaseModel):
@@ -816,6 +831,7 @@ async def action_agent_chat(request: ActionChatRequest, raw_request: Request,
             deadline=deadline,
             draft=request.draft,
             selected_option=request.selectedOption,
+            child_wallet_account=request.childWalletAccount,
         ), timeout=budget)
         return ActionChatResponse(**result)
     except GeminiRateLimitError as exc:
@@ -916,7 +932,7 @@ def delete_chat_session(session_id: str):
         db.close()
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat_with_ai(request: ChatRequest):
+def chat_with_ai(request: ChatRequest):
     """
     Endpoint Chatbot AI: Nhận câu hỏi, gọi tools truy vấn dữ liệu chi tiêu / ngân sách / số dư,
     và LƯU TRỰC TIẾP LỊCH SỬ VÀO DATABASE POSTGRESQL.
@@ -968,6 +984,7 @@ async def chat_with_ai(request: ChatRequest):
             ("assistant" if message.author == "assistant" else "user", message.text)
             for message in reversed(history_messages)
         ]
+        db.rollback()  # Release the history read connection before waiting for tools and Gemini.
         answer = run_chat(
             question=request.question,
             user_id=user_id,

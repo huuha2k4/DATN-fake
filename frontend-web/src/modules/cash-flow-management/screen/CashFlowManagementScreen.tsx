@@ -882,11 +882,11 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
           {/* Hàng 1: Tabs phân loại màu xanh ngọc bên trái + Ô tìm kiếm kéo dài sát cạnh Chuyển ví tới hết */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             {/* Tab Pills - Các nút đều mang màu xanh đặc trưng như ban đầu */}
-            <div className="inline-flex items-center rounded-xl bg-[#F1F5F9] dark:bg-slate-800/90 p-0.5 gap-0.5 shrink-0 overflow-x-auto">
+            <div className="inline-flex items-center rounded-xl bg-[#F1F5F9] dark:bg-slate-800/90 p-1 gap-1 shrink-0 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => { setActiveTab('ALL'); setSelectedCategory('ALL'); setCurrentPage(1); }}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'ALL'
+                className={`rounded-lg px-4 py-2 text-[13px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'ALL'
                     ? 'bg-[#007F53] text-white shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400 hover:bg-[#e4ede7] dark:hover:bg-slate-700/70'
                   }`}
@@ -897,7 +897,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
               <button
                 type="button"
                 onClick={() => { setActiveTab('INCOME'); setSelectedCategory('ALL'); setCurrentPage(1); }}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'INCOME'
+                className={`rounded-lg px-4 py-2 text-[13px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'INCOME'
                     ? 'bg-[#007F53] text-white shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400 hover:bg-[#e4ede7] dark:hover:bg-slate-700/70'
                   }`}
@@ -908,7 +908,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
               <button
                 type="button"
                 onClick={() => { setActiveTab('EXPENSE'); setSelectedCategory('ALL'); setCurrentPage(1); }}
-                className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'EXPENSE'
+                className={`rounded-lg px-4 py-2 text-[13px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'EXPENSE'
                     ? 'bg-[#007F53] text-white shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400 hover:bg-[#e4ede7] dark:hover:bg-slate-700/70'
                   }`}
@@ -920,7 +920,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 <button
                   type="button"
                   onClick={() => { setActiveTab('TRANSFER'); setSelectedCategory('ALL'); setCurrentPage(1); }}
-                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'TRANSFER'
+                  className={`rounded-lg px-4 py-2 text-[13px] font-bold transition flex items-center justify-center whitespace-nowrap ${activeTab === 'TRANSFER'
                       ? 'bg-[#007F53] text-white shadow-xs'
                       : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400 hover:bg-[#e4ede7] dark:hover:bg-slate-700/70'
                     }`}
@@ -940,13 +940,13 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 placeholder="Tìm theo đối tác, hạng mục, số tiền..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8.5 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-8 pr-14 text-[11px] font-medium text-[#0F172A] placeholder:text-[#8a9e93] outline-none focus:border-[#007F53] focus:bg-white focus:ring-2 focus:ring-[#007F53]/10 transition"
+                className="h-10.5 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-9.5 pr-16 text-[13px] font-medium text-[#0F172A] placeholder:text-[#8a9e93] outline-none focus:border-[#007F53] focus:bg-white focus:ring-2 focus:ring-[#007F53]/10 transition"
               />
-              <span className="absolute left-2.5 top-2.5 text-[#8a9e93]">
-                <FinanceIcon name="search" size={13} />
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#8a9e93]">
+                <FinanceIcon name="search" size={16} />
               </span>
 
-              <div className="absolute right-1.5 top-1 flex items-center gap-1">
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 {searchQuery && (
                   <button
                     type="button"
@@ -956,26 +956,26 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                       setCurrentPage(1);
                     }}
                     title="Xóa tìm kiếm"
-                    className="flex size-6 items-center justify-center rounded-lg text-[#8a9e93] hover:bg-slate-200/60 hover:text-slate-700 transition"
+                    className="flex size-7 items-center justify-center rounded-lg text-[#8a9e93] hover:bg-slate-200/60 hover:text-slate-700 transition"
                   >
-                    <FinanceIcon name="close" size={14} />
+                    <FinanceIcon name="close" size={15} />
                   </button>
                 )}
                 <button
                   type="submit"
                   title="Tìm kiếm"
-                  className="flex size-7 items-center justify-center rounded-lg text-[#64748b] hover:text-[#007F53] hover:bg-slate-100 transition"
+                  className="flex size-7.5 items-center justify-center rounded-lg text-[#64748b] hover:text-[#007F53] hover:bg-slate-100 transition"
                 >
-                  <FinanceIcon name="search" size={14} />
+                  <FinanceIcon name="search" size={16} />
                 </button>
               </div>
             </form>
           </div>
 
-          {/* Hàng 2: Các ô thả xuống chữ nhỏ gọn 10.5px, kéo dài giãn ra tới 2 nút chức năng màu xanh */}
-          <div className="flex flex-col gap-2 pt-2 border-t border-[#E2E8F0] lg:flex-row lg:items-center lg:justify-between">
-            {/* Cụm 3 ô dropdown kéo dài chiếm đều không gian */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
+          {/* Hàng 2: Các ô thả xuống & nút chức năng */}
+          <div className="flex flex-col gap-2.5 pt-3 border-t border-[#E2E8F0] lg:flex-row lg:items-center lg:justify-between">
+            {/* Cụm các ô dropdown kéo dài chiếm đều không gian */}
+            <div className={`grid grid-cols-1 gap-2.5 flex-1 ${activeTab === 'TRANSFER' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
               {/* 1. Lọc danh mục */}
               {activeTab !== 'TRANSFER' ? (
                 <div className="relative w-full" ref={categoryDropdownRef}>
@@ -986,13 +986,13 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                       setIsAccountDropdownOpen(false);
                       setIsMonthDropdownOpen(false);
                     }}
-                    className={`flex h-7.5 w-full items-center justify-between rounded-xl border px-2.5 text-[10.5px] font-semibold transition ${isCategoryDropdownOpen || selectedCategory !== 'ALL'
+                    className={`flex h-10 w-full items-center justify-between rounded-xl border px-3.5 text-[13px] font-semibold transition ${isCategoryDropdownOpen || selectedCategory !== 'ALL'
                         ? 'border-[#007F53] bg-[#eef7f2] text-[#007F53] dark:border-emerald-500/60 dark:bg-emerald-950/50 dark:text-emerald-300'
                         : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569] hover:bg-[#f1f5f9] hover:border-[#94A3B8] dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:border-slate-600'
                       }`}
                   >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <FinanceIcon name="grid" size={11} className="text-[#007F53] shrink-0" />
+                    <div className="flex items-center gap-2 truncate">
+                      <FinanceIcon name="grid" size={15} className="text-[#007F53] shrink-0" />
                       <span className="truncate">
                         Danh mục: {selectedCategory === 'ALL'
                           ? 'Tất cả'
@@ -1001,14 +1001,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     </div>
                     <FinanceIcon
                       name="chevron-down"
-                      size={12}
+                      size={15}
                       className={`text-[#8a9e93] shrink-0 transition-transform ${isCategoryDropdownOpen ? 'rotate-180 text-[#007F53]' : ''}`}
                     />
                   </button>
 
                   {/* Menu thả xuống */}
                   {isCategoryDropdownOpen && (
-                    <div className="absolute left-0 top-full mt-1 z-40 w-full min-w-[190px] max-h-52 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xl animate-fadeIn">
+                    <div className="absolute left-0 top-full mt-1.5 z-40 w-full min-w-[210px] max-h-60 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-xl animate-fadeIn">
                       <button
                         type="button"
                         onClick={() => {
@@ -1016,7 +1016,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                           setIsCategoryDropdownOpen(false);
                           setCurrentPage(1);
                         }}
-                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${selectedCategory === 'ALL'
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${selectedCategory === 'ALL'
                             ? 'bg-emerald-50 font-bold text-[#007F53]'
                             : 'text-[#1e293b] hover:bg-[#f8fafc]'
                           }`}
@@ -1028,7 +1028,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                       <div className="my-1 border-t border-[#E2E8F0]" />
 
                       {availableCategories.length === 0 ? (
-                        <div className="px-2.5 py-1.5 text-center text-[10.5px] text-[#94a3b8]">
+                        <div className="px-2.5 py-2 text-center text-[12.5px] text-[#94a3b8]">
                           Không có danh mục nào
                         </div>
                       ) : (
@@ -1043,14 +1043,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                                 setIsCategoryDropdownOpen(false);
                                 setCurrentPage(1);
                               }}
-                              className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${isSelected
+                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${isSelected
                                   ? 'bg-emerald-50 font-bold text-[#007F53]'
                                   : 'text-[#1e293b] hover:bg-[#f8fafc]'
                                 }`}
                             >
-                              <div className="flex items-center gap-1.5 truncate">
+                              <div className="flex items-center gap-2 truncate">
                                 <span
-                                  className="size-1.5 rounded-full shrink-0"
+                                  className="size-2 rounded-full shrink-0"
                                   style={{ backgroundColor: c.color || (c.kind === 'INCOME' ? '#10b981' : '#f43f5e') }}
                                 />
                                 <span className="truncate">{c.name}</span>
@@ -1063,7 +1063,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     </div>
                   )}
                 </div>
-              ) : <div />}
+              ) : null}
 
               {/* 2. Lọc nguồn tiền */}
               <div className="relative w-full" ref={accountDropdownRef}>
@@ -1076,7 +1076,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     setIsCategoryDropdownOpen(false);
                     setIsMonthDropdownOpen(false);
                   }}
-                  className={`flex h-7.5 w-full items-center justify-between rounded-xl border px-2.5 text-[10.5px] font-semibold transition ${
+                  className={`flex h-10 w-full items-center justify-between rounded-xl border px-3.5 text-[13px] font-semibold transition ${
                     isChildAccount
                       ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#007F53] dark:border-slate-700 dark:bg-slate-800/80 dark:text-emerald-400 cursor-default'
                       : isAccountDropdownOpen || selectedAccount !== 'ALL'
@@ -1084,8 +1084,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                       : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569] hover:bg-[#f1f5f9] hover:border-[#94A3B8] dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:border-slate-600'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 truncate">
-                    <FinanceIcon name="credit-card" size={11} className="text-[#007F53] shrink-0" />
+                  <div className="flex items-center gap-2 truncate">
+                    <FinanceIcon name="credit-card" size={15} className="text-[#007F53] shrink-0" />
                     <span className="truncate">
                       Nguồn tiền: {isChildAccount
                         ? (accounts[0]?.name || 'Ví của bé')
@@ -1097,7 +1097,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                   {!isChildAccount && (
                     <FinanceIcon
                       name="chevron-down"
-                      size={12}
+                      size={15}
                       className={`text-[#8a9e93] shrink-0 transition-transform ${isAccountDropdownOpen ? 'rotate-180 text-[#007F53]' : ''}`}
                     />
                   )}
@@ -1105,7 +1105,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
                 {/* Menu thả xuống */}
                 {!isChildAccount && isAccountDropdownOpen && (
-                  <div className="absolute left-0 top-full mt-1 z-40 w-full min-w-[190px] max-h-52 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xl animate-fadeIn">
+                  <div className="absolute left-0 top-full mt-1.5 z-40 w-full min-w-[210px] max-h-60 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-xl animate-fadeIn">
                     <button
                       type="button"
                       onClick={() => {
@@ -1113,7 +1113,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                         setIsAccountDropdownOpen(false);
                         setCurrentPage(1);
                       }}
-                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${selectedAccount === 'ALL'
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${selectedAccount === 'ALL'
                           ? 'bg-emerald-50 font-bold text-[#007F53]'
                           : 'text-[#1e293b] hover:bg-[#f8fafc]'
                         }`}
@@ -1125,7 +1125,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     <div className="my-1 border-t border-[#E2E8F0]" />
 
                     {accounts.length === 0 ? (
-                      <div className="px-2.5 py-1.5 text-center text-[10.5px] text-[#94a3b8]">
+                      <div className="px-2.5 py-2 text-center text-[12.5px] text-[#94a3b8]">
                         Không có tài khoản nào
                       </div>
                     ) : (
@@ -1140,13 +1140,13 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                               setIsAccountDropdownOpen(false);
                               setCurrentPage(1);
                             }}
-                            className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${isSelected
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${isSelected
                                 ? 'bg-emerald-50 font-bold text-[#007F53]'
                                 : 'text-[#1e293b] hover:bg-[#f8fafc]'
                               }`}
                           >
-                            <div className="flex items-center gap-1.5 truncate">
-                              <FinanceIcon name="wallet" size={11} className="text-[#64748b] shrink-0" />
+                            <div className="flex items-center gap-2 truncate">
+                              <FinanceIcon name="wallet" size={14} className="text-[#64748b] shrink-0" />
                               <span className="truncate">{acc.name}</span>
                             </div>
                             {isSelected && <span className="text-[#007F53] ml-1 shrink-0">✓</span>}
@@ -1167,13 +1167,13 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     setIsCategoryDropdownOpen(false);
                     setIsAccountDropdownOpen(false);
                   }}
-                  className={`flex h-7.5 w-full items-center justify-between rounded-xl border px-2.5 text-[10.5px] font-semibold transition ${isMonthDropdownOpen || selectedMonth !== 'ALL'
+                  className={`flex h-10 w-full items-center justify-between rounded-xl border px-3.5 text-[13px] font-semibold transition ${isMonthDropdownOpen || selectedMonth !== 'ALL'
                       ? 'border-[#007F53] bg-[#eef7f2] text-[#007F53]'
                       : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569] hover:bg-[#f1f5f9] hover:border-[#94A3B8]'
                     }`}
                 >
-                  <div className="flex items-center gap-1.5 truncate">
-                    <FinanceIcon name="calendar" size={11} className="text-[#007F53] shrink-0" />
+                  <div className="flex items-center gap-2 truncate">
+                    <FinanceIcon name="calendar" size={15} className="text-[#007F53] shrink-0" />
                     <span className="truncate">
                       Thời gian: {selectedMonth === 'ALL'
                         ? 'Tất cả'
@@ -1182,14 +1182,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                   </div>
                   <FinanceIcon
                     name="chevron-down"
-                    size={12}
+                    size={15}
                     className={`text-[#8a9e93] shrink-0 transition-transform ${isMonthDropdownOpen ? 'rotate-180 text-[#007F53]' : ''}`}
                   />
                 </button>
 
                 {/* Menu thả xuống */}
                 {isMonthDropdownOpen && (
-                  <div className="absolute left-0 top-full mt-1 z-40 w-full min-w-[170px] max-h-52 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xl animate-fadeIn">
+                  <div className="absolute left-0 top-full mt-1.5 z-40 w-full min-w-[190px] max-h-60 overflow-y-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-xl animate-fadeIn">
                     <button
                       type="button"
                       onClick={() => {
@@ -1197,7 +1197,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                         setIsMonthDropdownOpen(false);
                         setCurrentPage(1);
                       }}
-                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${selectedMonth === 'ALL'
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${selectedMonth === 'ALL'
                           ? 'bg-emerald-50 font-bold text-[#007F53]'
                           : 'text-[#1e293b] hover:bg-[#f8fafc]'
                         }`}
@@ -1219,7 +1219,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                             setIsMonthDropdownOpen(false);
                             setCurrentPage(1);
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-[10.5px] transition ${isSelected
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] transition ${isSelected
                               ? 'bg-emerald-50 font-bold text-[#007F53]'
                               : 'text-[#1e293b] hover:bg-[#f8fafc]'
                             }`}
@@ -1234,14 +1234,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
               </div>
             </div>
 
-            {/* 2 Nút chức năng bên phải: đều mang màu xanh đồng bộ, chữ gọn 10.5px */}
-            <div className="flex items-center gap-1.5 shrink-0 self-end lg:self-auto">
+            {/* 2 Nút chức năng bên phải */}
+            <div className="flex items-center gap-2 shrink-0 self-end lg:self-auto">
               <button
                 type="button"
                 onClick={() => setIsCategoryModalOpen(true)}
-                className="inline-flex h-7.5 items-center gap-1.5 rounded-xl bg-[#007F53] px-2.5 text-[10.5px] font-semibold text-white shadow-xs hover:bg-[#009663] transition"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#007F53] px-4 text-[13px] font-semibold text-white shadow-xs hover:bg-[#009663] transition"
               >
-                <FinanceIcon name="receipt" size={12} />
+                <FinanceIcon name="receipt" size={15} />
                 <span>Danh mục thu chi</span>
               </button>
 
@@ -1249,9 +1249,9 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 type="button"
                 disabled={isExporting}
                 onClick={handleExportExcel}
-                className="inline-flex h-7.5 items-center gap-1.5 rounded-xl bg-[#007F53] px-2.5 text-[10.5px] font-semibold text-white shadow-xs hover:bg-[#009663] transition disabled:opacity-60"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#007F53] px-4 text-[13px] font-semibold text-white shadow-xs hover:bg-[#009663] transition disabled:opacity-60"
               >
-                <FinanceIcon name={isExporting ? 'refresh' : 'download'} size={12} className={isExporting ? 'animate-spin' : ''} />
+                <FinanceIcon name={isExporting ? 'refresh' : 'download'} size={15} className={isExporting ? 'animate-spin' : ''} />
                 <span>{isExporting ? 'Đang xuất...' : 'Xuất báo cáo'}</span>
               </button>
             </div>

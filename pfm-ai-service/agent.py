@@ -1,8 +1,9 @@
 import os
 from datetime import datetime
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.prebuilt import create_react_agent
+from ai_gateway import gateway
+from gemini_models import pooled_model
 from tools import ALL_TOOLS, resolve_user_id
 from database import SessionLocal
 from chat_guard import OUT_OF_SCOPE_REPLY, is_financial_follow_up, is_in_scope_question
@@ -61,15 +62,10 @@ def get_agent():
             temperature=0.2
         )
     else:
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key or "YOUR_GEMINI_API_KEY" in api_key:
+        if not gateway().credentials:
             return None
 
-        llm = ChatGoogleGenerativeAI(
-            model="gemini-flash-lite-latest",
-            temperature=0.2,
-            google_api_key=api_key
-        )
+        llm = pooled_model("gemini-flash-lite-latest", 0.2)
 
     agent_executor = create_react_agent(
         model=llm,
@@ -118,5 +114,5 @@ def run_chat(
             text_parts = [item.get("text", "") if isinstance(item, dict) else str(item) for item in content]
             return "".join(text_parts)
         return str(content)
-    except Exception as e:
-        return f"Lỗi trong quá trình xử lý AI: {str(e)}"
+    except Exception:
+        return "Lỗi trong quá trình xử lý AI. Vui lòng thử lại sau."

@@ -16,6 +16,7 @@ type Props = {
   onCancel: () => void;
   onNotify: (message: string) => void;
   onOpenInvoiceScanner: () => void;
+  onCreateWallet?: () => void;
 }
 
 const presets = [
@@ -36,7 +37,7 @@ const KID_INCOME_CATEGORIES: (CategoryItem & { systemCodes: string[] })[] = [
   { id: 'kid_other', systemCodes: ['OTHER_INCOME', 'OTHER_INCOME_SYS'], name: 'Thu nhập khác của bé', icon: 'wallet', color: '#10b981', kind: 'INCOME' },
 ]
 
-export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner }: Props) {
+export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner, onCreateWallet }: Props) {
   const currentUser = getStoredUser()
   const isChildAccount = Boolean(currentUser?.childAccount && currentUser.childWalletId && currentUser.childWalletGroupId)
   // Types
@@ -443,6 +444,41 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner 
         <div className="flex flex-col items-center gap-3">
           <FinanceIcon name="refresh" size={28} className="animate-spin text-[#007F53]" />
           <span className="font-semibold text-sm text-[#0F172A]">Đang tải dữ liệu ví & danh mục...</span>
+        </div>
+      </main>
+    )
+  }
+
+  if (!isChildAccount && accounts.length === 0) {
+    return (
+      <main className="mx-auto flex min-h-[calc(100vh-68px)] w-full items-center justify-center bg-[#F8FAFC] p-6 dark:bg-[#0B0F19]">
+        <div className="w-full max-w-md rounded-3xl border border-[#E2E8F0] bg-white p-8 text-center shadow-lg dark:border-slate-800 dark:bg-[#111827]">
+          <div className="mx-auto mb-4 grid size-16 place-items-center rounded-2xl bg-emerald-50 text-[#007F53] dark:bg-emerald-950/60 dark:text-emerald-400">
+            <FinanceIcon name="wallet" size={32} />
+          </div>
+          <h2 className="m-0 text-lg font-extrabold text-[#0F172A] dark:text-slate-100">
+            Bạn chưa có ví nào trong tài khoản
+          </h2>
+          <p className="mt-2 mb-6 text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
+            Hãy tạo ít nhất một ví tiền mặt, tài khoản ngân hàng hoặc ví điện tử để bắt đầu ghi nhận các khoản thu chi và chuyển khoản.
+          </p>
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <button
+              type="button"
+              onClick={() => onCreateWallet?.()}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#007F53] px-5 text-xs font-bold text-white shadow-sm transition hover:bg-[#006341]"
+            >
+              <FinanceIcon name="plus" size={16} />
+              <span>Tạo ví ngay</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex h-11 items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-5 text-xs font-semibold text-[#475569] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              Quay lại
+            </button>
+          </div>
         </div>
       </main>
     )
