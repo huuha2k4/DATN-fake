@@ -137,6 +137,28 @@ public class AuthService {
     }
 
     /**
+     * Verify email OTP before completing registration (does not consume token yet)
+     */
+    @Transactional(readOnly = true)
+    public MessageResponse verifyRegistrationOtp(String email, String otp) {
+        String cleanEmail = email.trim().toLowerCase();
+        String cleanOtp = otp.trim();
+
+        AuthToken authToken = authTokenRepository.findByEmailAndTokenAndTokenType(
+                cleanEmail, cleanOtp, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
+        ).orElseThrow(() -> new BusinessException("Mã OTP xác thực email không đúng hoặc đã hết hạn"));
+
+        if (authToken.getExpiresAt().isBefore(Instant.now())) {
+            throw new BusinessException("Mã OTP đã hết hạn. Vui lòng nhấn gửi lại mã.");
+        }
+        if (authToken.isUsed()) {
+            throw new BusinessException("Mã OTP này đã được sử dụng.");
+        }
+
+        return new MessageResponse("Email đã được xác nhận thành công!");
+    }
+
+    /**
      * Register a new user
      */
     @Transactional
@@ -157,13 +179,13 @@ public class AuthService {
             String otp = request.getOtp().trim();
             AuthToken authToken = authTokenRepository.findByEmailAndTokenAndTokenType(
                     cleanEmail, otp, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
-            ).orElseThrow(() -> new InvalidTokenException("Mã OTP xác thực email không đúng hoặc đã hết hạn"));
+            ).orElseThrow(() -> new BusinessException("Mã OTP xác thực email không đúng hoặc đã hết hạn"));
 
             if (authToken.getExpiresAt().isBefore(Instant.now())) {
-                throw new TokenExpiredException("Mã OTP đã hết hạn. Vui lòng nhấn gửi lại mã.");
+                throw new BusinessException("Mã OTP đã hết hạn. Vui lòng nhấn gửi lại mã.");
             }
             if (authToken.isUsed()) {
-                throw new InvalidTokenException("Mã OTP này đã được sử dụng.");
+                throw new BusinessException("Mã OTP này đã được sử dụng.");
             }
 
             authToken.setUsed(true);
@@ -190,6 +212,7 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setFullName(request.getFullName());
         user.setPhone(request.getPhone());
+        user.setDateOfBirth(request.getDateOfBirth());
         // Currency fixed to VND for Vietnam market - no need to set
         // user.setPreferredCurrency("VND"); // Already default in entity
         user.setTimezone(request.getTimezone() != null ? request.getTimezone() : "Asia/Ho_Chi_Minh");

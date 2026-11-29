@@ -1,8 +1,9 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
 
-export function AdminTabs<T extends string>({ label, items, value, onChange, render }: {
-  label: string; items: readonly { id: T; name: string }[]; value: T;
-  onChange: (value: T) => void; render: (value: T) => ReactNode;
+export function AdminTabs<T extends string>({ label, items, value, onChange, rightSlot, render }: {
+  label: string; items: readonly { id: T; name: string; icon?: IconName }[]; value: T;
+  onChange: (value: T) => void; rightSlot?: ReactNode; render: (value: T) => ReactNode;
 }) {
   const id = useId();
   const [visited, setVisited] = useState(() => new Set<T>([value]));
@@ -20,13 +21,19 @@ export function AdminTabs<T extends string>({ label, items, value, onChange, ren
   }
 
   return <>
-    <div className="admin-tabs" role="tablist" aria-label={label}>
-      {items.map(({ id: key, name }, index) => <button key={key} type="button" role="tab" id={id + '-' + key}
-        aria-controls={id + '-panel-' + key} aria-selected={key === value} tabIndex={key === value ? 0 : -1}
-        onClick={() => { setVisited(previous => previous.has(key) ? previous : new Set([...previous, key])); onChange(key); }}
-        onKeyDown={event => onKey(event, index)}>
-        {name}
-      </button>)}
+    <div className={rightSlot ? 'flex flex-wrap items-center justify-between gap-3' : undefined}>
+      <div className="admin-tabs" role="tablist" aria-label={label}>
+        {items.map(({ id: key, name, icon }, index) => <button key={key} type="button" role="tab" id={id + '-' + key}
+          aria-controls={id + '-panel-' + key} aria-selected={key === value} tabIndex={key === value ? 0 : -1}
+          onClick={() => { setVisited(previous => previous.has(key) ? previous : new Set([...previous, key])); onChange(key); }}
+          onKeyDown={event => onKey(event, index)}>
+          <span className="inline-flex items-center gap-1.5">
+            {icon && <FinanceIcon name={icon} size={14} />}
+            <span>{name}</span>
+          </span>
+        </button>)}
+      </div>
+      {rightSlot}
     </div>
     {items.map(({ id: key }) => <div className="min-w-0 space-y-4" key={key} role="tabpanel"
       id={id + '-panel-' + key} aria-labelledby={id + '-' + key} hidden={key !== value}>

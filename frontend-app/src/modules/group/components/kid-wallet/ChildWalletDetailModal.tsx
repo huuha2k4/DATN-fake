@@ -915,19 +915,23 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                     {spendsList.map((req) => {
                       const isDeposit = req.description?.startsWith('[INCOME_DEPOSIT] ');
                       const isChoreReward = req.description?.startsWith('[INCOME_CHORE] ');
-                      const isIncome = isDeposit || isChoreReward;
+                      const isGiftIncome = req.description?.startsWith('[INCOME_GIFT] ');
+                      const isIncome = isDeposit || isChoreReward || isGiftIncome;
 
                       const cleanDesc = req.description
                         ?.replace(/^\[MONEY_REQUEST\]\s*/, '')
                         ?.replace(/^\[INCOME_DEPOSIT\]\s*/, '')
-                        ?.replace(/^\[INCOME_CHORE\]\s*/, '') || '';
+                        ?.replace(/^\[INCOME_CHORE\]\s*/, '')
+                        ?.replace(/^\[INCOME_GIFT\]\s*/, '') || '';
 
                       // Xác định icon chuẩn theo danh mục chi tiêu / nguồn thu
                       const iconName = isDeposit
                         ? 'wallet'
                         : isChoreReward
                           ? 'star'
-                          : resolveCategoryIconName(req.categoryIcon || req.category?.icon, 'EXPENSE', `${req.categoryName || req.category?.name || ''} ${cleanDesc}`);
+                          : isGiftIncome
+                            ? 'gift'
+                            : resolveCategoryIconName(req.categoryIcon || req.category?.icon, 'EXPENSE', `${req.categoryName || req.category?.name || ''} ${cleanDesc}`);
 
                       return (
                         <Pressable
@@ -955,6 +959,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                                 <FinanceIcon name="award" size={20} color={isDark ? '#FBBF24' : '#D97706'} />
                               ) : isDeposit ? (
                                 <FinanceIcon name="wallet" size={20} color={isDark ? themeColors.accentGreen : '#059669'} />
+                              ) : isGiftIncome ? (
+                                <FinanceIcon name="gift" size={20} color={isDark ? themeColors.accentGreen : '#059669'} />
                               ) : (
                                 <FinanceIcon name={iconName} size={20} color={isDark ? '#F87171' : '#E11D48'} />
                               )}
@@ -987,7 +993,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                                         : { color: isDark ? '#F87171' : '#BE123C' },
                                     ]}
                                   >
-                                    {isDeposit ? 'Nạp tiền vào ví' : isChoreReward ? 'Thưởng việc nhà' : 'Đã chi tiêu'}
+                                    {isDeposit ? 'Nạp tiền vào ví' : isChoreReward ? 'Thưởng việc nhà' : isGiftIncome ? 'Tiền người thân cho' : 'Đã chi tiêu'}
                                   </Text>
                                 </View>
                               </View>
@@ -2173,12 +2179,14 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                 const isReq = selectedDetailItem.kind === 'REQUEST';
                 const isDeposit = item.description?.startsWith('[INCOME_DEPOSIT] ');
                 const isChoreReward = item.description?.startsWith('[INCOME_CHORE] ');
-                const isIncome = !isReq && (isDeposit || isChoreReward);
+                const isGiftIncome = item.description?.startsWith('[INCOME_GIFT] ');
+                const isIncome = !isReq && (isDeposit || isChoreReward || isGiftIncome);
                 const cleanDesc =
                   item.description
                     ?.replace(/^\[MONEY_REQUEST\]\s*/, '')
                     ?.replace(/^\[INCOME_DEPOSIT\]\s*/, '')
-                    ?.replace(/^\[INCOME_CHORE\]\s*/, '') || (isReq ? 'Xin tiền chi tiêu' : 'Giao dịch');
+                    ?.replace(/^\[INCOME_CHORE\]\s*/, '')
+                    ?.replace(/^\[INCOME_GIFT\]\s*/, '') || (isReq ? 'Xin tiền chi tiêu' : 'Giao dịch');
                 const statusLabel = isReq
                   ? item.status === 'PENDING'
                     ? 'Chờ bố mẹ duyệt'
@@ -2189,7 +2197,9 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                     ? 'Nạp tiền vào ví'
                     : isChoreReward
                       ? 'Thưởng việc nhà'
-                      : 'Đã chi tiêu';
+                      : isGiftIncome
+                        ? 'Tiền người thân cho'
+                        : 'Đã chi tiêu';
                 const isPendingReq = isReq && item.status === 'PENDING';
                 const isRejectedReq = isReq && item.status === 'REJECTED';
                 const heroBg = isDark
@@ -2207,7 +2217,9 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                   ? 'wallet'
                   : isChoreReward
                     ? 'star'
-                    : resolveCategoryIconName(item.categoryIcon || item.category?.icon, 'EXPENSE', `${item.categoryName || item.category?.name || ''} ${cleanDesc}`);
+                    : isGiftIncome
+                      ? 'gift'
+                      : resolveCategoryIconName(item.categoryIcon || item.category?.icon, 'EXPENSE', `${item.categoryName || item.category?.name || ''} ${cleanDesc}`);
 
                 return (
                   <View style={{ paddingTop: 14, gap: 14 }}>

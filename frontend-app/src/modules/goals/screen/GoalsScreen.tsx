@@ -184,7 +184,7 @@ export function GoalsScreen({ onBack }: Props) {
       >
         {/* 2. HERO BANNER: TỔNG TIỀN ĐÃ TÍCH LŨY */}
         <ImageBackground
-          source={require('../../../assets/icons/goals_banner_bg_neon.jpg')}
+          source={require('../../../assets/icons/groups/family_banner_clean_bg.png')}
           style={[styles.heroBanner, isDark && { backgroundColor: '#064E3B' }]}
           imageStyle={styles.heroBannerBgImage}
           resizeMode="cover"

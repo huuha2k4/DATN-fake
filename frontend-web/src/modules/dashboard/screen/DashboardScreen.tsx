@@ -628,7 +628,8 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
         </article>
       </section>
 
-      {/* 3. HÀNG DƯỚI: TÀI KHOẢN & NGUỒN TIỀN (TÀI SẢN THANH KHOẢN) */}
+      {/* 3. HÀNG DƯỚI: TÀI KHOẢN & NGUỒN TIỀN (TÀI SẢN THANH KHOẢN) - Ẩn đối với tài khoản trẻ em */}
+      {!isChildAccount && (
       <section>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm sm:text-base font-bold text-[#0F172A] text-headline">
@@ -689,6 +690,7 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           )}
         </div>
       </section>
+      )}
     </main>
   );
 }

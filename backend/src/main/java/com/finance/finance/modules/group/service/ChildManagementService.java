@@ -187,12 +187,22 @@ public class ChildManagementService {
             throw new ResourceNotFoundException("You do not have permission to manage this child wallet");
         }
 
-        final boolean isIncome = request.getDescription() != null && (
+        boolean hasIncomePrefix = request.getDescription() != null && (
                 request.getDescription().startsWith("[INCOME_DEPOSIT] ")
                 || request.getDescription().startsWith("[INCOME_GIFT] ")
                 || request.getDescription().startsWith("[INCOME_CHORE] ")
                 || request.getDescription().startsWith(MONEY_REQUEST_PREFIX)
         );
+        boolean isCategoryIncome = request.getCategoryId() != null && categoryRepository.findById(request.getCategoryId())
+                .filter(cat -> !cat.isDeleted() && cat.isIncomeCategory())
+                .isPresent();
+        final boolean isIncome = hasIncomePrefix || isCategoryIncome;
+        String storedDescription = request.getDescription();
+        if (isCategoryIncome && !hasIncomePrefix) {
+            storedDescription = "[INCOME_GIFT] " + (storedDescription != null && !storedDescription.isBlank()
+                    ? storedDescription.trim()
+                    : "Tiền người thân cho / Lì xì");
+        }
 
         if (isIncome) {
             // Khoản thu (ông bà/người thân cho, tiền lì xì, thu nhập của bé) -> Cộng vào số dư ví của bé
@@ -209,7 +219,7 @@ public class ChildManagementService {
         walletRepository.save(wallet);
         ChildSpendRequest transaction = ChildSpendRequest.builder()
                 .walletId(walletId).amount(request.getAmount()).categoryId(request.getCategoryId())
-                .description(request.getDescription()).notes(request.getNotes()).imageKey(request.getImageKey())
+                .description(storedDescription).notes(request.getNotes()).imageKey(request.getImageKey())
                 .status(SpendRequestStatus.APPROVED).respondedByUserId(currentUserId).respondedAt(LocalDateTime.now())
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
         return buildSpendRequestResponse(spendRequestRepository.save(transaction));

@@ -106,6 +106,9 @@ public class GroupFundService {
         if (!fund.getCurrency().equalsIgnoreCase(account.getCurrencyCode())) {
             throw new IllegalArgumentException("Ví nguồn phải cùng loại tiền với quỹ nhóm");
         }
+        if (account.getBalance() == null || account.getBalance().compareTo(request.getAmount()) < 0) {
+            throw new IllegalArgumentException("Số dư ví nguồn không đủ để đóng quỹ");
+        }
 
         UUID bookkeepingCategoryId = categoryRepository.findByCode("OTHER_EXPENSE")
                 .orElseThrow(() -> new IllegalStateException("Thiếu danh mục hệ thống cho giao dịch nộp quỹ"))

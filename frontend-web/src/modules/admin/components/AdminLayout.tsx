@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { clearAuthData } from '../../auth/api/authApi';
 import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
+import { AdminBadge } from './AdminPrimitives';
 import { useTheme } from '../../core/context/ThemeContext';
 import { UserAvatar } from '../../profile/components/UserAvatar';
 import { ChangePasswordModal } from '../../profile/components/ChangePasswordModal';
@@ -25,6 +26,7 @@ const groups: { label: string; links: [string, string, IconName, string?][] }[] 
     label: 'Vận hành dịch vụ', links: [
       ['/admin/ai-management', 'Quản lý FinAI', 'bot', 'Yêu cầu, model và vòng đời đề xuất'],
       ['/admin/ocr-management', 'Quản lý OCR', 'receipt', 'Lượt quét và hóa đơn đã lưu'],
+      ['/admin/ai-gateway', 'Quản lý API AI', 'trend', 'Giám sát AI Gateway, API Key, Quota, Cảnh báo và Lịch sử'],
       ['/admin/broadcast', 'Thông báo hệ thống', 'bell', 'Gửi thông báo, theo dõi chiến dịch và quản lý mẫu'],
       ['/admin/system-health', 'Giám sát hệ thống', 'shield', 'Tình trạng dịch vụ và chỉ số tiến trình Backend'],
     ]
@@ -65,14 +67,30 @@ export function AdminLayout() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [gatewayUp, setGatewayUp] = useState(true);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('admin_sidebar_collapsed') === 'true');
   const group = groups.find(item => item.links.some(([path]) => path === pathname));
   const [, title, , description] = group?.links.find(([path]) => path === pathname) ?? ['', 'Hồ sơ quản trị'];
+
+  useEffect(() => {
+    const onStatus = (e: Event) => {
+      const up = (e as CustomEvent<boolean>).detail;
+      if (typeof up === 'boolean') setGatewayUp(up);
+    };
+    window.addEventListener('ai-gateway-status', onStatus);
+    return () => window.removeEventListener('ai-gateway-status', onStatus);
+  }, []);
 
   const logout = () => {
     clearAuthData();
     navigate('/');
   };
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 64rem)');
@@ -116,7 +134,14 @@ export function AdminLayout() {
           <FinanceIcon name={collapsed ? 'panel-left-open' : 'panel-left-close'} size={20} />
         </button>
         <div className="admin-topbar-title">
-          <h1>{title}</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1>{title}</h1>
+            {pathname === '/admin/ai-gateway' && (
+              <AdminBadge tone={gatewayUp ? 'emerald' : 'rose'}>
+                {gatewayUp ? 'AI Gateway: Hoạt động' : 'AI Gateway: Mất kết nối'}
+              </AdminBadge>
+            )}
+          </div>
           {description && <p>{description}</p>}
         </div>
         <div className="admin-account">
@@ -129,11 +154,11 @@ export function AdminLayout() {
         </div>
       </header>
       <main className="admin-content" id="admin-content" tabIndex={-1}>
-        <Outlet />
+        <Outlet context={{ onNotify: setNotice }} />
       </main>
     </div>
     <ChangePasswordModal isOpen={passwordOpen} onClose={() => setPasswordOpen(false)} onSuccess={setNotice} />
-    {notice && <div className="toast" role="status">{notice}
+    {notice && <div className="toast" role="status"><span className="toast-check">✓</span>{notice}
       <button type="button" aria-label="Đóng thông báo" onClick={() => setNotice('')}>×</button>
     </div>}
   </div>;

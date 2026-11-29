@@ -41,6 +41,7 @@ const AdminUserManagementScreen = lazy(() => import('../../admin/screen/AdminUse
 const AdminCategoriesScreen = lazy(() => import('../../admin/screen/AdminCategoriesScreen').then(m => ({ default: m.AdminCategoriesScreen })))
 const AdminAIManagementScreen = lazy(() => import('../../admin/screen/AdminAIManagementScreen').then(m => ({ default: m.AdminAIManagementScreen })))
 const AdminOcrManagementScreen = lazy(() => import('../../admin/screen/AdminOcrManagementScreen').then(m => ({ default: m.AdminOcrManagementScreen })))
+const AdminAiGatewayScreen = lazy(() => import('../../admin/screen/AdminAiGatewayScreen').then(m => ({ default: m.AdminAiGatewayScreen })))
 const AdminAnalyticsScreen = lazy(() => import('../../admin/screen/AdminAnalyticsScreen').then(m => ({ default: m.AdminAnalyticsScreen })))
 const AdminFeedbacksScreen = lazy(() => import('../../admin/screen/AdminFeedbacksScreen').then(m => ({ default: m.AdminFeedbacksScreen })))
 const AdminBroadcastScreen = lazy(() => import('../../admin/screen/AdminBroadcastScreen').then(m => ({ default: m.AdminBroadcastScreen })))
@@ -215,6 +216,7 @@ export default function AppScreen() {
             <Route path="categories" element={<AdminCategoriesScreen />} />
             <Route path="ai-management" element={<AdminAIManagementScreen />} />
             <Route path="ocr-management" element={<AdminOcrManagementScreen />} />
+            <Route path="ai-gateway" element={<AdminAiGatewayScreen />} />
             <Route path="analytics" element={<AdminAnalyticsScreen />} />
             <Route path="feedbacks" element={<AdminFeedbacksScreen />} />
             <Route path="broadcast" element={<AdminBroadcastScreen />} />
@@ -325,7 +327,7 @@ export default function AppScreen() {
           <Route path="/pricing" element={<PricingScreen onNotify={setNotice} />} />
           <Route path="/privacy" element={<PrivacyPolicyScreen />} />
           <Route path="/terms" element={<TermsOfServiceScreen />} />
-          <Route path="/add-transaction" element={<AddTransactionScreen onCancel={() => navigate(-1)} onNotify={setNotice} onOpenInvoiceScanner={() => navigate('/scan-invoice')} />} />
+          <Route path="/add-transaction" element={<AddTransactionScreen onCancel={() => navigate(-1)} onNotify={setNotice} onOpenInvoiceScanner={() => navigate('/scan-invoice')} onCreateWallet={() => navigate('/wallets')} />} />
           <Route path="/scan-invoice" element={<InvoiceOcrScreen onCancel={() => navigate(-1)} onNotify={setNotice} />} />
           <Route path="/transactions" element={<CashFlowManagementScreen onNotify={setNotice} onAddTransaction={() => navigate('/add-transaction')} />} />
           {!isChildAccount && <Route path="/budget" element={<BudgetManagementScreen onNotify={setNotice} />} />}

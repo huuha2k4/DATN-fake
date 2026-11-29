@@ -9,7 +9,7 @@ type Props = {
   groupId: string;
   userId?: string;
   targetId?: string;
-  accounts: { id: string; name: string }[];
+  accounts: { id: string; name: string; balance?: number }[];
   target: DebtTarget | null;
   memberName: (id: string) => string;
   clearTarget: () => void;
@@ -84,6 +84,11 @@ export function SettlementOperations({
       setError('Chọn ví nguồn và nhập số tiền trong giới hạn công nợ.');
       return;
     }
+    const chosenAcc = accounts.find((a) => a.id === accountId);
+    if (chosenAcc && typeof chosenAcc.balance === 'number' && chosenAcc.balance < value) {
+      setError(`Số dư ví "${chosenAcc.name}" (${chosenAcc.balance.toLocaleString('vi-VN')} đ) không đủ để thanh toán.`);
+      return;
+    }
     const data = { payeeId: target.toUserId, sourceAccountId: accountId, amount: value };
     const signature = JSON.stringify(data);
     const key =
@@ -100,7 +105,7 @@ export function SettlementOperations({
             await groupApi.createSettlement(groupId, data, key);
             attempt.current = null;
             clearTarget();
-            await load();
+            await refresh();
           }),
       },
     ]);

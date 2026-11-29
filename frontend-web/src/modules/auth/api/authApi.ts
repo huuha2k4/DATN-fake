@@ -7,6 +7,7 @@ export interface RegisterRequest {
   password: string;
   fullName: string;
   username?: string;
+  dateOfBirth?: string;
   otp?: string;
 }
 
@@ -67,6 +68,21 @@ export const authApi = {
     if (!response.ok) {
       const error = await response.json();
       throw new Error(error.message || 'Không thể gửi mã xác thực');
+    }
+
+    return response.json();
+  },
+
+  async verifyRegisterOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+    const response = await fetch(`${API_BASE_URL}/auth/verify-register-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, otp }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || 'Mã OTP không đúng hoặc đã hết hạn');
     }
 
     return response.json();

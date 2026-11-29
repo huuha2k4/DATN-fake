@@ -33,6 +33,7 @@ export interface RegisterRequest {
   password: string;
   fullName: string;
   username?: string;
+  dateOfBirth?: string;
   otp?: string;
 }
 
@@ -371,6 +372,41 @@ export const authApi = {
       clearTimeout(timeoutId);
       if (err.name === 'AbortError') {
         throw new Error('Hết thời gian yêu cầu gửi OTP (Timeout). Vui lòng thử lại.');
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * Xác nhận mã OTP đăng ký trước khi hoàn tất (/api/v1/auth/verify-register-otp)
+   */
+  async verifyRegisterOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/verify-register-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ email, otp }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+      const resData = await response.json();
+
+      if (!response.ok) {
+        throw new Error(resData.message || 'Mã OTP không đúng hoặc đã hết hạn.');
+      }
+
+      return resData;
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      if (err.name === 'AbortError') {
+        throw new Error('Hết thời gian xác thực OTP (Timeout). Vui lòng thử lại.');
       }
       throw err;
     }

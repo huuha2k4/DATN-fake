@@ -50,6 +50,7 @@ type Props = {
   onBack: () => void;
   onSaved: () => void;
   onOpenInvoiceScanner?: () => void;
+  onCreateWallet?: () => void;
 };
 
 // Preset phím tắt cộng tiền nhanh đúng mẫu thiết kế (+10k, +20k, +50k, +100k, +200k)
@@ -61,7 +62,7 @@ const presets = [
   { label: '+200k', value: 200_000 },
 ];
 
-export function AddTransactionScreen({ onBack, onSaved, onOpenInvoiceScanner }: Props) {
+export function AddTransactionScreen({ onBack, onSaved, onOpenInvoiceScanner, onCreateWallet }: Props) {
   const { isDark, colors: themeColors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
@@ -471,6 +472,94 @@ export function AddTransactionScreen({ onBack, onSaved, onOpenInvoiceScanner }: 
         )}
       </View>
 
+      {!loading && !isChildAccount && accounts.length === 0 ? (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              borderRadius: 24,
+              borderWidth: 1,
+              borderColor: isDark ? themeColors.cardBorder : '#E2E8F0',
+              backgroundColor: isDark ? themeColors.surface : '#FFFFFF',
+              padding: 24,
+              alignItems: 'center',
+            }}
+          >
+            <View
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 20,
+                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 16,
+              }}
+            >
+              <Wallet size={30} color={isDark ? '#6EE7B7' : '#007F53'} strokeWidth={2} />
+            </View>
+            <Text
+              style={{
+                fontSize: 17,
+                fontWeight: '800',
+                color: isDark ? themeColors.textPrimary : '#0F172A',
+                textAlign: 'center',
+              }}
+            >
+              Bạn chưa có ví nào trong tài khoản
+            </Text>
+            <Text
+              style={{
+                marginTop: 8,
+                marginBottom: 20,
+                fontSize: 13,
+                lineHeight: 19,
+                color: isDark ? themeColors.textSecondary : '#64748B',
+                textAlign: 'center',
+              }}
+            >
+              Hãy tạo ít nhất một ví tiền mặt, tài khoản ngân hàng hoặc ví điện tử để bắt đầu ghi nhận các khoản thu chi.
+            </Text>
+            <Pressable
+              onPress={() => onCreateWallet?.()}
+              style={({ pressed }) => [
+                {
+                  width: '100%',
+                  minHeight: 46,
+                  borderRadius: 14,
+                  backgroundColor: '#007F53',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <FinanceIcon name="plus" size={17} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>Tạo ví ngay</Text>
+            </Pressable>
+            <Pressable
+              onPress={onBack}
+              style={{
+                marginTop: 10,
+                width: '100%',
+                minHeight: 42,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: isDark ? themeColors.cardBorder : '#CBD5E1',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: isDark ? themeColors.textSecondary : '#475569', fontSize: 13, fontWeight: '600' }}>
+                Quay lại
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -893,6 +982,7 @@ export function AddTransactionScreen({ onBack, onSaved, onOpenInvoiceScanner }: 
           )}
         </Pressable>
       </ScrollView>
+      )}
 
       {/* ── MODAL CHỌN DANH MỤC ── */}
       <Modal visible={categoryModalVisible} transparent animationType="slide">

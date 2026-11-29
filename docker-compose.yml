@@ -1,3 +1,15 @@
+x-gemini-gateway-env: &gemini-gateway-env
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_KEY_POOL: ${GEMINI_KEY_POOL:-}
+  GEMINI_QUOTAS: ${GEMINI_QUOTAS:-}
+  GEMINI_QUOTA_MODEL_ALIASES: ${GEMINI_QUOTA_MODEL_ALIASES:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+  AI_GATEWAY_REDIS_HOST: redis
+  AI_GATEWAY_REDIS_NAMESPACE: ${AI_GATEWAY_REDIS_NAMESPACE:-finora:gemini:v1}
+  AI_GATEWAY_QUEUE_SIZE: ${AI_GATEWAY_QUEUE_SIZE:-32}
+  AI_GATEWAY_QUEUE_SECONDS: ${AI_GATEWAY_QUEUE_SECONDS:-1.5}
+  FINAI_MODEL_MAX_ATTEMPTS: ${FINAI_MODEL_MAX_ATTEMPTS:-2}
+
 services:
   # PostgreSQL Database
   postgres:
@@ -46,11 +58,15 @@ services:
   ocr-service:
     build:
       context: ./ai/ocr-service
+      target: pooled
+      additional_contexts:
+        finora_ai: ./pfm-ai-service
     container_name: ocr-service
     environment:
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+      <<: *gemini-gateway-env
+      AI_GATEWAY_ENABLED: "1"
       GEMINI_VISION_TIMEOUT_SECONDS: ${GEMINI_VISION_TIMEOUT_SECONDS:-15}
+      GEMINI_VISION_IMAGE_TOKEN_ESTIMATE: ${GEMINI_VISION_IMAGE_TOKEN_ESTIMATE:-2048}
     expose:
       - "8000"
     volumes:
@@ -67,20 +83,20 @@ services:
       dockerfile: Dockerfile
     container_name: pfm-ai-service
     environment:
+      <<: *gemini-gateway-env
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       USE_LOCAL_LLM: ${USE_LOCAL_LLM:-false}
       LOCAL_MODEL_NAME: ${LOCAL_MODEL_NAME:-qwen2.5:1.5b}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
       FINAI_BACKEND_URL: http://backend:8080
       FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:-dev-only-finai-service-secret-change-me}
       FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:-dev-only-finai-internal-secret-change-me}
       FINAI_MODEL_TIMEOUT_SECONDS: ${FINAI_MODEL_TIMEOUT_SECONDS:-18}
       FINAI_REQUEST_BUDGET_SECONDS: ${FINAI_REQUEST_BUDGET_SECONDS:-60}
+      AI_GATEWAY_LIVE_TEST_VERIFIED: ${AI_GATEWAY_LIVE_TEST_VERIFIED:-0}
+      AI_GATEWAY_QUOTA_PROJECTS: ${AI_GATEWAY_QUOTA_PROJECTS:-}
       FINAI_TOOL_TIMEOUT_SECONDS: ${FINAI_TOOL_TIMEOUT_SECONDS:-8}
       FINAI_DEADLINE_RESERVE_SECONDS: ${FINAI_DEADLINE_RESERVE_SECONDS:-2}
-      FINAI_MODEL_MAX_ATTEMPTS: ${FINAI_MODEL_MAX_ATTEMPTS:-2}
       FINAI_MAX_MODEL_ROUNDS: ${FINAI_MAX_MODEL_ROUNDS:-6}
       FINAI_MAX_TOOL_CALLS: ${FINAI_MAX_TOOL_CALLS:-8}
       TZ: Asia/Ho_Chi_Minh

@@ -59,4 +59,12 @@ public interface GroupSettlementRepository extends JpaRepository<GroupSettlement
     @Query("SELECT COALESCE(SUM(gs.amount), 0) FROM GroupSettlement gs " +
            "WHERE gs.groupId = :groupId AND gs.status = 'CONFIRMED' AND gs.toUserId = :userId")
     BigDecimal sumConfirmedReceivedByGroupAndUser(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
+
+    @Query("SELECT COALESCE(SUM(gs.amount), 0) FROM GroupSettlement gs " +
+           "WHERE gs.groupId = :groupId AND gs.status = 'PENDING' " +
+           "AND gs.fromUserId = :fromUserId AND gs.toUserId = :toUserId")
+    BigDecimal sumPendingBetweenUsers(
+            @Param("groupId") UUID groupId,
+            @Param("fromUserId") UUID fromUserId,
+            @Param("toUserId") UUID toUserId);
 }

@@ -63,7 +63,7 @@ export function BudgetCard({
                 isDark && { backgroundColor: 'rgba(52, 211, 153, 0.2)' },
               ]}
             >
-              <Wallet size={17} color={isDark ? '#34D399' : '#004D3B'} strokeWidth={2.5} />
+              <Wallet size={17} color={isDark ? '#34D399' : '#0F8A5F'} strokeWidth={2.5} />
             </View>
             <Text style={styles.budgetTitle}>Ngân sách tháng {currentMonth}</Text>
           </View>
@@ -142,11 +142,11 @@ const styles = StyleSheet.create({
   card: {
     alignSelf: 'center',
     marginTop: 12,
-    backgroundColor: '#0B6E4F',
+    backgroundColor: '#0F8C5E',
     borderRadius: 22,
     position: 'relative',
     overflow: 'hidden',
-    shadowColor: '#0B6E4F',
+    shadowColor: '#0F8C5E',
     shadowOpacity: 0.16,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 5 },

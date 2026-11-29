@@ -45,13 +45,19 @@ public class FinAiAgentClient {
     public AgentResponse chat(UUID conversationId, String message, String contextToken,
                               List<HistoryItem> history, FinAiTemporalContext temporalContext,
                               AgentDraft draft, String selectedOption) {
+        return chat(conversationId, message, contextToken, history, temporalContext, draft, selectedOption, false);
+    }
+
+    public AgentResponse chat(UUID conversationId, String message, String contextToken,
+                              List<HistoryItem> history, FinAiTemporalContext temporalContext,
+                              AgentDraft draft, String selectedOption, boolean childWalletAccount) {
         long started = System.nanoTime();
         try {
             ResponseEntity<AgentResponse> entity = client.post().uri("/api/v1/agent/chat")
                     .contentType(MediaType.APPLICATION_JSON)
                     .header("X-FinAI-Service-Secret", serviceSecret)
                     .header("X-Request-Id", currentRequestId())
-                    .body(new AgentRequest(conversationId, message, contextToken, history, temporalContext, draft, selectedOption))
+                    .body(new AgentRequest(conversationId, message, contextToken, history, temporalContext, draft, selectedOption, childWalletAccount))
                     .retrieve().toEntity(AgentResponse.class);
             observe(entity.getHeaders());
             AgentResponse response = entity.getBody();
@@ -130,7 +136,7 @@ public class FinAiAgentClient {
     }
     public record AgentRequest(UUID conversationId, String message, String contextToken,
                                List<HistoryItem> history, FinAiTemporalContext temporalContext,
-                               AgentDraft draft, String selectedOption) {}
+                               AgentDraft draft, String selectedOption, boolean childWalletAccount) {}
     public record AgentDraft(String route, String field, List<String> turns, Map<String, String> slots,
                              List<FinAiClarification.Option> options) {}
     public record HistoryItem(String role, String content) {}

@@ -21,7 +21,10 @@ def amounts(message: str) -> list[Decimal]:
         if not unit and not re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number):
             prefix = text[text.rfind("\n", 0, hit.start()) + 1:hit.start()].strip()
             if prefix and not re.search(r"\b(so tien|han muc|gia|chi|thu|chuyen|tra no|dong quy|gom)\s*$", prefix):
-                continue
+                suffix = text[hit.end():].lstrip()
+                if (not re.search(r"\b(?:het|ton)\s*:?\s*$", prefix)
+                    or re.match(r"(?:%|(?:giay|phut|gio|ngay|tuan|thang|nam|lan|ky|nguoi|cai|mon|phan)\b)", suffix)):
+                    continue
         scale = {"tr": 1_000_000, "trieu": 1_000_000, "nghin": 1_000, "ngan": 1_000, "k": 1_000}.get(unit, 1)
         if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number):
             number = number.replace(".", "").replace(",", "")

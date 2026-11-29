@@ -9,6 +9,7 @@ import com.finance.finance.modules.finai.dto.*;
 import com.finance.finance.modules.finai.entity.*;
 import com.finance.finance.modules.finai.repository.*;
 import com.finance.finance.modules.finai.security.FinAiContextTokenService;
+import com.finance.finance.modules.group.repository.ChildWalletRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -37,6 +38,7 @@ public class FinAiChatService {
     private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
     private final IdempotencyService idempotencyService;
+    private final ChildWalletRepository childWallets;
 
     public FinAiChatResponse chat(UUID userId, String timezone, FinAiChatRequest request) {
         return chat(userId, timezone, request, null);
@@ -62,7 +64,11 @@ public class FinAiChatService {
         Instant expectedVersion = session.getUpdatedAt();
         String contextToken = contextTokens.issue(userId);
         FinAiTemporalContext temporalContext = FinAiTemporalContext.now(timezone);
-        FinAiAgentClient.AgentResponse ai = activeDraft == null
+        boolean childWalletAccount = childWallets.findByUserId(userId).isPresent();
+        FinAiAgentClient.AgentResponse ai = childWalletAccount
+                ? agentClient.chat(conversationId, submittedMessage, contextToken, history, temporalContext,
+                        activeDraft == null ? null : activeDraft.state(), request.getOptionId(), true)
+                : activeDraft == null
                 ? agentClient.chat(conversationId, submittedMessage, contextToken, history, temporalContext)
                 : agentClient.chat(conversationId, submittedMessage, contextToken, history, temporalContext,
                         activeDraft.state(), request.getOptionId());

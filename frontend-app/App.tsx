@@ -291,6 +291,10 @@ function AppContent() {
             setScanInvoiceInitialStep('HOME');
             setShowScanInvoice(true);
           }}
+          onCreateWallet={() => {
+            setShowAddTransaction(false);
+            setShowAccounts(true);
+          }}
         />
       </View>
     );

@@ -1017,6 +1017,13 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       onNotify('Vui lòng chọn ví nguồn và số tiền nộp quỹ');
       return;
     }
+    if (fundSource === 'MANAGED_ACCOUNT') {
+      const srcAcc = personalAccounts.find((a) => a.id === fundAccountId);
+      if (srcAcc && (srcAcc.balance ?? 0) < Number(fundAmount)) {
+        onNotify(`Số dư ví "${srcAcc.name}" (${(srcAcc.balance ?? 0).toLocaleString('vi-VN')} đ) không đủ để đóng quỹ`);
+        return;
+      }
+    }
     const payload = {
       periodId: fundPeriodId === activeContributionPeriod?.id ? fundPeriodId || undefined : undefined,
       amount: Number(fundAmount),
@@ -1311,6 +1318,11 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       onNotify('Nhập số tiền thanh toán hợp lệ');
       return;
     }
+    const srcSettleAcc = personalAccounts.find((a) => a.id === settleSourceAccountId);
+    if (srcSettleAcc && (srcSettleAcc.balance ?? 0) < amount) {
+      onNotify(`Số dư ví "${srcSettleAcc.name}" (${(srcSettleAcc.balance ?? 0).toLocaleString('vi-VN')} đ) không đủ để thanh toán`);
+      return;
+    }
     const payload = { payeeId: settlePayeeId, sourceAccountId: settleSourceAccountId, amount, currency: selectedGroup.baseCurrency };
     const signature = JSON.stringify([selectedGroup.id, payload]);
     const key = settlementSubmission.current?.signature === signature ? settlementSubmission.current.key : crypto.randomUUID();
@@ -1544,7 +1556,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   // Load and manage Spend Requests for a Child Wallet
   const handleOpenSpendRequests = async (wallet: ChildWalletResponse) => {
     setSelectedWalletForRequests(wallet);
-    setRequestsModalTab('REQUESTS');
+    const isParentManagedOnly = !wallet.userId && !wallet.childUsername;
+    setRequestsModalTab(isParentManagedOnly ? 'SPENDS' : 'REQUESTS');
     if (!selectedGroup) return;
     try {
       setIsLoadingSpendRequests(true);
@@ -1824,8 +1837,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       setRejectingChoreId(null);
       setChoreRejectReason('');
       handleOpenChores(selectedWalletForChores);
-    } catch {
-      onNotify('Thao tác thất bại');
+    } catch (err: any) {
+      onNotify(err?.response?.data?.message || 'Thao tác thất bại');
     }
   };
 
@@ -4283,23 +4296,40 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                       {debt.amount.toLocaleString('vi-VN')} đ
                                     </strong>
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      {debt.fromUserId === currentUser?.id ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setSettlePayeeId(debt.toUserId);
-                                            setSettleAmount(String(debt.amount));
-                                            setIsSettleModalOpen(true);
-                                          }}
-                                          className="h-8 rounded-xl bg-[#007F53] px-3 text-xs font-bold text-white transition hover:bg-[#006341]"
-                                        >
-                                          Thanh toán ngay
-                                        </button>
-                                      ) : (
-                                        <span className="inline-flex h-8 items-center rounded-xl bg-white px-2.5 text-[11px] font-semibold text-[#64748B] border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                                          Chờ {fromName} trả
-                                        </span>
-                                      )}
+                                      {(() => {
+                                        const pendingForDebt = settlements
+                                          .filter(
+                                            (s) =>
+                                              s.status === 'PENDING' &&
+                                              (s.fromUserId || s.payerId) === debt.fromUserId &&
+                                              (s.toUserId || s.payeeId) === debt.toUserId
+                                          )
+                                          .reduce((sum, s) => sum + (s.amount || 0), 0);
+                                        if (pendingForDebt >= debt.amount && pendingForDebt > 0) {
+                                          return (
+                                            <span className="inline-flex h-8 items-center rounded-xl border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
+                                              Đang chờ xác nhận
+                                            </span>
+                                          );
+                                        }
+                                        return debt.fromUserId === currentUser?.id ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setSettlePayeeId(debt.toUserId);
+                                              setSettleAmount(String(debt.amount));
+                                              setIsSettleModalOpen(true);
+                                            }}
+                                            className="h-8 rounded-xl bg-[#007F53] px-3 text-xs font-bold text-white transition hover:bg-[#006341]"
+                                          >
+                                            Thanh toán ngay
+                                          </button>
+                                        ) : (
+                                          <span className="inline-flex h-8 items-center rounded-xl bg-white px-2.5 text-[11px] font-semibold text-[#64748B] border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                                            Chờ {fromName} trả
+                                          </span>
+                                        );
+                                      })()}
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -6688,22 +6718,24 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
               </div>
             </div>
 
-            {/* Tabs phân biệt: Yêu cầu xin tiền VS Lịch sử thu & chi */}
+            {/* Tabs phân biệt: Yêu cầu xin tiền (chỉ ví có tài khoản bé) VS Lịch sử thu & chi */}
             <div className="flex gap-2 border-b border-gray-100 dark:border-slate-800 pt-2 pb-2">
-              <button
-                type="button"
-                onClick={() => setRequestsModalTab('REQUESTS')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${requestsModalTab === 'REQUESTS'
-                  ? 'bg-emerald-100 text-[#007F53] dark:bg-emerald-950 dark:text-emerald-300'
-                  : 'text-gray-500 hover:text-gray-800 dark:hover:text-slate-200'
-                  }`}
-              >
-                Yêu cầu xin tiền ({spendRequests.filter(r => r.description?.startsWith('[MONEY_REQUEST] ') || r.status === 'PENDING').length})
-              </button>
+              {(selectedWalletForRequests.userId || selectedWalletForRequests.childUsername) && (
+                <button
+                  type="button"
+                  onClick={() => setRequestsModalTab('REQUESTS')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${requestsModalTab === 'REQUESTS'
+                    ? 'bg-emerald-100 text-[#007F53] dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'text-gray-500 hover:text-gray-800 dark:hover:text-slate-200'
+                    }`}
+                >
+                  Yêu cầu xin tiền ({spendRequests.filter(r => r.description?.startsWith('[MONEY_REQUEST] ') || r.status === 'PENDING').length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setRequestsModalTab('SPENDS')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${requestsModalTab === 'SPENDS'
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${(!(selectedWalletForRequests.userId || selectedWalletForRequests.childUsername) || requestsModalTab === 'SPENDS')
                   ? 'bg-emerald-100 text-[#007F53] dark:bg-emerald-950 dark:text-emerald-300'
                   : 'text-gray-500 hover:text-gray-800 dark:hover:text-slate-200'
                   }`}
@@ -6717,7 +6749,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
               {isLoadingSpendRequests ? (
                 <div className="p-8 text-center text-xs text-[#64748B]">Đang tải dữ liệu...</div>
               ) : (() => {
-                const isRequestsTab = requestsModalTab === 'REQUESTS';
+                const isParentManagedOnly = !selectedWalletForRequests.userId && !selectedWalletForRequests.childUsername;
+                const isRequestsTab = !isParentManagedOnly && requestsModalTab === 'REQUESTS';
                 const displayedList = spendRequests.filter((req) =>
                   isRequestsTab
                     ? req.description?.startsWith('[MONEY_REQUEST] ') || req.status === 'PENDING'

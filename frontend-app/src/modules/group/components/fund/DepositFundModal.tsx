@@ -70,8 +70,16 @@ export const DepositFundModal: React.FC<DepositFundModalProps> = ({
       Alert.alert('Thông báo', 'Vui lòng nhập số tiền muốn nộp vào quỹ');
       return;
     }
-    if (sourceType === 'MANAGED_ACCOUNT' && !accounts.some((account) => account.id === selectedAccountId)) {
+    const selectedAcc = accounts.find((account) => account.id === selectedAccountId);
+    if (sourceType === 'MANAGED_ACCOUNT' && !selectedAcc) {
       Alert.alert('Thông báo', 'Vui lòng chọn ví/tài khoản nguồn trích tiền');
+      return;
+    }
+    if (sourceType === 'MANAGED_ACCOUNT' && selectedAcc && (selectedAcc.balance ?? 0) < amountNum) {
+      Alert.alert(
+        'Số dư không đủ',
+        `Ví "${selectedAcc.name}" hiện chỉ còn ${formatVND(selectedAcc.balance ?? 0)} đ, không đủ để nộp ${formatVND(amountNum)} đ.`
+      );
       return;
     }
 

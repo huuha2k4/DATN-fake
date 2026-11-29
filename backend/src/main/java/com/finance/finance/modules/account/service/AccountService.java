@@ -304,6 +304,9 @@ public class AccountService {
             account.setIsActive(request.getIsActive());
         }
         if (request.getBalance() != null) {
+            if (!account.isCreditCard() && request.getBalance().compareTo(BigDecimal.ZERO) < 0) {
+                throw new IllegalArgumentException("Số dư tài khoản không được âm");
+            }
             account.setBalance(request.getBalance());
         }
 
@@ -468,6 +471,9 @@ public class AccountService {
         Account account = accountRepository.findByIdAndUserId(accountId, userId)
                 .orElseThrow(() -> new AccountNotFoundException("Không tìm thấy tài khoản"));
 
+        if (!account.isCreditCard() && request.getNewBalance().compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Số dư tài khoản không được âm");
+        }
         BigDecimal oldBalance = account.getBalance();
         BigDecimal adjustmentAmount = request.getNewBalance().subtract(oldBalance);
 

@@ -31,6 +31,7 @@ import { FinAiChoices } from '../components/FinAiChoices';
 import { useAppTheme } from '../../../context/ThemeContext';
 
 const finAiAvatarImg = require('../../../assets/finai-avatar.png');
+const finAiAvatarDarkImg = require('../../../assets/finai-avatar-dark.png');
 const finAiBannerHeroImg = require('../../../assets/icons/finai_banner_hero.png');
 
 interface DisplayMessage {
@@ -449,10 +450,10 @@ export function AiAssistantScreen({ onBack }: Props) {
             <View
               style={[
                 styles.avatarMiniWrap,
-                isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder },
+                isDark && { backgroundColor: 'transparent', borderColor: 'transparent' },
               ]}
             >
-              <Image source={finAiAvatarImg} style={styles.avatarMiniImg} resizeMode="cover" />
+              <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.avatarMiniImg} resizeMode="cover" />
             </View>
             <View>
               <Text style={[styles.headerTitle, isDark && { color: themeColors.textPrimary }]}>FinAI Agent</Text>
@@ -556,10 +557,10 @@ export function AiAssistantScreen({ onBack }: Props) {
                 <View
                   style={[
                     styles.messageAiAvatar,
-                    isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder },
+                    isDark && { backgroundColor: 'transparent', borderColor: 'transparent' },
                   ]}
                 >
-                  <Image source={finAiAvatarImg} style={styles.finAiAvatarImg} resizeMode="cover" />
+                  <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.finAiAvatarImg} resizeMode="cover" />
                 </View>
               )}
 
@@ -616,10 +617,10 @@ export function AiAssistantScreen({ onBack }: Props) {
             <View
               style={[
                 styles.messageAiAvatar,
-                isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder },
+                isDark && { backgroundColor: 'transparent', borderColor: 'transparent' },
               ]}
             >
-              <Image source={finAiAvatarImg} style={styles.finAiAvatarImg} resizeMode="cover" />
+              <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.finAiAvatarImg} resizeMode="cover" />
             </View>
             <View
               style={[
@@ -839,17 +840,15 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1.5,
-    borderColor: '#A7F3D0',
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   avatarMiniImg: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: '100%',
+    height: '100%',
+    borderRadius: 20,
   },
   headerTitle: {
     fontSize: 16,
@@ -993,18 +992,16 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     marginTop: 2,
   },
   finAiAvatarImg: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: '100%',
+    height: '100%',
+    borderRadius: 16,
   },
   bubble: {
     maxWidth: '82%',

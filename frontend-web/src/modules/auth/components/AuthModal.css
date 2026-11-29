@@ -33,10 +33,38 @@
   animation: modalScaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Wider modal for 2-column layout to fit without scrolling */
+/* Wider modal for 2-column layout with inner scroll container to preserve rounded corners */
 .modal-register-sheet {
   max-width: 520px;
-  padding: 28px 30px 24px;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-sheet-body {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 28px 26px 24px 30px;
+}
+
+.modal-sheet-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.modal-sheet-body::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 16px;
+}
+
+.modal-sheet-body::-webkit-scrollbar-thumb {
+  background: #cbd8d1;
+  border-radius: 10px;
+}
+
+.modal-sheet-body::-webkit-scrollbar-thumb:hover {
+  background: #a3b8ad;
 }
 
 /* Modern, ultra-slim scrollbar styling if needed on very small laptop screens */
@@ -581,6 +609,11 @@ html.dark .privacy-link-text-btn:hover {
 
   .modal-register-sheet {
     max-width: 100% !important;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .modal-sheet-body {
     padding: 24px 18px 20px;
   }
 

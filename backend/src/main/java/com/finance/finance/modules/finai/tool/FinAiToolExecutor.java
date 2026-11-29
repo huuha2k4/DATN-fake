@@ -11,9 +11,7 @@ import com.finance.finance.modules.account.dto.request.CreateAccountRequest;
 import com.finance.finance.modules.account.repository.AccountRepository;
 import com.finance.finance.modules.account.service.AccountService;
 import com.finance.finance.modules.group.repository.ChildWalletRepository;
-import com.finance.finance.modules.group.repository.ChildSpendRequestRepository;
 import com.finance.finance.modules.group.entity.ChildWallet;
-import com.finance.finance.modules.group.entity.ChildSpendRequest;
 import com.finance.finance.modules.budget.dto.request.CreateBudgetRequest;
 import com.finance.finance.modules.budget.dto.request.UpdateBudgetRequest;
 import com.finance.finance.modules.budget.dto.response.BudgetResponse;
@@ -79,7 +77,7 @@ public class FinAiToolExecutor {
     private final ChildWalletService childWalletService;
     private final ChildManagementService childManagementService;
     private final ChildWalletRepository childWalletRepository;
-    private final ChildSpendRequestRepository childSpendRequestRepository;
+    private final FinAiChildWalletLedger childWalletLedger;
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
     private final BudgetRepository budgetRepository;
@@ -97,6 +95,7 @@ public class FinAiToolExecutor {
             case "get_spending_profile" -> spendingProfile(userId);
             case "get_transactions" -> readTransactions(userId, args);
             case "get_accounts" -> readAccounts(userId, args);
+            case "get_child_wallet_info" -> readOwnChildWallet(userId, args);
             case "get_financial_overview" -> readOverview(userId, args);
             case "get_budgets" -> bool(args, "summaryOnly", false)
                     ? budgetService.getBudgetsSummary(userId, "current")
@@ -119,7 +118,44 @@ public class FinAiToolExecutor {
         return envelope;
     }
 
+    private Map<String, Object> readOwnChildWallet(UUID userId, Map<String, Object> args) {
+        LocalDate from = date(args, "fromDate", null);
+        LocalDate to = date(args, "toDate", null);
+        if ((from == null) != (to == null) || (from != null && to.isBefore(from))) {
+            throw schema("fromDate and toDate must form a valid date range");
+        }
+
+        if (from == null) {
+            return childWalletRepository.findByUserId(userId)
+                    .map(wallet -> Map.<String, Object>of("hasChildWallet", true, "balance", wallet.getBalance(),
+                            "walletId", wallet.getId(), "groupId", wallet.getGroupId()))
+                    .orElseGet(() -> Map.of("hasChildWallet", false));
+        }
+
+        ZoneId requestZone = readZone(args);
+        Instant fromInclusive = from.atStartOfDay(requestZone).toInstant();
+        Instant toExclusive = to.plusDays(1).atStartOfDay(requestZone).toInstant();
+        return childWalletRepository.findAllowanceSummary(userId, fromInclusive, toExclusive)
+                .map(summary -> Map.<String, Object>of("hasChildWallet", true, "balance", summary.getBalance(),
+                        "allowanceReceived", summary.getAllowanceReceived()))
+                .orElseGet(() -> Map.of("hasChildWallet", false));
+    }
+
+    private ZoneId readZone(Map<String, Object> args) {
+        try {
+            return ZoneId.of(string(args, "timezone", "Asia/Ho_Chi_Minh", 64));
+        } catch (DateTimeException exception) {
+            throw schema("timezone must be a valid time zone");
+        }
+    }
+
     private Map<String, Object> spendingProfile(UUID userId) {
+        Optional<ChildWallet> wallet = childWalletRepository.findByUserId(userId);
+        if (wallet.isPresent()) {
+            ZoneId zone = readZone(Map.of());
+            LocalDate today = LocalDate.now(zone);
+            return childCashflow(wallet.get(), today.withDayOfMonth(1), today, zone, null, "day");
+        }
         Object profile = analyticsClient.get("/api/behavior/profile", userId, Map.of());
         if (!(profile instanceof Map<?, ?> data) || data.get("status") == null || "ERROR".equals(data.get("status"))) {
             throw new BusinessException("Chưa thể lấy dữ liệu phân tích chi tiêu.", "AI_PROVIDER_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE);
@@ -144,150 +180,68 @@ public class FinAiToolExecutor {
             throw schema("toDate must not be before fromDate");
         log.info("FinAI READ get_transactions range={}..{}, type={}, page={}, pageSize={}",
                 filter.getFromDate(), filter.getToDate(), filter.getTransactionType(), filter.getPage(), filter.getPageSize());
+        Optional<ChildWallet> wallet = childWalletRepository.findByUserId(userId);
+        if (wallet.isPresent()) {
+            ZoneId zone = readZone(args);
+            LocalDate to = Objects.requireNonNullElse(filter.getToDate(), LocalDate.now(zone));
+            LocalDate from = Objects.requireNonNullElse(filter.getFromDate(), to.minusDays(29));
+            validateChildPeriod(from, to);
+            var report = childWalletLedger.read(wallet.get().getId(), from, to, zone, filter, "day");
+            Map<String, Object> transactions = Map.of("content", report.content(), "totalElements", report.totalElements(),
+                    "page", filter.getPage(), "pageSize", filter.getPageSize());
+            return Map.of("source", "CHILD_WALLET", "period", Map.of("fromDate", from, "toDate", to),
+                    "transactions", transactions, "content", report.content(), "totalElements", report.totalElements(),
+                    "analysis", Map.of("summary", report.summary(), "byCategory", report.byCategory()));
+        }
         Object transactions = transactionService.listTransactions(userId, filter);
         if (filter.getFromDate() != null && filter.getToDate() != null) {
             Object analysis = transactionService.getTransactionSummary(userId, filter.getFromDate(),
                     filter.getToDate(), "day", filter.getAccountId());
             return Map.of("transactions", transactions, "analysis", analysis);
         }
-
-        // If the user is a child with no personal transactions, include approved child spend requests as transactions
-        Optional<ChildWallet> childWalletOpt = childWalletRepository.findByUserId(userId);
-        if (childWalletOpt.isPresent() && transactions instanceof Page<?> p && p.isEmpty()) {
-            ChildWallet cw = childWalletOpt.get();
-            Instant fromInst = filter.getFromDate() != null
-                    ? filter.getFromDate().atStartOfDay(ZoneId.systemDefault()).toInstant()
-                    : Instant.now().minus(30, java.time.temporal.ChronoUnit.DAYS);
-            Instant toInst = filter.getToDate() != null
-                    ? filter.getToDate().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()
-                    : Instant.now().plus(1, java.time.temporal.ChronoUnit.DAYS);
-
-            List<ChildSpendRequest> spendList = childSpendRequestRepository.findByWalletIdAndDateRange(cw.getId(), fromInst, toInst);
-            List<Map<String, Object>> syntheticList = new ArrayList<>();
-            BigDecimal totalExpense = BigDecimal.ZERO;
-            BigDecimal totalIncome = BigDecimal.ZERO;
-
-            for (ChildSpendRequest req : spendList) {
-                if (req.getStatus() != SpendRequestStatus.APPROVED) continue;
-                boolean isIncome = req.getDescription() != null && (
-                        req.getDescription().startsWith("[INCOME_DEPOSIT] ")
-                        || req.getDescription().startsWith("[INCOME_GIFT] ")
-                        || req.getDescription().startsWith("[INCOME_CHORE] ")
-                        || req.getDescription().startsWith("[MONEY_REQUEST] ")
-                );
-
-                BigDecimal amt = req.getAmount() != null ? req.getAmount() : BigDecimal.ZERO;
-                if (isIncome) totalIncome = totalIncome.add(amt);
-                else totalExpense = totalExpense.add(amt);
-
-                String catName = "Chi tiêu";
-                if (req.getCategoryId() != null) {
-                    var cOpt = categoryRepository.findById(req.getCategoryId());
-                    if (cOpt.isPresent()) catName = cOpt.get().getName();
-                }
-
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("id", req.getId());
-                item.put("type", isIncome ? "INCOME" : "EXPENSE");
-                item.put("amount", amt);
-                item.put("categoryName", catName);
-                item.put("description", req.getDescription());
-                item.put("occurredDate", req.getCreatedAt().atZone(ZoneId.systemDefault()).toLocalDate().toString());
-                syntheticList.add(item);
-            }
-
-            Map<String, Object> syntheticAnalysis = Map.of(
-                    "summary", Map.of("totalExpense", totalExpense, "totalIncome", totalIncome, "netAmount", totalIncome.subtract(totalExpense))
-            );
-            return Map.of("transactions", syntheticList, "analysis", syntheticAnalysis, "content", syntheticList, "totalElements", syntheticList.size());
-        }
-
         return transactions;
     }
 
     private Object readAccounts(UUID userId, Map<String, Object> args) {
         boolean summaryOnly = bool(args, "summaryOnly", false);
-        Optional<ChildWallet> childWalletOpt = childWalletRepository.findByUserId(userId);
-
+        AccountType type = enumValue(args, "accountType", AccountType.class, null);
+        Optional<ChildWallet> child = childWalletRepository.findByUserId(userId);
+        if (child.isEmpty()) {
+            return summaryOnly ? accountService.getAccountsSummary(userId, "VND")
+                    : accountService.getAccounts(userId, bool(args, "includeInactive", false), type, "VND");
+        }
+        ChildWallet wallet = child.get();
+        boolean matches = type == null || type == AccountType.CASH;
+        BigDecimal balance = matches ? wallet.getBalance() : BigDecimal.ZERO;
         if (summaryOnly) {
-            AccountSummaryResponse summary = accountService.getAccountsSummary(userId, "VND");
-            if (childWalletOpt.isPresent()) {
-                ChildWallet cw = childWalletOpt.get();
-                BigDecimal childBal = cw.getBalance() != null ? cw.getBalance() : BigDecimal.ZERO;
-                BigDecimal currentTotal = summary.getSummary() != null && summary.getSummary().getTotalAssets() != null
-                        ? summary.getSummary().getTotalAssets() : BigDecimal.ZERO;
-                BigDecimal currentLiabilities = summary.getSummary() != null && summary.getSummary().getTotalLiabilities() != null
-                        ? summary.getSummary().getTotalLiabilities() : BigDecimal.ZERO;
-                BigDecimal newTotal = currentTotal.add(childBal);
-                BigDecimal newNetWorth = newTotal.subtract(currentLiabilities);
-
-                AccountSummaryResponse.Summary updatedSummary = AccountSummaryResponse.Summary.builder()
-                        .totalAssets(newTotal)
-                        .totalLiabilities(currentLiabilities)
-                        .netWorth(newNetWorth)
-                        .currencyCode("VND")
-                        .build();
-
-                List<AccountSummaryResponse.ByType> byType = new ArrayList<>(
-                        summary.getByType() != null ? summary.getByType() : Collections.emptyList()
-                );
-                byType.add(AccountSummaryResponse.ByType.builder()
-                        .accountType(AccountType.CASH)
-                        .count(1)
-                        .totalBalance(childBal)
-                        .percentage(100.0)
-                        .build());
-
-                return AccountSummaryResponse.builder()
-                        .summary(updatedSummary)
-                        .byType(byType)
-                        .byCurrency(summary.getByCurrency())
-                        .netWorthTrend30Days(summary.getNetWorthTrend30Days())
-                        .build();
-            }
-            return summary;
-        }
-
-        AccountListResponse list = accountService.getAccounts(userId, bool(args, "includeInactive", false),
-                enumValue(args, "accountType", AccountType.class, null), "VND");
-
-        if (childWalletOpt.isPresent()) {
-            ChildWallet cw = childWalletOpt.get();
-            BigDecimal childBal = cw.getBalance() != null ? cw.getBalance() : BigDecimal.ZERO;
-            List<AccountResponse> accounts = new ArrayList<>(
-                    list.getAccounts() != null ? list.getAccounts() : Collections.emptyList()
-            );
-
-            accounts.add(AccountResponse.builder()
-                    .id(cw.getId())
-                    .name("Ví bé " + cw.getChildName())
-                    .accountType(AccountType.CASH)
-                    .currencyCode(cw.getCurrency() != null ? cw.getCurrency() : "VND")
-                    .balance(childBal)
-                    .displayBalance(formatVndDisplay(childBal))
-                    .build());
-
-            BigDecimal currentTotal = list.getSummary() != null && list.getSummary().getTotalAssets() != null
-                    ? list.getSummary().getTotalAssets() : BigDecimal.ZERO;
-            BigDecimal currentLiabilities = list.getSummary() != null && list.getSummary().getTotalLiabilities() != null
-                    ? list.getSummary().getTotalLiabilities() : BigDecimal.ZERO;
-            BigDecimal newTotal = currentTotal.add(childBal);
-            BigDecimal newNetWorth = newTotal.subtract(currentLiabilities);
-
-            AccountListResponse.AccountSummary updatedSummary = AccountListResponse.AccountSummary.builder()
-                    .totalAssets(newTotal)
-                    .totalLiabilities(currentLiabilities)
-                    .netWorth(newNetWorth)
-                    .currencyCode("VND")
-                    .build();
-
-            return AccountListResponse.builder()
-                    .accounts(accounts)
-                    .summary(updatedSummary)
+            return AccountSummaryResponse.builder()
+                    .summary(AccountSummaryResponse.Summary.builder()
+                            .totalAssets(balance).totalLiabilities(BigDecimal.ZERO).netWorth(balance).currencyCode("VND").build())
+                    .byType(matches ? List.of(AccountSummaryResponse.ByType.builder()
+                            .accountType(AccountType.CASH).count(1).totalBalance(balance).percentage(100.0).build()) : List.of())
                     .build();
         }
+        return AccountListResponse.builder()
+                .accounts(matches ? List.of(AccountResponse.builder().id(wallet.getId()).name("Ví bé " + wallet.getChildName())
+                        .accountType(AccountType.CASH).currencyCode("VND").balance(balance)
+                        .displayBalance(formatVndDisplay(balance)).build()) : List.of())
+                .summary(AccountListResponse.AccountSummary.builder()
+                        .totalAssets(balance).totalLiabilities(BigDecimal.ZERO).netWorth(balance).currencyCode("VND").build())
+                .build();
+    }
 
-        return list;
+    private void validateChildPeriod(LocalDate from, LocalDate to) {
+        if (to.isBefore(from)) throw schema("toDate must not be before fromDate");
+        if (java.time.temporal.ChronoUnit.DAYS.between(from, to) > 3660) throw schema("date range is too large");
+    }
+
+    private Map<String, Object> childCashflow(ChildWallet wallet, LocalDate from, LocalDate to, ZoneId zone,
+                                               UUID accountId, String groupBy) {
+        var report = childWalletLedger.read(wallet.getId(), from, to, zone,
+                TransactionFilter.builder().accountId(accountId).build(), groupBy);
+        return Map.of("source", "CHILD_WALLET", "period", Map.of("fromDate", from, "toDate", to),
+                "summary", report.summary(), "byCategory", report.byCategory(), "byPeriod", report.byPeriod(),
+                "recentExpenses", report.recentExpenses());
     }
 
     private String formatVndDisplay(BigDecimal amount) {
@@ -296,7 +250,8 @@ public class FinAiToolExecutor {
     }
 
     private Object readOverview(UUID userId, Map<String, Object> args) {
-        LocalDate to = date(args, "toDate", LocalDate.now());
+        ZoneId zone = readZone(args);
+        LocalDate to = date(args, "toDate", LocalDate.now(zone));
         LocalDate from = date(args, "fromDate", to.withDayOfMonth(1));
         if (to.isBefore(from)) throw schema("toDate must not be before fromDate");
         if (java.time.temporal.ChronoUnit.DAYS.between(from, to) > 3660) throw schema("date range is too large");
@@ -307,7 +262,9 @@ public class FinAiToolExecutor {
                 Set.of("cashflow", "accounts", "budgets", "goals", "debts"), 5);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("period", Map.of("fromDate", from, "toDate", to));
-        result.put("cashflow", transactionService.getTransactionSummary(userId, from, to, groupBy, accountId));
+        ChildWallet child = childWalletRepository.findByUserId(userId).orElse(null);
+        result.put("cashflow", child == null ? transactionService.getTransactionSummary(userId, from, to, groupBy, accountId)
+                : childCashflow(child, from, to, zone, accountId, groupBy));
         LocalDate comparisonFrom = date(args, "comparisonFromDate", null);
         LocalDate comparisonTo = date(args, "comparisonToDate", null);
         if ((comparisonFrom == null) != (comparisonTo == null))
@@ -317,8 +274,9 @@ public class FinAiToolExecutor {
             if (java.time.temporal.ChronoUnit.DAYS.between(comparisonFrom, comparisonTo) > 3660)
                 throw schema("comparison date range is too large");
             result.put("comparisonPeriod", Map.of("fromDate", comparisonFrom, "toDate", comparisonTo));
-            result.put("comparisonCashflow", transactionService.getTransactionSummary(
-                    userId, comparisonFrom, comparisonTo, groupBy, accountId));
+            result.put("comparisonCashflow", child == null ? transactionService.getTransactionSummary(
+                    userId, comparisonFrom, comparisonTo, groupBy, accountId)
+                    : childCashflow(child, comparisonFrom, comparisonTo, zone, accountId, groupBy));
         }
         if (sections.contains("accounts")) result.put("accounts", readAccounts(userId, Map.of("summaryOnly", true)));
         if (sections.contains("budgets")) result.put("budgets", budgetService.getBudgetsSummary(userId, "current"));
@@ -516,7 +474,10 @@ public class FinAiToolExecutor {
     public Object executeWrite(UUID userId, String toolName, Map<String, Object> args) {
         prepareWrite(userId, toolName, args); // full ownership and stale-condition revalidation
         return switch (toolName) {
-            case "create_transaction" -> transactionService.createTransaction(userId, transactionRequest(userId, args));
+            case "create_transaction" -> {
+                requirePersonalAccount(userId);
+                yield transactionService.createTransaction(userId, transactionRequest(userId, args));
+            }
             case "create_budget" -> budgetService.createOrMergeBudget(userId, budgetRequest(userId, args));
             case "create_goal" -> goalService.createGoal(userId, goalRequest(userId, args));
             case "contribute_to_goal" -> goalService.contribute(userId, uuid(args, "goalId", true), contributionRequest(userId, args));
@@ -529,24 +490,22 @@ public class FinAiToolExecutor {
             case "create_group_transaction" -> groupExpenseService.createExpense(uuid(args, "groupId", true), groupExpenseRequest(userId, args), userId);
             case "contribute_group_fund" -> groupFundService.contribute(uuid(args, "groupId", true), groupFundContributionRequest(userId, args), userId);
             case "create_child_spend" -> {
-                UUID gid = uuid(args, "groupId", false);
-                UUID wid = uuid(args, "walletId", false);
-                Optional<ChildWallet> cwOpt = childWalletRepository.findByUserId(userId);
-                if (cwOpt.isPresent()) {
-                    wid = cwOpt.get().getId();
-                    gid = cwOpt.get().getGroupId();
-                } else {
-                    if (gid == null) gid = uuid(args, "groupId", true);
-                    if (wid == null) wid = uuid(args, "walletId", true);
-                }
-                yield childManagementService.createDirectChildSpend(gid, wid, childSpendRequest(userId, args), userId);
+                UUID groupId = uuid(args, "groupId", true);
+                UUID walletId = uuid(args, "walletId", true);
+                requireChildTarget(userId, groupId, walletId);
+                yield childManagementService.createDirectChildSpend(groupId, walletId, childSpendRequest(userId, args), userId);
             }
-            case "deposit_child_wallet" -> childWalletService.deposit(uuid(args, "groupId", true), uuid(args, "walletId", true), childDepositRequest(userId, args), userId);
+            case "deposit_child_wallet" -> {
+                requirePersonalAccount(userId);
+                yield childWalletService.deposit(uuid(args, "groupId", true), uuid(args, "walletId", true),
+                        childDepositRequest(userId, args), userId);
+            }
             default -> throw notAllowed();
         };
     }
 
     private PreparedAction prepareTransaction(UUID userId, Map<String, Object> args) {
+        requirePersonalAccount(userId);
         CreateTransactionRequest request = transactionRequest(userId, args);
         validateBean(request);
         Account source = accountRepository.findByIdAndUserId(request.getAccountId(), userId)
@@ -643,16 +602,23 @@ public class FinAiToolExecutor {
             throw conflict("Goal is no longer accepting contributions");
         ContributeRequest request = contributionRequest(userId, args);
         validateBean(request);
-        Account account = request.getSourceAccountId() == null ? null : ownedAccount(userId, request.getSourceAccountId(), "sourceAccountId");
+        ChildWallet child = childWalletRepository.findByUserId(userId).orElse(null);
+        Account account = child == null && request.getSourceAccountId() != null
+                ? ownedAccount(userId, request.getSourceAccountId(), "sourceAccountId") : null;
+        if (child != null && child.getBalance().compareTo(request.getAmount()) < 0) {
+            throw schema("Số dư Ví của em không đủ để đóng góp");
+        }
+        boolean usesWallet = child != null || account != null;
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("entityType", "GOAL_CONTRIBUTION"); preview.put("goalId", goalId);
         preview.put("entityName", goal.getName()); preview.put("amount", request.getAmount());
         preview.put("currency", goal.getCurrencyCode()); preview.put("beforeAmount", goal.getCurrentAmount());
         preview.put("afterAmount", goal.getCurrentAmount().add(request.getAmount()));
         preview.put("accountId", request.getSourceAccountId());
-        preview.put("accountName", account == null ? null : account.getName());
-        preview.put("balanceImpact", account != null);
-        preview.put("warning", account == null ? "Không chọn ví: nghiệp vụ chỉ ghi nhận đóng góp và không thay đổi số dư ví." : "Số tiền sẽ được trừ khỏi ví khi xác nhận.");
+        preview.put("accountName", child != null ? "Ví của em" : account == null ? null : account.getName());
+        preview.put("balanceImpact", usesWallet);
+        preview.put("warning", usesWallet ? "Số tiền sẽ được trừ khỏi ví khi xác nhận."
+                : "Không chọn ví: nghiệp vụ chỉ ghi nhận đóng góp và không thay đổi số dư ví.");
         preview.put("note", request.getNote());
         return new PreparedAction("Đóng góp mục tiêu " + goal.getName(),
                 request.getAmount().toPlainString() + " " + goal.getCurrencyCode(), preview);
@@ -866,19 +832,9 @@ public class FinAiToolExecutor {
     }
 
     private PreparedAction prepareChildSpend(UUID userId, Map<String, Object> args) {
-        UUID groupId = uuid(args, "groupId", false);
-        UUID walletId = uuid(args, "walletId", false);
-
-        Optional<ChildWallet> cwOpt = childWalletRepository.findByUserId(userId);
-        if (cwOpt.isPresent()) {
-            walletId = cwOpt.get().getId();
-            groupId = cwOpt.get().getGroupId();
-        } else {
-            if (groupId == null) groupId = uuid(args, "groupId", true);
-            if (walletId == null) walletId = uuid(args, "walletId", true);
-        }
-
-        var group = groupService.getGroupDetail(groupId, userId);
+        UUID groupId = uuid(args, "groupId", true);
+        UUID walletId = uuid(args, "walletId", true);
+        requireChildTarget(userId, groupId, walletId);
         var wallet = childWalletService.getWallet(groupId, walletId, userId);
         CreateSpendRequestRequest request = childSpendRequest(userId, args);
         validateBean(request);
@@ -915,7 +871,22 @@ public class FinAiToolExecutor {
                 request.getAmount().toPlainString() + " VND", preview);
     }
 
+    private void requireChildTarget(UUID userId, UUID groupId, UUID walletId) {
+        childWalletRepository.findByUserId(userId).ifPresent(wallet -> {
+            if (!wallet.getId().equals(walletId) || !wallet.getGroupId().equals(groupId)) {
+                throw forbiddenResource("walletId");
+            }
+        });
+    }
+
+    private void requirePersonalAccount(UUID userId) {
+        if (childWalletRepository.findByUserId(userId).isPresent()) {
+            throw schema("Tài khoản trẻ em cần sử dụng ví của em cho giao dịch này");
+        }
+    }
+
     private PreparedAction prepareChildDeposit(UUID userId, Map<String, Object> args) {
+        requirePersonalAccount(userId);
         UUID groupId = uuid(args, "groupId", true);
         UUID walletId = uuid(args, "walletId", true);
         var group = groupService.getGroupDetail(groupId, userId);
@@ -1091,7 +1062,14 @@ public class FinAiToolExecutor {
 
     private ContributeRequest contributionRequest(UUID userId, Map<String, Object> a) {
         UUID accountId = uuid(a, "sourceAccountId", false);
-        if (accountId != null) ownedAccount(userId, accountId, "sourceAccountId");
+        Optional<ChildWallet> child = childWalletRepository.findByUserId(userId);
+        if (child.isPresent()) {
+            if (!child.get().getId().equals(accountId)) {
+                throw schema("Xác nhận góp tiền từ Ví của em trước khi tiếp tục");
+            }
+        } else if (accountId != null) {
+            ownedAccount(userId, accountId, "sourceAccountId");
+        }
         return ContributeRequest.builder().amount(decimal(a, "amount", null))
                 .note(string(a, "note", null, 500)).sourceAccountId(accountId).build();
     }
@@ -1247,7 +1225,21 @@ public class FinAiToolExecutor {
             categoryId = null;
         }
         if (categoryId == null) categoryId = resolveCategoryWithDescription(userId, rawCategory, description, true);
-        if (categoryRepository.findByIdAndUserIdOrSystem(categoryId, userId).isEmpty()) throw forbiddenResource("categoryId");
+        Category category = categoryRepository.findByIdAndUserIdOrSystem(categoryId, userId)
+                .orElseThrow(() -> forbiddenResource("categoryId"));
+        String transactionType = string(a, "transactionType", null, 10);
+        if (transactionType != null) {
+            if (!Set.of("INCOME", "EXPENSE").contains(transactionType)
+                    || !category.getKind().name().equals(transactionType)) {
+                throw schema("Danh mục phải phù hợp với loại giao dịch");
+            }
+            if (description.stripLeading().matches("(?s)^\\[(?:INCOME_|MONEY_REQUEST|GOAL_|SAVINGS_|INVESTMENT_).*")) {
+                throw schema("Mô tả giao dịch chứa mã phân loại dành riêng cho hệ thống");
+            }
+            if ("INCOME".equals(transactionType)) {
+                description = "[INCOME_GIFT] " + description;
+            }
+        }
         CreateSpendRequestRequest request = new CreateSpendRequestRequest();
         request.setAmount(decimal(a, "amount", null));
         request.setCategoryId(categoryId);
@@ -1259,6 +1251,12 @@ public class FinAiToolExecutor {
     private DepositWalletRequest childDepositRequest(UUID userId, Map<String, Object> a) {
         String source = string(a, "source", "PERSONAL_ACCOUNT", 30);
         UUID sourceAccountId = uuid(a, "sourceAccountId", false);
+        if (!Set.of("PERSONAL_ACCOUNT", "GROUP_FUND").contains(source)) {
+            throw schema("Cần chọn ví cá nhân hoặc quỹ nhóm để cấp tiền");
+        }
+        if ("PERSONAL_ACCOUNT".equals(source) && sourceAccountId == null) {
+            throw schema("Vui lòng chọn ví cá nhân để trừ tiền nạp cho bé");
+        }
         if (sourceAccountId != null) {
             ownedAccount(userId, sourceAccountId, "sourceAccountId");
         }

@@ -64,7 +64,10 @@ public class GroupSettlementService {
         if ("VND".equalsIgnoreCase(group.getBaseCurrency()) && request.getAmount().stripTrailingZeros().scale() > 0) {
             throw new IllegalArgumentException("Số tiền VND phải là số nguyên");
         }
-        validateCurrentDebt(groupId, currentUserId, request.getToUserId(), request.getAmount(), currentUserId);
+        if (sourceAccount.getBalance() == null || sourceAccount.getBalance().compareTo(request.getAmount()) < 0) {
+            throw new IllegalArgumentException("Số dư ví nguồn không đủ để thanh toán công nợ");
+        }
+        validateCurrentDebt(groupId, currentUserId, request.getToUserId(), request.getAmount(), currentUserId, true);
         GroupSettlement settlement = GroupSettlement.builder()
                 .groupId(groupId)
                 .fromUserId(currentUserId)
@@ -125,12 +128,16 @@ public class GroupSettlementService {
         if (settlement.getStatus() != SettlementStatus.PENDING) {
             throw new IllegalStateException("Khoản thanh toán không còn chờ xác nhận");
         }
-        validateCurrentDebt(groupId, settlement.getFromUserId(), settlement.getToUserId(), settlement.getAmount(), currentUserId);
+        validateCurrentDebt(groupId, settlement.getFromUserId(), settlement.getToUserId(), settlement.getAmount(), currentUserId, false);
 
         var receivingAccount = accountRepository.findByIdAndUserId(request.getReceivingAccountId(), currentUserId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ví nhận"));
         var sourceAccount = accountRepository.findByIdAndUserId(settlement.getFromAccountId(), settlement.getFromUserId())
                 .orElseThrow(() -> new IllegalStateException("Ví nguồn thanh toán không còn hợp lệ"));
+        if (settlement.getOutgoingTransactionId() == null
+                && (sourceAccount.getBalance() == null || sourceAccount.getBalance().compareTo(settlement.getAmount()) < 0)) {
+            throw new IllegalStateException("Số dư ví nguồn của người gửi không đủ để hoàn tất thanh toán");
+        }
         if (!sourceAccount.getCurrencyCode().equalsIgnoreCase(receivingAccount.getCurrencyCode())) {
             throw new IllegalArgumentException("Ví gửi và ví nhận phải cùng loại tiền");
         }
@@ -220,12 +227,22 @@ public class GroupSettlementService {
     }
 
     private void validateCurrentDebt(UUID groupId, UUID fromUserId, UUID toUserId,
-                                     java.math.BigDecimal amount, UUID viewerId) {
+                                     java.math.BigDecimal amount, UUID viewerId, boolean excludePending) {
         var balances = groupExpenseService.getBalances(groupId, viewerId);
         java.math.BigDecimal available = balances.getSimplifiedDebts().stream()
                 .filter(debt -> debt.getFromUserId().equals(fromUserId) && debt.getToUserId().equals(toUserId))
                 .map(com.finance.finance.modules.group.dto.response.BalanceResponse.SimplifiedDebt::getAmount)
                 .findFirst().orElse(java.math.BigDecimal.ZERO);
+        if (excludePending) {
+            java.math.BigDecimal pending = groupSettlementRepository.sumPendingBetweenUsers(groupId, fromUserId, toUserId);
+            if (pending != null) {
+                available = available.subtract(pending);
+            }
+            if (available.compareTo(amount) < 0) {
+                throw new IllegalStateException("Đã có yêu cầu thanh toán đang chờ xác nhận hoặc số tiền vượt nghĩa vụ còn lại");
+            }
+            return;
+        }
         if (available.compareTo(amount) < 0) {
             throw new IllegalStateException("Số tiền thanh toán vượt nghĩa vụ hiện tại; vui lòng tải lại phương án bù trừ");
         }

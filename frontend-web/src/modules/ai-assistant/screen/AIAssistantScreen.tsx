@@ -12,7 +12,11 @@ import {
   Plus,
   ArrowRight,
   Clock,
+  Wallet,
+  Receipt,
+  Sparkles,
 } from 'lucide-react'
+import { getStoredUser } from '../../auth/api/authApi'
 import { FormattedMarkdown } from '../components/FormattedMarkdown'
 import { FinAiActionCard } from '../components/FinAiActionCard'
 import { FinAiChoices } from '../components/FinAiChoices'
@@ -35,7 +39,7 @@ interface Message {
   clarification?: FinAiClarification | null
 }
 
-const quickQuestions = [
+const ADULT_QUICK_QUESTIONS = [
   {
     icon: Zap,
     title: 'Thêm giao dịch nhanh',
@@ -59,6 +63,33 @@ const quickQuestions = [
     title: 'Dự báo số dư tài khoản',
     subtitle: 'Dự đoán số dư cuối tháng bằng mô hình AI',
     prompt: 'Dự báo số dư tài khoản của tôi đến cuối tháng còn lại bao nhiêu?',
+  },
+]
+
+const CHILD_QUICK_QUESTIONS = [
+  {
+    icon: Wallet,
+    title: 'Số dư ví của em',
+    subtitle: 'Hiện tại ví của em còn bao nhiêu tiền?',
+    prompt: 'Ví của em hiện tại còn bao nhiêu tiền và tuần này được bố mẹ cấp bao nhiêu?',
+  },
+  {
+    icon: Receipt,
+    title: 'Chi tiêu tháng này',
+    subtitle: 'Em đã tiêu bao nhiêu tiền và vào những gì?',
+    prompt: 'Tháng này em đã chi tiêu bao nhiêu tiền và đã mua những món gì?',
+  },
+  {
+    icon: Clock,
+    title: 'Ghi chép tiền tiêu vặt',
+    subtitle: 'Tạo giao dịch mua đồ dùng học tập',
+    prompt: 'Em vừa mua bút thước hết 20000 tiền mặt, ghi giúp em nhé',
+  },
+  {
+    icon: Sparkles,
+    title: 'Lời khuyên tiết kiệm',
+    subtitle: 'Làm sao để tích lũy được nhiều tiền hơn?',
+    prompt: 'Cho em lời khuyên làm sao để hoàn thành nhiệm vụ và tiết kiệm tiền vào ví thật tốt nhé!',
   },
 ]
 
@@ -90,6 +121,12 @@ function formatConversationTime(dateStr?: string, isToday = false): string {
 }
 
 export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) => void }) {
+  const storedUser = getStoredUser()
+  const isChildAccount = Boolean(storedUser?.childAccount && storedUser?.childWalletGroupId)
+  const quickQuestions = useMemo(
+    () => (isChildAccount ? CHILD_QUICK_QUESTIONS : ADULT_QUICK_QUESTIONS),
+    [isChildAccount],
+  )
   const [query, setQuery] = useState('')
   const [searchHistory, setSearchHistory] = useState('')
   const [earlierExpanded, setEarlierExpanded] = useState(true)
@@ -560,10 +597,23 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
               <div className="welcome-logo-badge">
                 <img src="/finai-avatar.jpg" alt="FinAI" className="ai-avatar-img" />
               </div>
-              <h1 className="welcome-title">Xin chào! Tôi có thể giúp gì cho bạn hôm nay?</h1>
+              <h1 className="welcome-title">
+                {isChildAccount
+                  ? 'Xin chào! FinAI có thể giúp gì cho em hôm nay?'
+                  : 'Xin chào! Tôi có thể giúp gì cho bạn hôm nay?'}
+              </h1>
               <p className="welcome-desc">
-                FinAI có thể tra cứu chi tiêu, dự báo số dư và{' '}
-                <strong>trực tiếp chuẩn bị giao dịch, ngân sách</strong> theo yêu cầu của bạn.
+                {isChildAccount ? (
+                  <>
+                    FinAI có thể giúp em xem số dư ví, thống kê chi tiêu và{' '}
+                    <strong>trực tiếp ghi chép tiền tiêu vặt</strong> theo yêu cầu của em.
+                  </>
+                ) : (
+                  <>
+                    FinAI có thể tra cứu chi tiêu, dự báo số dư và{' '}
+                    <strong>trực tiếp chuẩn bị giao dịch, ngân sách</strong> theo yêu cầu của bạn.
+                  </>
+                )}
               </p>
 
               <div className="quick-prompts-grid">

@@ -4,7 +4,7 @@ from typing import List, Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -122,6 +122,7 @@ def _run_classify(text: str, raw_text: str = "",
 @app.post("/ocr/receipt", response_model=ReceiptResult, tags=["OCR"],
           summary="Quét hóa đơn")
 async def scan_receipt(
+    request: Request,
     file: UploadFile = File(...),
     user_id: Optional[str] = None,
 ):
@@ -150,10 +151,11 @@ async def scan_receipt(
         print(f"[AUDITOR] ⚠️ Phát hiện bất thường từ Tầng 1: {audit_reasons}")
         if is_gemini_vision_available():
             print("[AUDITOR] 🚀 Đang kích hoạt Tầng 2: Mắt thần AI (Gemini Vision)...")
-            vision_fallback = await run_in_threadpool(extract_with_gemini_vision, img)
+            vision_fallback = await run_in_threadpool(
+                extract_with_gemini_vision, img, request_id=request.headers.get("X-Request-Id"))
             if vision_fallback:
                 active_engine = "gemini_vision"
-                print(f"[AUDITOR] ✅ Tầng 2 xử lý thành công: merchant='{vision_fallback.get('merchant_name')}', total={vision_fallback.get('total_amount')}")
+                print("[AUDITOR] Gemini Vision completed")
 
     # Nếu OCR từ chối nhưng Gemini Vision xác nhận là hóa đơn hợp lệ -> Cứu hóa đơn
     if ocr_result.get("kind") in _REJECTED_KINDS:

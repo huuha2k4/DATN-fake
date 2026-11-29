@@ -1,12 +1,12 @@
 import { AdminTabs } from './AdminTabs';
-import { AdminBadge, AdminEmptyState, AdminNotice, AdminStatStrip, AdminSurface, type BadgeTone } from './AdminPrimitives';
+import { AdminBadge, AdminEmptyState, AdminNotice, AdminStatStrip, AdminSurface, type BadgeTone, type StatTone } from './AdminPrimitives';
 import { useCallback, useState, type ReactNode } from 'react';
 import { monitoringApi, type MetricRow, type OperationService, type Period } from '../api/monitoringApi';
 import { useAdminPage } from '../hooks/useAdminPage';
 import { AdminPageFooter } from './AdminPageFooter';
 import { useMonitoringData } from '../hooks/useMonitoringData';
 import { dateOnly, metric, monitorTime, periodFor } from './monitoringFormat';
-import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
 
 const operations = {
   FINAI_ASSISTANT: 'Trợ lý FinAI', AI_BALANCE_FORECAST: 'Dự báo số dư',
@@ -30,8 +30,29 @@ function confidence(value: MetricRow[string]) {
   return typeof value === 'number' ? metric(value * 100, '%') : 'N/A';
 }
 
+const FACT_META: Record<string, { icon: IconName; tone: StatTone }> = {
+  'Yêu cầu trong kỳ': { icon: 'chart', tone: 'sky' },
+  'Yêu cầu hôm nay': { icon: 'clock', tone: 'emerald' },
+  'Người dùng trong kỳ': { icon: 'users', tone: 'violet' },
+  'Thành công': { icon: 'check', tone: 'emerald' },
+  'Thất bại': { icon: 'alert-circle', tone: 'rose' },
+  'Từ chối đầu vào': { icon: 'shield', tone: 'amber' },
+  'Tỷ lệ thành công': { icon: 'trend', tone: 'emerald' },
+  'Trung bình': { icon: 'clock', tone: 'sky' },
+};
+
 export function MonitoringFacts({ items }: { items: [string, ReactNode][] }) {
-  return <AdminStatStrip items={items.map(([label, value]) => ({ label, value }))} />;
+  const mapped = items.map(([label, value]) => {
+    const meta = FACT_META[label] ?? { icon: 'info' as IconName, tone: 'default' as StatTone };
+    return { label, value, icon: meta.icon, tone: meta.tone };
+  });
+  return (
+    <AdminStatStrip
+      variant="pastel"
+      columns={items.length >= 6 ? 3 : undefined}
+      items={mapped}
+    />
+  );
 }
 
 export function MonitoringTable({ headers, rows, empty = 'Chưa có dữ liệu trong khoảng đã chọn.' }: {

@@ -30,7 +30,7 @@ class ActionAgentSchemaTests(unittest.TestCase):
         self.assertEqual({
             "get_transactions", "get_accounts", "get_financial_overview", "get_budgets", "get_goals",
             "get_debts", "get_schedules", "get_groups", "get_group_finances",
-            "get_categories", "get_spending_profile",
+            "get_categories", "get_spending_profile", "get_child_wallet_info",
             "create_transaction", "create_budget", "create_goal", "contribute_to_goal",
             "create_debt", "record_debt_payment", "update_budget",
             "create_schedule", "update_schedule", "create_account",
@@ -142,6 +142,152 @@ class ActionAgentSchemaTests(unittest.TestCase):
         self.assertEqual(("get_debts", "get_schedules"),
                          _route_tools("Tuan sau co khoan nao den han?").available_tools)
         self.assertEqual((), _route_tools("Xin chao FinAI").available_tools)
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_child_wallet_balance_and_allowance_are_answered_from_one_read(self, backend, model):
+        prompt = "Ví của em hiện tại còn bao nhiêu tiền và tuần này được bố mẹ cấp bao nhiêu?"
+        self.assertEqual(("get_child_wallet_info",), _route_tools(prompt).available_tools)
+        backend.return_value.execute_read.return_value = {
+            "status": "SUCCESS",
+            "tool": "get_child_wallet_info",
+            "data": {"hasChildWallet": True, "balance": 42000, "allowanceReceived": 70000},
+        }
+        reply = run_action_chat(prompt, "context", self.temporal.model_dump())
+        arguments = backend.return_value.execute_read.call_args.args
+        self.assertEqual(("get_child_wallet_info", {
+            "fromDate": "2026-11-16", "toDate": "2026-11-19", "timezone": "Asia/Ho_Chi_Minh",
+        }), arguments[:2])
+        self.assertIn("42.000đ", reply["message"])
+        self.assertIn("70.000đ", reply["message"])
+        self.assertIn("16/11/2026 đến 19/11/2026", reply["message"])
+        self.assertEqual([], reply["proposals"])
+        model.assert_not_called()
+
+    @patch("action_agent.BackendToolClient")
+    def test_child_wallet_balance_only_handles_unlinked_account(self, backend):
+        backend.return_value.execute_read.return_value = {
+            "status": "SUCCESS", "tool": "get_child_wallet_info", "data": {"hasChildWallet": False},
+        }
+        reply = run_action_chat("Số dư ví của em?", "context", self.temporal.model_dump())
+        self.assertIn("chưa tìm thấy ví trẻ em", reply["message"])
+        self.assertEqual(("get_child_wallet_info", {}), backend.return_value.execute_read.call_args.args[:2])
+        self.assertEqual("child_wallet_deposit_write", _route_tools("Nạp 50k vào ví trẻ em").reason)
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_child_period_spending_lists_real_purchase_descriptions(self, backend, model):
+        prompt = "Tháng này em đã chi tiêu bao nhiêu tiền và đã mua những món gì?"
+        backend.return_value.execute_read.return_value = {
+            "status": "SUCCESS", "tool": "get_financial_overview", "data": {
+                "period": {"fromDate": "2026-11-01", "toDate": "2026-11-19"},
+                "cashflow": {
+                    "source": "CHILD_WALLET", "summary": {
+                        "totalExpense": 40000, "expenseCount": 2, "totalGoalDeposits": 20000,
+                        "totalOtherDeposits": 0, "totalWalletOutflow": 60000,
+                    },
+                    "recentExpenses": [
+                        {"description": "Bút thước", "amount": 20000, "type": "EXPENSE", "occurredDate": "2026-11-16"},
+                        {"description": "Ăn trưa", "amount": 20000, "type": "EXPENSE", "occurredDate": "2026-11-17"},
+                    ],
+                },
+            },
+        }
+        reply = run_action_chat(prompt, "context", self.temporal.model_dump(), child_wallet_account=True)
+        self.assertIn("chi tiêu 40.000đ", reply["message"])
+        self.assertIn("góp vào mục tiêu 20.000đ", reply["message"])
+        self.assertIn("tổng tiền ra khỏi ví 60.000đ", reply["message"])
+        self.assertIn("Bút thước", reply["message"])
+        self.assertIn("Ăn trưa", reply["message"])
+        self.assertEqual([], reply["proposals"])
+        self.assertEqual(("get_financial_overview", {
+            "fromDate": "2026-11-01", "toDate": "2026-11-19", "timezone": "Asia/Ho_Chi_Minh",
+        }), backend.return_value.execute_read.call_args.args[:2])
+        model.assert_not_called()
+
+    def test_child_wallet_routes_depend_on_authenticated_scope(self):
+        self.assertEqual("child_wallet_cashflow", _route_tools("Tháng này chi bao nhiêu?", child_wallet_account=True).reason)
+        self.assertEqual("child_wallet_cashflow", _route_tools(
+            "Tháng này em đã nạp bao nhiêu vào mục tiêu?", child_wallet_account=True).reason)
+        self.assertEqual("child_wallet_history", _route_tools("Xem lịch sử giao dịch", child_wallet_account=True).reason)
+        command = "Em vừa mua bút thước hết 20000 tiền mặt, ghi giúp em nhé"
+        self.assertEqual(("get_categories", "create_child_spend"),
+                         _route_tools(command, child_wallet_account=True).available_tools)
+        self.assertEqual("child_wallet_deposit_help",
+                         _route_tools("Xin tiền bố mẹ", child_wallet_account=True).reason)
+        self.assertNotIn("create_child_spend", _route_tools("Ghi giao dịch chi 20k").available_tools)
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_child_agent_asks_for_unknown_direction_and_handles_unsupported_commands(self, backend, model):
+        backend.return_value.execute_read.return_value = {
+            "status": "SUCCESS", "tool": "get_child_wallet_info",
+            "data": {"hasChildWallet": True, "walletId": "child-wallet", "groupId": "family"},
+        }
+        def run(prompt):
+            return run_action_chat(prompt, "context", self.temporal.model_dump(), child_wallet_account=True)
+
+        unknown = run("Ghi giao dịch 20k")
+        self.assertEqual("transactionType", unknown["draft"]["field"])
+        self.assertEqual(["INCOME", "EXPENSE"], [item["id"] for item in unknown["draft"]["options"]])
+        backend.return_value.execute_read.assert_called_once()
+        self.assertEqual([], run("Chuyển 10k từ ví của em sang ví khác")["proposals"])
+        self.assertIn("Xin tiền bố mẹ", run("Xin bố mẹ 50k để mua sách")["message"])
+        self.assertIn("ngày xác nhận", run("Ghi khoản chi 20k mua bút hôm qua")["message"])
+        backend.return_value.execute_read.assert_called_once()
+        model.assert_not_called()
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_informal_child_income_uses_income_categories(self, backend, model):
+        from langchain_core.messages import AIMessage
+
+        responses = {
+            "get_child_wallet_info": {"hasChildWallet": True, "walletId": "child-wallet", "groupId": "family"},
+            "get_categories": [{"id": "gift", "name": "Quà tặng"}],
+        }
+        backend.return_value.execute_read.side_effect = lambda name, args, deadline: {
+            "status": "SUCCESS", "tool": name, "data": responses[name],
+        }
+        model.return_value.invoke.return_value = AIMessage(content="Đã ghi vào ví.", tool_calls=[{
+            "name": "create_child_spend", "id": "proposal",
+            "args": {"walletId": "unused", "groupId": "unused", "categoryId": "gift",
+                     "amount": 15000, "description": "Bà cho", "transactionType": "EXPENSE"},
+        }])
+        reply = run_action_chat("Ghi giúp em 15k bà cho", "context", self.temporal.model_dump(),
+                                child_wallet_account=True)
+        self.assertEqual(("get_categories", {"kind": "INCOME"}), backend.return_value.execute_read.call_args.args[:2])
+        self.assertEqual("INCOME", reply["proposals"][0]["arguments"]["transactionType"])
+        self.assertIn("bấm xác nhận", reply["message"])
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_own_child_spend_proposal_uses_linked_wallet_and_category(self, backend, model):
+        from langchain_core.messages import AIMessage
+
+        responses = {
+            "get_child_wallet_info": {"hasChildWallet": True, "walletId": "child-wallet", "groupId": "family"},
+            "get_categories": [{"id": "education", "name": "Giáo dục"}],
+        }
+        backend.return_value.execute_read.side_effect = lambda name, args, deadline: {
+            "status": "SUCCESS", "tool": name, "data": responses[name],
+        }
+        model.return_value.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[{
+                "name": "create_child_spend", "id": "proposal",
+                "args": {"walletId": "model-wallet", "groupId": "model-group", "categoryId": "education",
+                         "amount": 20000, "description": "Bút thước"},
+            }]),
+            AIMessage(content="Em kiểm tra và xác nhận khoản chi nhé."),
+        ]
+        result = run_action_chat("Em vừa mua bút thước hết 20000 tiền mặt, ghi giúp em nhé",
+                                 "context", self.temporal.model_dump(), child_wallet_account=True)
+        self.assertEqual(1, len(result["proposals"]))
+        self.assertEqual({"walletId": "child-wallet", "groupId": "family", "categoryId": "education",
+                          "description": "Bút thước", "amount": 20000, "transactionType": "EXPENSE"},
+                         result["proposals"][0]["arguments"])
+        self.assertEqual([("get_child_wallet_info", {}), ("get_categories", {"kind": "EXPENSE"})],
+                         [call.args[:2] for call in backend.return_value.execute_read.call_args_list])
 
     def test_financial_calendar_uses_both_sources_and_full_month(self):
         route = _route_tools("Thang nay co bao nhieu lich tai chinh?")
@@ -607,23 +753,35 @@ class ActionAgentSchemaTests(unittest.TestCase):
             }}]),
         ]
         client_factory.return_value.execute_read.side_effect = [
-            {"status": "SUCCESS", "tool": "get_accounts", "data": {"accounts": [{"id": "account", "name": "Ví A"}]}},
+            {"status": "SUCCESS", "tool": "get_accounts", "data": {"accounts": [{"id": "account", "name": "Tiền mặt"}]}},
             {"status": "SUCCESS", "tool": "get_transactions", "data": {
                 "content": [{"category": {"id": "food", "name": "Ăn uống"}}]
             }},
         ]
 
-        result = run_action_chat("Tạo giao dịch chi 50 nghìn tiền ăn", "context", self.temporal.model_dump())
+        result = run_action_chat("Tạo giúp tôi giao dịch vừa ăn trưa hết 50000 tiền mặt",
+                                 "context", self.temporal.model_dump())
 
         self.assertEqual(1, len(result["proposals"]))
         self.assertEqual("create_transaction", result["proposals"][0]["toolName"])
         self.assertEqual("food", result["proposals"][0]["arguments"]["categoryId"])
+        self.assertEqual(50000, result["proposals"][0]["arguments"]["amount"])
+        self.assertEqual("account", result["proposals"][0]["arguments"]["accountId"])
         self.assertEqual(2, client_factory.return_value.execute_read.call_count)
         self.assertEqual(2, model_factory.return_value.invoke.call_count)
         transaction_lookup = client_factory.return_value.execute_read.call_args_list[1].args[1]
         self.assertEqual(50, transaction_lookup["pageSize"])
         self.assertNotIn("fromDate", transaction_lookup)
         self.assertNotIn("toDate", transaction_lookup)
+
+    def test_bare_spending_amounts_exclude_durations_and_counts(self):
+        from action_dialog import amounts
+
+        self.assertEqual([50000], amounts("Ăn trưa hết 50000 tiền mặt ngày 29/11"))
+        self.assertEqual([50000], amounts("Mua đồ tốn 50000"))
+        for sentence in ("Thanh toán hết 5 ngày", "Dùng hết 2 lần", "Giảm hết 10%"):
+            with self.subTest(sentence=sentence):
+                self.assertEqual([], amounts(sentence))
 
     @patch("action_agent.BackendToolClient")
     @patch("action_agent._model")

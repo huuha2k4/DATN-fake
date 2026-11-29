@@ -90,9 +90,9 @@ function GreenWaveBackgroundComponent({
         ]}
         pointerEvents="none"
       >
-        {/* Nền Gradient Xanh Emerald Dịu Mắt (#0B6E4F -> #149668 -> #2EBE84) */}
+        {/* Nền Gradient Xanh Emerald Cân Đối (#0F8C5E -> #1AA874 -> #38C68E) */}
         <LinearGradient
-          colors={['#0B6E4F', '#149668', '#2EBE84']}
+          colors={['#0F8C5E', '#1AA874', '#38C68E']}
           locations={[0, 0.56, 1]}
           start={{ x: 0, y: 0.15 }}
           end={{ x: 1, y: 0.95 }}
@@ -109,16 +109,16 @@ function GreenWaveBackgroundComponent({
         >
           <Defs>
             <SvgLinearGradient id="bannerWave1" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#35D08B" stopOpacity="0.45" />
-              <Stop offset="1" stopColor="#149668" stopOpacity="0.24" />
+              <Stop offset="0" stopColor="#6EE7B7" stopOpacity="0.42" />
+              <Stop offset="1" stopColor="#34D399" stopOpacity="0.22" />
             </SvgLinearGradient>
             <SvgLinearGradient id="bannerWave2" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#58E29E" stopOpacity="0.52" />
-              <Stop offset="1" stopColor="#26BA7C" stopOpacity="0.35" />
+              <Stop offset="0" stopColor="#86EFAC" stopOpacity="0.50" />
+              <Stop offset="1" stopColor="#4ADE80" stopOpacity="0.30" />
             </SvgLinearGradient>
             <SvgLinearGradient id="bannerWave3" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#86F2B8" stopOpacity="0.72" />
-              <Stop offset="1" stopColor="#4ADE80" stopOpacity="0.45" />
+              <Stop offset="0" stopColor="#A7F3D0" stopOpacity="0.68" />
+              <Stop offset="1" stopColor="#6EE7B7" stopOpacity="0.42" />
             </SvgLinearGradient>
           </Defs>
 

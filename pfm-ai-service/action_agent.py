@@ -24,7 +24,7 @@ from typing import Any, Literal
 import requests
 from action_dialog import (
     amounts as stated_amounts, choose, choose_ordinal, clarification, options as dialog_options,
-    rows as dialog_rows, spending_assessment,
+    read_data as dialog_read_data, rows as dialog_rows, spending_assessment,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -98,6 +98,7 @@ class GetTransactionsArgs(BaseModel):
     search: str | None = Field(None, max_length=200)
     page: int = Field(1, ge=1)
     pageSize: int = Field(20, ge=1, le=50)
+    timezone: str | None = Field(None, max_length=64)
 
 
 class GetAccountsArgs(BaseModel):
@@ -105,6 +106,13 @@ class GetAccountsArgs(BaseModel):
     includeInactive: bool = False
     accountType: Literal["CASH", "BANK_ACCOUNT", "E_WALLET", "DEBIT_CARD", "CREDIT_CARD", "INVESTMENT", "CRYPTO"] | None = None
     summaryOnly: bool = False
+
+
+class GetChildWalletInfoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fromDate: str | None = None
+    toDate: str | None = None
+    timezone: str | None = Field(None, max_length=64)
 
 
 class GetFinancialOverviewArgs(BaseModel):
@@ -118,6 +126,7 @@ class GetFinancialOverviewArgs(BaseModel):
         default_factory=lambda: ["cashflow"], min_length=1, max_length=5
     )
     groupBy: Literal["day", "week", "month", "year"] = "day"
+    timezone: str | None = Field(None, max_length=64)
 
 
 class GetBudgetsArgs(BaseModel):
@@ -454,6 +463,7 @@ class CreateChildSpendArgs(BaseModel):
     description: str = Field(min_length=1, max_length=300)
     categoryId: str
     notes: str | None = Field(None, max_length=1000)
+    transactionType: Literal["INCOME", "EXPENSE"] | None = None
 
 
 class DepositChildWalletArgs(BaseModel):
@@ -461,7 +471,7 @@ class DepositChildWalletArgs(BaseModel):
     groupId: str
     walletId: str
     amount: float = Field(gt=0)
-    source: Literal["PERSONAL_ACCOUNT", "GROUP_FUND", "allowance", "gift", "other"] = "PERSONAL_ACCOUNT"
+    source: Literal["PERSONAL_ACCOUNT", "GROUP_FUND"] = "PERSONAL_ACCOUNT"
     sourceAccountId: str | None = None
     description: str | None = Field(None, max_length=300)
 
@@ -484,6 +494,7 @@ TOOLS: dict[str, ToolSpec] = {
         args_model=GetTransactionsArgs,
     ),
     "get_accounts": ToolSpec(name="get_accounts", mode="READ", description="Read the user's wallets, balances and total assets.", args_model=GetAccountsArgs),
+    "get_child_wallet_info": ToolSpec(name="get_child_wallet_info", mode="READ", description="Read the signed-in child's wallet balance and allowance received in a date range.", args_model=GetChildWalletInfoArgs),
     "get_financial_overview": ToolSpec(name="get_financial_overview", mode="READ", description="Read an aggregated financial overview for a period: cashflow, assets, budgets, goals and debts.", args_model=GetFinancialOverviewArgs),
     "get_budgets": ToolSpec(name="get_budgets", mode="READ", description="Read budgets, actual spending, remaining amount and exceeded categories.", args_model=GetBudgetsArgs),
     "get_goals": ToolSpec(name="get_goals", mode="READ", description="Read savings and financial goals, progress, accumulated amount and deadlines.", args_model=GetGoalsArgs),
@@ -566,7 +577,7 @@ CAPABILITY_AREAS = (
     ("theo dõi khoản vay, cho vay và đề xuất ghi nợ hoặc thanh toán", ("get_debts", "create_debt", "record_debt_payment")),
     ("theo dõi lịch tài chính, đề xuất tạo hoặc chỉnh lịch", ("get_schedules", "create_schedule", "update_schedule")),
     ("theo dõi nhóm, đề xuất ghi chi và góp quỹ", ("get_groups", "get_group_finances", "create_group_transaction", "contribute_group_fund")),
-    ("đề xuất ghi chi hoặc cấp tiền cho ví trẻ em theo quyền", ("create_child_spend", "deposit_child_wallet")),
+    ("xem số dư, tiền được cấp và đề xuất giao dịch ví trẻ em theo quyền", ("get_child_wallet_info", "create_child_spend", "deposit_child_wallet")),
 )
 
 
@@ -735,6 +746,11 @@ def _is_expense_question(message: str) -> bool:
     if is_general_advice:
         return False
     return any(term in text for term in ("tiêu", "chi ", "chi?", "chi tiêu", "danh mục", "spend", "expense", "category"))
+
+
+def _mentions_goal_deposit(folded: str) -> bool:
+    return bool(re.search(r"\b(muc tieu|goal)\b", folded)
+                and re.search(r"\b(dong|gop|nop|nap|bo them|them tien|contribut\w*)\b", folded))
 
 
 def _is_general_advice(message: str) -> bool:
@@ -910,7 +926,7 @@ def _intent_tools(text: str) -> set[str]:
         tools.add("get_goals")
     if re.search(r"\b(cong no|khoan no|no |vay|cho vay|debt|overdue|qua han)\b", folded):
         tools.add("get_debts")
-    if re.search(r"\b(lich|dinh ky|nhac|den han|schedule|reminder)\b", folded):
+    if re.search(r"\b(lich(?! su\b)|dinh ky|nhac|den han|schedule|reminder)\b", folded):
         tools.add("get_schedules")
     if _is_financial_calendar_question(text):
         tools.update(("get_debts", "get_schedules"))
@@ -1081,7 +1097,40 @@ def _group_expense_purpose(source: str, text: str, selected: str | None = None) 
     return None
 
 
-def _route_tools(message: str, history: list[dict[str, str]] | None = None) -> ToolRoute:
+def _child_wallet_question(folded: str) -> tuple[bool, bool]:
+    own_wallet = bool(re.search(r"\bvi (?:cua (?:em|con|be|chau)|tre em|con|be)\b", folded))
+    allowance = bool(re.search(
+        r"\b(?:tien tieu vat|allowance|(?:bo me|ba me|phu huynh) (?:da )?(?:cap|cho|nap)|"
+        r"duoc (?:bo me|ba me|bo|me|phu huynh) (?:cap|cho|nap))\b", folded,
+    ) or (own_wallet and re.search(r"\bduoc (?:cap|cho|nap)\b", folded)))
+    query = bool(re.search(r"\b(?:bao nhieu|may tien|so du|kiem tra|xem|how much|balance)\b", folded))
+    write_command = bool(re.match(r"(?:(?:hay|vui long|giup em)\s+)?(?:tao|them|ghi|nap|cap|gui|cho(?! em xem))\b", folded))
+    if not query or write_command:
+        return False, False
+    balance = own_wallet and bool(re.search(r"\b(?:so du|con|balance)\b", folded))
+    return balance or (own_wallet and not allowance), allowance
+
+
+def _child_entry_kind(text: str) -> str | None:
+    explicit_income = bool(re.search(r"\b(ghi thu|khoan thu|thu nhap|income)\b", text))
+    explicit_expense = bool(re.search(r"\b(ghi chi|khoan chi|chi tieu|expense)\b", text))
+    if explicit_income or explicit_expense:
+        if explicit_income and explicit_expense:
+            return None
+        return "INCOME" if explicit_income else "EXPENSE"
+    income = bool(re.search(
+        r"\b(nhan(?: duoc)?|li xi|tang tien|kiem duoc|thu tien|"
+        r"(?:ba|ong|me|bo|ba noi|ba ngoai|ong noi|ong ngoai|bo me|nguoi than) (?:da )?(?:cho|tang))\b", text,
+    ))
+    expense = bool(re.search(r"\b(mua|tra tien|da chi|da tieu|an (?:sang|trua|toi)|het)\b", text)
+                   or re.match(r"(?:hay |giup em )?chi\b", text))
+    if income == expense:
+        return None
+    return "INCOME" if income else "EXPENSE"
+
+
+def _route_tools(message: str, history: list[dict[str, str]] | None = None,
+                 child_wallet_account: bool = False) -> ToolRoute:
     folded = _fold_text(message)
     history = history or []
     current = _intent_tools(message)
@@ -1128,6 +1177,41 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None) -> T
         return ToolRoute((), "casual", 1, 0, conversational)
     if _is_write_capability_question(message):
         return ToolRoute((), "casual", 1, 0, "write_capability_question")
+    child_balance, child_allowance = _child_wallet_question(folded)
+    if (child_balance or child_allowance or (
+        child_wallet_account and re.search(r"\b(so du|balance)\b", folded)
+    )) and current <= {"get_accounts"}:
+        return ToolRoute(("get_child_wallet_info",), "simple_read", 0, 1, "child_wallet_summary")
+    if child_wallet_account and not _is_general_advice(message) and not _is_financial_knowledge(message):
+        asks_amount = bool(re.search(r"\b(bao nhieu|how much|tong thu|tong chi|tong ket|thu chi|so voi)\b", folded))
+        history_signal = bool(re.search(r"\b(lich su|liet ke|gan nhat|nhung khoan|nhung mon|nhung gi|giao dich nao)\b", folded))
+        spending_signal = bool(re.search(r"\b(chi|tieu|mua|chi tieu|tra tien|spend|expenses?)\b", folded))
+        income_signal = bool(re.search(r"\b(thu nhap|tong thu|kiem duoc|da nhan|khoan thu|income)\b", folded))
+        record = bool(re.search(r"\b(ghi(?: lai| chep)?|them giao dich|tao giao dich|record|add transaction)\b", folded))
+        explicit_expense = bool(re.match(r"(?:hay |giup (?:em|toi) )?(?:chi|thu)\b", folded))
+        wallet_tools = {"get_accounts", "get_financial_overview", "get_transactions"}
+        if asks_amount and _mentions_goal_deposit(folded) and current <= wallet_tools | {"get_goals"}:
+            return ToolRoute(("get_financial_overview",), "simple_read", 0, 1, "child_wallet_cashflow")
+        if not history_signal and not asks_amount and (
+            re.match(r"(?:hay |giup em )?(?:chuyen (?:tien|khoan)\b|chuyen\s+\d|transfer\b)", folded)
+            or (record and re.search(r"\b(chuyen tien|chuyen khoan|transfer)\b", folded))
+        ):
+            return ToolRoute((), "casual", 0, 0, "child_wallet_transfer")
+        if not asks_amount and not group_context and not contribution_signal and current <= wallet_tools and (
+            (record or explicit_expense) and (spending_signal or income_signal or transaction_signal
+                                               or "get_transactions" in current or (record and has_amount))
+        ):
+            return ToolRoute(("get_categories", "create_child_spend"), "write", 4, 4, "own_child_wallet_write")
+        if not asks_amount and re.search(
+            r"\b(?:xin (?:tien|bo me|ba me|bo|me|phu huynh)|yeu cau cap tien)\b", folded,
+        ) and not history_signal:
+            return ToolRoute((), "casual", 0, 0, "child_wallet_deposit_help")
+        if current <= wallet_tools:
+            if asks_amount and (spending_signal or income_signal or _personal_spending_analysis(message)
+                                or re.search(r"\b(thu chi|tong thu|dong tien)\b", folded)):
+                return ToolRoute(("get_financial_overview",), "simple_read", 0, 1, "child_wallet_cashflow")
+            if history_signal or current == {"get_transactions"}:
+                return ToolRoute(("get_transactions",), "simple_read", 0, 1, "child_wallet_history")
     if _personal_spending_analysis(message):
         if re.search(r"\b(thang nay|thang truoc|tuan nay|tuan truoc|nam nay|hom qua|this month|last month)\b", folded):
             return ToolRoute(("get_financial_overview",), "simple_read", 2, 1, "period_spending_analysis")
@@ -1151,23 +1235,23 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None) -> T
                 if current:
                     break
 
-    child_signal = bool(
-        re.search(r"\b(vi tre em|vi con|vi be|con cai|tre em|kid|child|allowance|tien tieu vat)\b", folded)
-        or (
-            re.search(r"\b(em|con|be|chau|e)\b", folded)
-            and (create_signal or transaction_signal or has_amount)
-            and not re.search(r"\b(tui|toi|minh|ban|anh|chi)\b", folded)
-        )
-    )
+    child_signal = bool(re.search(
+        r"\b(vi tre em|vi con|vi be|child wallet|kid wallet|(?:nap|cap|cho|gui) (?:tien )?cho (?:be|con))\b", folded,
+    ))
     child_spend_signal = child_signal and bool(re.search(r"\b(chi|tieu|mua|thu|kiem|spend|earning)\b", folded))
     child_deposit_signal = child_signal and bool(re.search(r"\b(nap|cap|cho tien|gui tien|deposit|allowance)\b", folded))
 
+    if contribution_signal and child_wallet_account:
+        return ToolRoute(("get_goals", "contribute_to_goal"), "write", 5, 4, "child_goal_contribution_write")
     if contribution_signal:
         return ToolRoute(("get_accounts", "get_goals", "contribute_to_goal"), "write", 5, 5, "goal_contribution_write")
-    if child_deposit_signal or (create_signal and child_signal and bool(re.search(r"\b(nap|cap|cho)\b", folded))):
+    child_data_question = bool(re.search(r"\b(bao nhieu|kiem tra|liet ke|lich su|may tien|nhung gi)\b", folded))
+    if not child_data_question and (child_deposit_signal or (create_signal and child_signal and bool(re.search(r"\b(nap|cap|cho)\b", folded)))):
+        if child_wallet_account:
+            return ToolRoute((), "casual", 0, 0, "child_wallet_deposit_help")
         return ToolRoute(("get_groups", "get_group_finances", "get_accounts", "deposit_child_wallet"),
                          "write", 6, 6, "child_wallet_deposit_write")
-    if child_spend_signal or (create_signal and child_signal):
+    if not child_data_question and (child_spend_signal or (create_signal and child_signal)):
         return ToolRoute(("get_groups", "get_group_finances", "get_transactions", "get_categories", "create_child_spend"),
                          "write", 6, 6, "child_wallet_spend_write")
     if group_context and re.search(r"\b(bao nhieu|ai chua|ai dang no|ai no ai)\b", folded):
@@ -1263,19 +1347,8 @@ class BackendToolClient:
 
 
 def _model(tool_names: tuple[str, ...] | None = None, tool_choice: str | None = None) -> Any:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured")
-    llm = ChatGoogleGenerativeAI(
-        model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
-        temperature=0.2,
-        google_api_key=api_key,
-        timeout=float(os.getenv("FINAI_MODEL_TIMEOUT_SECONDS", "18")),
-        # The current google-genai transport treats zero attempts as its default.
-        # One total SDK attempt leaves all retries under the FinAI deadline.
-        max_retries=1,
-    )
+    from gemini_models import pooled_model
+    llm = pooled_model(os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"), 0.2)
     selected = tuple(TOOLS) if tool_names is None else tool_names
     if not selected:
         return llm
@@ -1310,6 +1383,9 @@ def _provider_retry_after(exc: Exception) -> float | None:
 
 def _invoke_with_controlled_retry(model: Any, messages: list[Any], deadline: float | None = None,
                                   request_id: str | None = None, model_round: int | None = None) -> Any:
+    from gemini_models import PooledGemini
+    if isinstance(getattr(model, "bound", model), PooledGemini):
+        return _invoke_pooled_model(model, messages, deadline, request_id, model_round)
     model_timeout = float(os.getenv("FINAI_MODEL_TIMEOUT_SECONDS", "18"))
     reserve = float(os.getenv("FINAI_DEADLINE_RESERVE_SECONDS", "2"))
     max_attempts = max(1, min(3, int(os.getenv("FINAI_MODEL_MAX_ATTEMPTS", "2"))))
@@ -1399,6 +1475,50 @@ def _invoke_with_controlled_retry(model: Any, messages: list[Any], deadline: flo
     raise RuntimeError("Model invocation failed")
 
 
+def _invoke_pooled_model(model, messages, deadline, request_id, model_round):
+    from ai_gateway import GatewayError
+    from gemini_models import model_admission
+    from operation_observation import model_response, model_started
+
+    def observe(attempt, category, elapsed):
+        if request_id:
+            outcome = {"rate": "rate_limit", "daily": "quota", "billing": "quota",
+                       "invalid": "invalid_request", "model": "provider_unavailable"}.get(category, category)
+            try:
+                _trace("gemini_attempt", requestId=request_id, modelRound=model_round, attempt=attempt,
+                       outcome=outcome, latencyMs=round(elapsed * 1000))
+            except Exception:
+                logger.warning("FinAI model attempt observation failed")
+
+    reserve = float(os.getenv("FINAI_DEADLINE_RESERVE_SECONDS", "2"))
+    token = model_admission.set((deadline - reserve if deadline is not None else None, observe))
+    try:
+        try:
+            model_started(getattr(model, "bound", model))
+        except Exception:
+            logger.warning("FinAI model observation failed")
+        response = model.invoke(messages)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise GeminiTimeoutError("FinAI request deadline exceeded")
+        try:
+            model_response(getattr(model, "bound", model), response)
+        except Exception:
+            logger.warning("FinAI model response observation failed")
+        return response
+    except GatewayError as error:
+        if error.category in ("rate", "busy"):
+            raise GeminiRateLimitError("Gemini rate limited", error.retry_after) from None
+        if error.category in ("daily", "billing"):
+            raise GeminiQuotaError("Gemini quota exhausted") from None
+        if error.category == "timeout":
+            raise GeminiTimeoutError("Gemini model timed out") from None
+        if error.category in ("network", "store", "model"):
+            raise GeminiNetworkError("Gemini service unavailable") from None
+        raise
+    finally:
+        model_admission.reset(token)
+
+
 def _text_content(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -1451,6 +1571,81 @@ def _empty_collection(data: Any, tool_name: str) -> bool:
     return False
 
 
+def _child_wallet_outflow(summary: dict, show_goal_deposits: bool) -> str:
+    amounts = [f"chi tiêu {_format_vnd(summary['totalExpense'])}"]
+    goal_deposits = summary.get("totalGoalDeposits")
+    other_deposits = summary.get("totalOtherDeposits")
+    if goal_deposits is not None and (float(goal_deposits) > 0 or show_goal_deposits):
+        amounts.append(f"góp vào mục tiêu {_format_vnd(goal_deposits)}")
+    if other_deposits and float(other_deposits) > 0:
+        amounts.append(f"chuyển vào tiết kiệm hoặc đầu tư {_format_vnd(other_deposits)}")
+    if float(goal_deposits or 0) > 0 or float(other_deposits or 0) > 0:
+        return ", ".join(amounts) + f" (tổng tiền ra khỏi ví {_format_vnd(summary['totalWalletOutflow'])})"
+    return ", ".join(amounts)
+
+
+def _child_wallet_read_answer(message: str, data: Any, overview: bool) -> str:
+    try:
+        period = data["period"]
+        period_text = f"Từ {period['fromDate']} đến {period['toDate']}"
+        if overview:
+            cashflow = data["cashflow"]
+            if cashflow["source"] != "CHILD_WALLET":
+                raise ValueError("Unexpected cashflow source")
+            summary = cashflow["summary"]
+            mentions_income = bool(re.search(r"\b(thu chi|thu nhap|kiem duoc|tong thu|da nhan|khoan thu|income)\b", message))
+            mentions_goal_deposit = _mentions_goal_deposit(message)
+            mentions_expense = _is_expense_question(message) or mentions_goal_deposit or not mentions_income or "thu chi" in message
+            amounts = []
+            if mentions_expense:
+                amounts.append(f"em đã {_child_wallet_outflow(summary, mentions_goal_deposit)}")
+            if mentions_income:
+                amounts.append(f"em đã nhận {_format_vnd(summary['totalIncome'])}")
+            lines = [period_text + ", " + " và ".join(amounts) + " trong ví của em."]
+            if "accounts" in data:
+                lines.append(f"Ví của em hiện còn {_format_vnd(data['accounts']['summary']['totalAssets'])}.")
+            if _is_month_comparison(message):
+                previous = data["comparisonCashflow"]["summary"]
+                comparison_amounts = [_child_wallet_outflow(previous, mentions_goal_deposit)] if mentions_expense else []
+                if mentions_income:
+                    comparison_amounts.append(f"nhận {_format_vnd(previous['totalIncome'])}")
+                comparison = data["comparisonPeriod"]
+                lines.append(f"Từ {comparison['fromDate']} đến {comparison['toDate']}, em đã "
+                             + " và ".join(comparison_amounts) + ".")
+            if mentions_expense and re.search(r"\b(nhung mon|nhung gi|nhung khoan|liet ke|cac mon|mua gi|mua nhung)\b", message):
+                entries, count = cashflow["recentExpenses"], summary["expenseCount"]
+                if not entries:
+                    lines.append("Ví của em chưa có khoản mua sắm nào được ghi nhận trong kỳ này.")
+            else:
+                entries, count = [], 0
+                categories = cashflow.get("byCategory") or []
+                if mentions_expense and categories:
+                    top = categories[0]
+                    lines.append(f"Khoản chi lớn nhất theo danh mục là {_plain_wallet_label(top['categoryName'])} "
+                                 f"với {_format_vnd(top['totalAmount'])}.")
+        else:
+            if data["source"] != "CHILD_WALLET":
+                raise ValueError("Unexpected transaction source")
+            entries, count = data["content"], data["totalElements"]
+            lines = [f"{period_text}, ví của em có {count} giao dịch phù hợp đã ghi nhận."]
+        if entries:
+            if count > len(entries):
+                lines.append(f"Dưới đây là {len(entries)} khoản gần nhất trong {count} giao dịch.")
+            for entry in entries:
+                amount = _format_vnd(entry["amount"])
+                sign = {"EXPENSE": "−", "INCOME": "+", "TRANSFER": ""}[entry["type"]]
+                if entry["type"] == "TRANSFER":
+                    sign = {"GOAL_DEPOSIT": "−", "OTHER_DEPOSIT": "−", "WITHDRAWAL": "+"}.get(entry.get("transferKind"), "")
+                lines.append(f"- {entry['occurredDate']} · {_plain_wallet_label(entry['description'])} ({sign}{amount})")
+        return _format_dates_ddmmyyyy("\n".join(lines))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ToolExecutionError("Child wallet transaction data unavailable") from exc
+
+
+def _plain_wallet_label(value: str) -> str:
+    return re.sub(r"([\\*_\[\]<>\x60])", r"\\\1", " ".join(value.split())[:150])
+
+
 def _simple_read_fast_path(message: str, tool_name: str, result: Any) -> str | None:
     """Return only answers that are completely determined by one result.
 
@@ -1460,6 +1655,12 @@ def _simple_read_fast_path(message: str, tool_name: str, result: Any) -> str | N
     if not isinstance(result, dict) or result.get("status") != "SUCCESS" or result.get("tool") != tool_name:
         return None
     data = result.get("data")
+    if tool_name == "get_financial_overview" and isinstance(data, dict) and (
+        isinstance(data.get("cashflow"), dict) and data["cashflow"].get("source") == "CHILD_WALLET"
+    ):
+        return _child_wallet_read_answer(_fold_text(message), data, True)
+    if tool_name == "get_transactions" and isinstance(data, dict) and data.get("source") == "CHILD_WALLET":
+        return _child_wallet_read_answer(_fold_text(message), data, False)
     if tool_name == "get_financial_overview" and _is_expense_question(message) and not _is_month_comparison(message):
         try:
             summary = data["cashflow"]["summary"]
@@ -1506,6 +1707,9 @@ def _route_guidance(route: ToolRoute) -> str:
             "tools in the first round, then call create_budget exactly once. Do not repeat READ calls merely to "
             "enrich the answer."
         )
+    if route.reason == "child_goal_contribution_write":
+        return ("Resolve the owned goal with get_goals. Propose one contribution for the exact stated amount. "
+                "The server supplies the signed-in child's wallet as the source. The contribution reduces its balance.")
     if route.reason == "goal_contribution_write":
         return ("Routing constraint: call get_goals and get_accounts first. Copy the owned goalId from get_goals. "
                 "Only set sourceAccountId when the user identified a wallet; otherwise omit it and explain that wallet balance will not change. Then call contribute_to_goal exactly once.")
@@ -1544,6 +1748,10 @@ def _route_guidance(route: ToolRoute) -> str:
     if route.reason == "group_fund_write":
         return ("Routing constraint: resolve groupId with get_groups, read get_group_finances section=fund and get_accounts, "
                 "copy the owned sourceAccountId, then call contribute_group_fund once.")
+    if route.reason == "own_child_wallet_write":
+        return ("Record one confirmed-preview entry on the signed-in child's wallet. Use the supplied category "
+                "of the matching kind and the exact amount stated by the user. The server supplies walletId and "
+                "groupId. Use a plain description without system prefixes. If the category is unclear, ask.")
     if route.reason == "child_wallet_spend_write":
         return ("Routing constraint: resolve groupId with get_groups, read get_group_finances section=child_wallets to get walletId, "
                 "and read categories/transactions. Then call create_child_spend exactly once.")
@@ -1785,7 +1993,8 @@ def _guard_proposal(name: str, args: dict, message: str, business_text: str,
 def run_action_chat(message: str, context_token: str, temporal_context: dict[str, str],
                     history: list[dict[str, str]] | None = None,
                     request_id: str | None = None, deadline: float | None = None,
-                    draft: dict | None = None, selected_option: str | None = None) -> dict[str, Any]:
+                    draft: dict | None = None, selected_option: str | None = None,
+                    child_wallet_account: bool = False) -> dict[str, Any]:
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
     request_id = request_id or str(uuid.uuid4())
     started = time.monotonic()
@@ -1793,7 +2002,7 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
         deadline = started + float(os.getenv("FINAI_REQUEST_BUDGET_SECONDS", "60"))
     if started >= deadline:
         raise GeminiTimeoutError("FinAI request deadline exceeded before execution")
-    route = _route_tools(message, history)
+    route = _route_tools(message, history, child_wallet_account)
     latest = _fold_text(message)
     cancelled = bool(re.match(r"(?:thoi\b|huy\b|bo qua\b|khong tao nua\b|cancel\b)", latest))
     if draft and cancelled:
@@ -1802,9 +2011,11 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
             return {"message": "Mình đã bỏ yêu cầu đang thu thập thông tin.", "proposals": []}
         message = remainder[1]
         latest = _fold_text(message)
-        route = _route_tools(message, history)
+        route = _route_tools(message, history, child_wallet_account)
     conversational_interruption = route.reason in {"social_short", "social", "identity", "capability", "write_capability_question"}
-    new_topic = bool(conversational_interruption or route.reason in {"financial_knowledge", "financial_advice"}
+    new_topic = bool(conversational_interruption or route.reason in {
+        "financial_knowledge", "financial_advice", "child_wallet_cashflow", "child_wallet_history", "child_wallet_summary"
+    }
         or re.match(r"\b(giai thich|doi chu de|viet|dich|giai bai|ke chuyen|thoi tiet)\b", latest) or (
         route.request_type != "write" and re.search(r"\b(bao nhieu|the nao|o dau|so sanh|phan tich)\b", latest)
     ))
@@ -1831,7 +2042,7 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
     slots: dict[str, str] = {}
     if continuing:
         previous = draft.get("turns", [])
-        previous_route = _route_tools(previous[0], history) if previous else route
+        previous_route = _route_tools(previous[0], history, child_wallet_account) if previous else route
         if previous_route.request_type == "write" and previous_route.reason == draft.get("route"):
             route = previous_route
             turns = [previous[0], *previous[1:][-6:], message]
@@ -1859,11 +2070,13 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
         _trace("request_complete", requestId=request_id, modelRound=0, inputTokens=0, outputTokens=0,
                executedTools=[name for name, _ in dialog_results], toolLatencyMs=preflight_times,
                totalLatencyMs=round((time.monotonic() - started) * 1000), stopReason=reason)
+        if draft and not cancelled and reason in {"child_wallet_summary", "child_wallet_cashflow", "child_wallet_history"}:
+            result["preserveDraft"] = True
         return result
 
     if route.request_type == "write":
         clauses = re.split(r"[;!?]\s*|\.\s+|\bva\s+(?=(?:tao|ghi|chuyen|tra no|thu hoi)\b)", latest)
-        if len(clauses) > 1 and sum(_route_tools(clause).request_type == "write" for clause in clauses) > 1:
+        if len(clauses) > 1 and sum(_route_tools(clause, child_wallet_account=child_wallet_account).request_type == "write" for clause in clauses) > 1:
             return without_model({"message": "Bạn muốn FinAI xử lý yêu cầu nào trước? "
                                    "Hãy gửi từng nghiệp vụ để mình xác nhận đúng thông tin.", "proposals": []},
                                  "multiple_write_intents")
@@ -1871,6 +2084,7 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
             "transaction_write": "amount", "group_expense_write": "amount", "group_fund_write": "amount",
             "budget_write": "totalAmount", "goal_write": "targetAmount", "debt_write": "principalAmount",
             "goal_contribution_write": "amount", "debt_payment_write": "amount",
+            "child_goal_contribution_write": "amount", "own_child_wallet_write": "amount", "child_wallet_spend_write": "amount", "child_wallet_deposit_write": "amount",
         }
         amount_field = amount_fields.get(route.reason)
         if amount_field and not stated_amounts(business_text):
@@ -1881,6 +2095,11 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
         if preserve_draft:
             result["preserveDraft"] = True
         return without_model(result, route.reason)
+    if route.reason in {"child_wallet_transfer", "child_wallet_deposit_help"}:
+        answer = ("Ví của em hỗ trợ ghi khoản thu và khoản chi. Em có thể dùng mục Xin tiền bố mẹ để gửi yêu cầu cấp tiền."
+                  if route.reason == "child_wallet_deposit_help"
+                  else "FinAI có thể giúp em ghi khoản thu hoặc khoản chi trên ví của em.")
+        return without_model({"message": answer, "proposals": []}, route.reason)
     backend = BackendToolClient(context_token, request_id)
     context = TemporalContext.model_validate(temporal_context)
     def preflight(name: str, args: dict) -> Any:
@@ -1892,8 +2111,92 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
         preflight_times.append({"tool": name, "latencyMs": round((time.monotonic() - then) * 1000)})
         return result
 
+    if route.reason in {"child_wallet_cashflow", "child_wallet_history"}:
+        summary = route.reason == "child_wallet_cashflow"
+        tool = "get_financial_overview" if summary else "get_transactions"
+        period = _relative_period(latest, context)
+        args = {"timezone": context.timezone}
+        if summary:
+            if re.search(r"\b(so du|vi con bao nhieu|vi cua em con bao nhieu)\b", latest):
+                args["sections"] = ["cashflow", "accounts"]
+            args.update(_apply_overview_authoritative_filters(latest, {}, context))
+            args.setdefault("fromDate", context.currentMonthStart)
+            args.setdefault("toDate", context.currentDate)
+        else:
+            args["pageSize"] = 20
+            if period:
+                args.update(zip(("fromDate", "toDate"), period))
+            if re.search(r"\b(khoan thu|thu nhap|income)\b", latest):
+                args["transactionType"] = "INCOME"
+            elif _is_expense_question(message):
+                args["transactionType"] = "EXPENSE"
+        result = dialog_read_data(preflight(tool, args))
+        answer = _child_wallet_read_answer(latest, result, summary)
+        return without_model({"message": answer, "proposals": []}, route.reason)
+    if route.reason == "own_child_wallet_write":
+        requested = _fold_text(business_text)
+        if slots.get("entryDate") != "today" and re.search(
+            r"\b(hom qua|hom kia|ngay mai|tuan truoc|tuan sau|thang truoc|thang sau|yesterday|tomorrow)\b", requested,
+        ):
+            return without_model(clarification(route.reason, "entryDate", turns,
+                choices=[{"id": "today", "label": "Ghi cho hôm nay"}],
+                question="FinAI ghi thu chi của ví trẻ em theo ngày xác nhận. Em có muốn ghi khoản này cho hôm nay không?",
+                slots=slots), "unsupported_child_entry_date")
+    if route.reason in {"own_child_wallet_write", "child_goal_contribution_write"}:
+        wallet = dialog_read_data(preflight("get_child_wallet_info", {}))
+        if not isinstance(wallet, dict) or not wallet.get("hasChildWallet"):
+            raise ToolExecutionError("Child wallet unavailable")
+        if not wallet.get("walletId") or not wallet.get("groupId"):
+            raise ToolExecutionError("Child wallet target unavailable")
+        if route.reason == "child_goal_contribution_write":
+            slots["sourceAccountId"] = wallet["walletId"]
+        else:
+            slots.update({"groupId": wallet["groupId"], "walletId": wallet["walletId"]})
+    if route.reason == "own_child_wallet_write":
+        kind = slots.get("transactionType") or _child_entry_kind(_fold_text(business_text))
+        if kind is None:
+            return without_model(clarification(route.reason, "transactionType", turns, choices=[
+                {"id": "INCOME", "label": "Khoản thu"},
+                {"id": "EXPENSE", "label": "Khoản chi"},
+            ], question="Em muốn ghi khoản thu hay khoản chi?", slots=slots), "missing_transaction_type")
+        slots["transactionType"] = kind
+        preflight("get_categories", {"kind": kind})
+        options = dialog_options("categoryId", dialog_results)
+        explicit_category = choose(message, options) or choose(business_text, options)
+        if explicit_category:
+            slots["categoryId"] = explicit_category
+    if route.reason == "child_wallet_summary":
+        show_balance, show_allowance = _child_wallet_question(latest)
+        show_balance = show_balance or not show_allowance
+        args = {}
+        if show_allowance:
+            start, end = _relative_period(latest, context) or (context.currentWeekStart, context.currentDate)
+            args = {"fromDate": start, "toDate": end, "timezone": context.timezone}
+        result = preflight("get_child_wallet_info", args)
+        data = result.get("data") if isinstance(result, dict) and result.get("status") == "SUCCESS" else None
+        if not isinstance(data, dict) or not isinstance(data.get("hasChildWallet"), bool):
+            raise ToolExecutionError("Child wallet summary unavailable")
+        if not data["hasChildWallet"]:
+            answer = "Mình chưa tìm thấy ví trẻ em liên kết với tài khoản của bạn."
+        else:
+            sentences = []
+            try:
+                if show_balance:
+                    sentences.append(f"Ví của em hiện còn {_format_vnd(data['balance'])}.")
+                if show_allowance:
+                    sentences.append(
+                        f"Từ {start} đến {end}, em đã nhận {_format_vnd(data['allowanceReceived'])} tiền bố mẹ cấp."
+                    )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ToolExecutionError("Child wallet summary unavailable") from exc
+            answer = _format_dates_ddmmyyyy(" ".join(sentences))
+        return without_model({"message": answer, "proposals": []}, route.reason)
     if route.reason == "spending_profile":
         result = preflight("get_spending_profile", {})
+        profile = dialog_read_data(result)
+        if isinstance(profile, dict) and profile.get("source") == "CHILD_WALLET":
+            answer = _child_wallet_read_answer("thu chi", {"period": profile["period"], "cashflow": profile}, True)
+            return without_model({"message": answer, "proposals": []}, "child_wallet_cashflow")
         try:
             answer = spending_assessment(result)
         except ValueError as exc:
@@ -2096,6 +2399,8 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
                     raw_arguments = call.get("args") or {}
                     if name == "get_group_finances" and route.reason == "group_expense_write":
                         raw_arguments = {"groupId": slots["groupId"], "section": "members"}
+                    if name in {"get_transactions", "get_financial_overview"} and child_wallet_account:
+                        raw_arguments = {**raw_arguments, "timezone": context.timezone}
                     if name == "get_transactions":
                         if route.request_type == "write":
                             # This READ resolves owned metadata for a proposal;
@@ -2143,6 +2448,13 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
                         category_id = _resolve_category_id(business_text, list(tool_cache.values()))
                         if category_id:
                             raw_arguments["categoryId"] = category_id
+                        if route.reason == "own_child_wallet_write":
+                            options = dialog_options("categoryId", dialog_results)
+                            category = slots.get("categoryId") or raw_arguments.get("categoryId")
+                            if category not in {option["id"] for option in options}:
+                                stop_reason = "clarification"
+                                return clarification(route.reason, "categoryId", turns, choices=options, slots=slots)
+                            raw_arguments["categoryId"] = category
                         elif not raw_arguments.get("categoryId"):
                             stop_reason = "clarification"
                             return clarification(route.reason, "categoryId", turns, slots=slots)
@@ -2235,6 +2547,9 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
             if not missing_field:
                 raise RuntimeError("Maximum model rounds exceeded")
 
+        if len(proposals) > 1 and route.reason in {"own_child_wallet_write", "child_goal_contribution_write"}:
+            stop_reason = "multiple_write_intents"
+            return {"message": "Em gửi từng giao dịch để kiểm tra và xác nhận từng khoản nhé.", "proposals": []}
         if len(proposals) > 5:
             stop_reason = "write_proposal_limit"
             raise RuntimeError("Write proposal limit exceeded")
@@ -2252,7 +2567,9 @@ def run_action_chat(message: str, context_token: str, temporal_context: dict[str
             plan_id = str(uuid.uuid4())
             for proposal in proposals:
                 proposal["planId"] = plan_id
-        if proposals and not final_text:
+        if proposals and route.reason in {"own_child_wallet_write", "child_goal_contribution_write"}:
+            final_text = "Mình đã chuẩn bị đề xuất. Em kiểm tra thông tin và bấm xác nhận để ghi vào ví nhé."
+        elif proposals and not final_text:
             final_text = "Mình đã chuẩn bị đề xuất. Vui lòng kiểm tra và xác nhận từng hành động trong ứng dụng."
         elif not final_text or final_text.lstrip().startswith(("{", "[{", "```json")):
             raise ToolRequiredError("Agent returned no usable answer")

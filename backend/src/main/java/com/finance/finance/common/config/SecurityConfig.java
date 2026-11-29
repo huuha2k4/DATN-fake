@@ -70,7 +70,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Public endpoints
                         .requestMatchers(HttpMethod.POST,
-                                "/api/v1/auth/send-register-otp", "/api/v1/auth/register",
+                                "/api/v1/auth/send-register-otp", "/api/v1/auth/verify-register-otp",
+                                "/api/v1/auth/register",
                                 "/api/v1/auth/login", "/api/v1/auth/google", "/api/v1/auth/refresh",
                                 "/api/v1/auth/forgot-password", "/api/v1/auth/verify-reset-otp",
                                 "/api/v1/auth/reset-password", "/api/v1/auth/verify-email",
