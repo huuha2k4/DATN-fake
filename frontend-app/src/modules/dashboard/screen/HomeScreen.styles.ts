@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 export const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#F6F8F6',
+    backgroundColor: '#F4F8F6',
   },
   contentContainer: {
     paddingBottom: 36,
@@ -12,7 +12,7 @@ export const styles = StyleSheet.create({
   // ── 1. HEADER XANH VÒM CẢNH (CHÍNH XÁC THEO ẢNH) ──
   headerContainer: {
     width: '100%',
-    backgroundColor: '#013B2B', // Màu xanh lục sẫm góc trái
+    backgroundColor: '#065F46', // Màu xanh lục sẫm góc trái
     borderBottomLeftRadius: 36,
     borderBottomRightRadius: 36,
     paddingHorizontal: 16,
@@ -85,7 +85,7 @@ export const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
-    borderColor: '#013B2B',
+    borderColor: '#065F46',
   },
 
   // ── 3. THẺ TỔNG TÀI SẢN (NỀN XANH NGỌC SẪM NỔI BẬT KHỐI) ──
@@ -129,7 +129,7 @@ export const styles = StyleSheet.create({
   },
   totalAmountText: {
     fontSize: 27,
-    fontWeight: '900',
+    fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: -0.4,
     marginBottom: 8,
@@ -147,7 +147,7 @@ export const styles = StyleSheet.create({
   },
   growthText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#34D399',
   },
   growthNote: {
@@ -185,7 +185,7 @@ export const styles = StyleSheet.create({
   },
   flowArrow: {
     fontSize: 14,
-    fontWeight: '900',
+    fontWeight: '700',
     color: '#FFFFFF',
   },
   flowLabel: {
@@ -194,13 +194,13 @@ export const styles = StyleSheet.create({
   },
   flowValIncome: {
     fontSize: 13.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#FFFFFF',
     marginTop: 1,
   },
   flowValExpense: {
     fontSize: 13.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#FFFFFF',
     marginTop: 1,
   },
@@ -237,7 +237,7 @@ export const styles = StyleSheet.create({
   },
   budgetTitleText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#14251F',
   },
   budgetDaysLeft: {
@@ -265,7 +265,7 @@ export const styles = StyleSheet.create({
   },
   budgetPercentText: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#059669',
   },
   budgetAmountNote: {
@@ -350,7 +350,7 @@ export const styles = StyleSheet.create({
   },
   finAiTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#064E3B',
   },
   finAiSubText: {
@@ -369,7 +369,7 @@ export const styles = StyleSheet.create({
   finAiArrowIcon: {
     fontSize: 14,
     color: '#FFFFFF',
-    fontWeight: '900',
+    fontWeight: '700',
   },
 
   // ── 7. GIAO DỊCH GẦN ĐÂY ──
@@ -386,7 +386,7 @@ export const styles = StyleSheet.create({
   },
   recentTitle: {
     fontSize: 16.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#14251F',
   },
   seeAllLink: {
@@ -438,7 +438,7 @@ export const styles = StyleSheet.create({
   },
   txAmount: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   incomeColor: {
     color: '#059669',

@@ -1,10 +1,11 @@
+import { usePolledResource } from '../../group/api/restPolling';
 import React, { useEffect, useState } from 'react';
-import { AppState, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Bell } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { authStorage } from '../../auth/api/authApi';
 import { userProfileApi } from '../../profile/api/userProfileApi';
 import { notificationApi } from '../../notifications/api';
+import { useAppTheme } from '../../../context/ThemeContext';
 
 type Props = {
   onNotifications?: () => void;
@@ -22,33 +23,15 @@ function getGreetingByHour(hours: number): string {
 }
 
 export function HomeHeader({ onNotifications, onProfile }: Props) {
+  const { isDark, colors: themeColors } = useAppTheme();
   const [greeting, setGreeting] = useState(() => getGreetingByHour(new Date().getHours()));
   const [userProfile, setUserProfile] = useState(() => authStorage.getUser());
   const [unreadCount, setUnreadCount] = useState(0);
 
-  // Tự động kiểm tra số lượng thông báo chưa đọc (chỉ poll khi app active)
-  useEffect(() => {
-    let isMounted = true;
-    const fetchUnread = () => {
-      if (AppState.currentState !== 'active') return;
-      notificationApi
-        .getUnreadCount()
-        .then((count) => {
-          if (isMounted) setUnreadCount(count || 0);
-        })
-        .catch(() => {});
-    };
-    fetchUnread();
-    const interval = setInterval(fetchUnread, 30000);
-    const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') fetchUnread();
-    });
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-      appStateSub.remove();
-    };
-  }, []);
+  const badgeUser = authStorage.getUser()?.id;
+  useEffect(() => { setUnreadCount(0); }, [badgeUser]);
+  usePolledResource(badgeUser ? `notification-badge:${badgeUser}` : undefined, 30000,
+    notificationApi.getBadge, setUnreadCount);
 
   // Tự động gọi API lấy thông tin người dùng và avatar mới nhất
   useEffect(() => {
@@ -93,7 +76,15 @@ export function HomeHeader({ onNotifications, onProfile }: Props) {
         hitSlop={6}
         accessibilityLabel="Xem thông tin cá nhân"
       >
-        <View style={styles.avatarWrap}>
+        <View
+          style={[
+            styles.avatarWrap,
+            {
+              backgroundColor: themeColors.surface,
+              borderColor: isDark ? themeColors.cardBorder : '#FFFFFF',
+            },
+          ]}
+        >
           {fullAvatarUrl ? (
             <Image source={{ uri: fullAvatarUrl }} style={styles.avatarImg} resizeMode="cover" />
           ) : (
@@ -102,30 +93,34 @@ export function HomeHeader({ onNotifications, onProfile }: Props) {
         </View>
 
         <View style={styles.greetingCol}>
-          <Text style={styles.greetingText}>{greeting} 👋</Text>
-          <Text style={styles.userNameText} numberOfLines={1}>
+          <Text style={[styles.greetingText, { color: themeColors.textSecondary }]}>
+            {greeting} 👋
+          </Text>
+          <Text style={[styles.userNameText, { color: themeColors.textPrimary }]} numberOfLines={1}>
             {displayName}
           </Text>
         </View>
       </Pressable>
 
-      {/* Cụm phải: Nút Chuông thông báo tròn nền xanh gradient bóng 3D */}
+      {/* Cụm phải: Nút Chuông thông báo nền trắng, icon xanh thương hiệu */}
       <View style={styles.rightActions}>
         <Pressable
           onPress={onNotifications}
-          style={({ pressed }) => [styles.settingsBtnOuter, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.settingsBtnOuter,
+            {
+              backgroundColor: themeColors.surface,
+              borderColor: themeColors.cardBorder,
+            },
+            pressed && styles.pressed,
+          ]}
           hitSlop={8}
           accessibilityLabel="Thông báo"
         >
-          <LinearGradient
-            colors={['#43D988', '#0D9A5C', '#067346']}
-            start={{ x: 0.2, y: 0 }}
-            end={{ x: 0.85, y: 1 }}
-            style={styles.settingsBtnGradient}
-          >
-            <Bell size={21} color="#FFFFFF" strokeWidth={2.3} />
-          </LinearGradient>
-          {unreadCount > 0 && <View style={styles.unreadDot} />}
+          <Bell size={20} color={themeColors.primary} strokeWidth={2.1} />
+          {unreadCount > 0 && (
+            <View style={[styles.unreadDot, { borderColor: themeColors.surface }]} />
+          )}
         </Pressable>
       </View>
     </View>
@@ -148,40 +143,39 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   avatarWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2.2,
-    borderColor: 'rgba(255, 255, 255, 0.82)',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#004D3B',
-    shadowColor: '#002E23',
-    shadowOpacity: 0.22,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   avatarImg: {
-    width: 49,
-    height: 49,
-    borderRadius: 24.5,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
   },
   greetingCol: {
     justifyContent: 'center',
     flexShrink: 1,
   },
   greetingText: {
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontWeight: '600',
-    letterSpacing: 0.1,
-    marginBottom: 2,
+    fontSize: 14,
+    color: '#64748B',
+    fontWeight: '400',
+    marginBottom: 1,
   },
   userNameText: {
-    fontSize: 18.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#111827',
     letterSpacing: -0.3,
   },
   rightActions: {
@@ -189,32 +183,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   settingsBtnOuter: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    padding: 1.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.42)',
-    shadowColor: '#00382B',
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 5,
-    position: 'relative',
-  },
-  settingsBtnGradient: {
-    flex: 1,
+    width: 44,
+    height: 44,
     borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+    position: 'relative',
   },
   unreadDot: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: '#EF4444',
+    top: 7,
+    right: 8,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#DC2626',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
   },

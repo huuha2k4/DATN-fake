@@ -39,11 +39,11 @@ export interface ThemeColors {
 
 export const lightColors: ThemeColors = {
   isDark: false,
-  background: '#F4F8F5',
+  background: '#F4F8F6',
   surface: '#FFFFFF',
-  surfaceSubtle: '#F8FAF9',
-  cardBorder: '#E5EFE8',
-  divider: '#F1F5F3',
+  surfaceSubtle: '#E5F5EE',
+  cardBorder: '#E2E8F0',
+  divider: '#E2E8F0',
 
   textPrimary: '#111827',
   textSecondary: '#64748B',
@@ -51,24 +51,24 @@ export const lightColors: ThemeColors = {
   textWhite: '#FFFFFF',
   textMint: '#A8EBCA',
 
-  primary: '#007F53',
-  primaryDark: '#004D3B',
-  primaryLight: '#E8F8F0',
-  accentGreen: '#00B86B',
-  brightGreen: '#6CEB96',
+  primary: '#059669',
+  primaryDark: '#065F46',
+  primaryLight: '#34D399',
+  accentGreen: '#059669',
+  brightGreen: '#34D399',
 
-  income: '#007F53',
-  expense: '#EF3340',
+  income: '#047857',
+  expense: '#DC2626',
 
-  bottomNavBg: 'rgba(255, 255, 255, 0.94)',
+  bottomNavBg: '#FFFFFF',
   bottomNavBorder: '#E2E8F0',
-  tabInactive: '#475569',
+  tabInactive: '#64748B',
 
-  bannerAiBg: '#E8F8F0',
-  bannerAiBorder: '#C2EBD6',
+  bannerAiBg: '#E5F5EE',
+  bannerAiBorder: '#CDE9DA',
   bannerForecastBg: '#F0FDF4',
 
-  cardShadow: '#000000',
+  cardShadow: '#0F172A',
 };
 
 export const darkColors: ThemeColors = {

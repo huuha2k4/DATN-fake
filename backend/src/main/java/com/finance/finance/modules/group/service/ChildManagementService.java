@@ -60,6 +60,7 @@ public class ChildManagementService {
     private final CategoryRepository categoryRepository;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final GroupFundRepository groupFundRepository;
     private final GroupExpenseRepository groupExpenseRepository;
     private final com.finance.finance.modules.user.repository.UserRepository userRepository;
@@ -325,6 +326,7 @@ public class ChildManagementService {
                         .occurredAt(java.time.Instant.now()).occurredDate(java.time.LocalDate.now())
                         .descriptionRaw("Cấp tiền cho ví bé: " + wallet.getChildName()).source(TransactionSource.MANUAL).build();
                 transactionRepository.save(parentTx);
+                budgetAlerts.evaluate(parentTx.getUserId(),parentTx.getCategoryId());
                 spendRequest.setTransactionId(parentTx.getId());
             }
         } else {
@@ -674,6 +676,7 @@ public class ChildManagementService {
                     .source(TransactionSource.MANUAL)
                     .build();
             transactionRepository.save(parentTx);
+            budgetAlerts.evaluate(parentTx.getUserId(),parentTx.getCategoryId());
         }
 
         wallet.setBalance(wallet.getBalance().add(reward));

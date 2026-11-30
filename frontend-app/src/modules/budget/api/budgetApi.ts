@@ -91,28 +91,35 @@ export const budgetApi = {
         const detailJson = await detailRes.json();
         const detailData = detailJson?.data;
         if (detailData?.items && Array.isArray(detailData.items)) {
-          items = detailData.items.map((it: any) => ({
-            id: it.id,
-            name: it.name || it.categoryName || 'Hạng mục',
-            categoryId: it.categoryId,
-            categoryName: it.categoryName || it.name || 'Hạng mục',
-            categoryIcon: it.categoryIcon || it.category?.icon || 'wallet',
-            categoryColor: it.categoryColor || it.category?.color || '#047857',
-            amount: it.amount || 0,
-            spentAmount: it.spentAmount || 0,
-            remaining: it.remaining || Math.max(0, (it.amount || 0) - (it.spentAmount || 0)),
-            percentageUsed: Math.min(100, Math.round(it.percentageUsed || (it.amount > 0 ? (it.spentAmount / it.amount) * 100 : 0))),
-            alertThresholdPercentage: it.alertThresholdPercentage || 80,
-            status: it.status || 'ACTIVE',
-            alertLevel: it.alertLevel || (it.percentageUsed >= 100 ? 'EXCEEDED' : it.percentageUsed >= 80 ? 'WARNING' : 'SAFE'),
-          }));
+          items = detailData.items.map((it: any) => {
+            const rawPercent = Math.round(
+              it.percentageUsed != null
+                ? Number(it.percentageUsed)
+                : (it.amount > 0 ? (it.spentAmount / it.amount) * 100 : 0)
+            );
+            return {
+              id: it.id,
+              name: it.name || it.categoryName || 'Hạng mục',
+              categoryId: it.categoryId,
+              categoryName: it.categoryName || it.name || 'Hạng mục',
+              categoryIcon: it.categoryIcon || it.category?.icon || 'wallet',
+              categoryColor: it.categoryColor || it.category?.color || '#047857',
+              amount: it.amount || 0,
+              spentAmount: it.spentAmount || 0,
+              remaining: it.remaining != null ? it.remaining : (it.amount || 0) - (it.spentAmount || 0),
+              percentageUsed: rawPercent,
+              alertThresholdPercentage: it.alertThresholdPercentage || 80,
+              status: it.status || 'ACTIVE',
+              alertLevel: it.alertLevel || (rawPercent > 100 ? 'EXCEEDED' : rawPercent >= 80 ? 'WARNING' : 'SAFE'),
+            };
+          });
         }
         totalAmount = detailData.totalAmount || totalAmount;
         spentAmount = detailData.spentAmount || spentAmount;
       }
 
       const remaining = Math.max(0, totalAmount - spentAmount);
-      const overallPercentage = totalAmount > 0 ? Math.min(100, Math.round((spentAmount / totalAmount) * 100)) : 0;
+      const overallPercentage = totalAmount > 0 ? Math.round((spentAmount / totalAmount) * 100) : 0;
 
       return {
         currentBudget: {

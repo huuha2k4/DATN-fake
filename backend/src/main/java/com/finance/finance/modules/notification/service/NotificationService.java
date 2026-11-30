@@ -1,6 +1,7 @@
 package com.finance.finance.modules.notification.service;
 
 import com.finance.finance.common.enums.NotificationPriority;
+import com.finance.finance.common.pagination.HistoryCursor;
 import com.finance.finance.common.enums.NotificationType;
 import com.finance.finance.common.enums.TransactionType;
 import com.finance.finance.modules.notification.dto.request.UpdateNotificationSettingsRequest;
@@ -36,8 +37,11 @@ import java.util.stream.Collectors;
 public class NotificationService {
 
     private final NotificationRepository notificationRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final UserNotificationSettingRepository userNotificationSettingRepository;
     private final TransactionRepository transactionRepository;
+    private final com.finance.finance.modules.notification.engine.NotificationInbox inbox;
 
     private static final ZoneId ZONE_VN = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Locale LOCALE_VN = new Locale("vi", "VN");
@@ -103,7 +107,7 @@ public class NotificationService {
             String actionUrl,
             String actionText
     ) {
-        log.info("Creating notification for user: {}, type: {}, title: {}", userId, type, title);
+        log.info("Creating notification for user: {}, type: {}", userId, type);
         Notification notification = Notification.builder()
                 .userId(userId)
                 .type(type)
@@ -132,6 +136,10 @@ public class NotificationService {
         log.info("Listing notifications for user: {}, isRead: {}, type: {}, priority: {}", 
                 userId, isRead, type, priority);
 
+        if (page < 1 || pageSize < 1 || pageSize > 100
+                || ((long) page - 1) * pageSize > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Invalid notification page or page_size (1–100)");
+        }
         Pageable pageable = PageRequest.of(page - 1, pageSize);
         Page<Notification> notificationsPage = notificationRepository.findByUserIdWithFilters(
                 userId, isRead, type, priority, pageable
@@ -145,6 +153,8 @@ public class NotificationService {
 
         return NotificationListResponse.builder()
                 .notifications(notifications)
+                .totalItems(notificationsPage.getTotalElements())
+                .totalPages(notificationsPage.getTotalPages())
                 .unreadCount(unreadCount)
                 .build();
     }
@@ -156,29 +166,36 @@ public class NotificationService {
     public UnreadCountResponse getUnreadCount(UUID userId) {
         log.info("Getting unread count for user: {}", userId);
 
-        long totalUnread = notificationRepository.countUnreadByUserId(userId);
-
-        // Count by priority
+        long totalUnread = 0;
         Map<String, Long> byPriority = new HashMap<>();
         for (NotificationPriority priority : NotificationPriority.values()) {
-            long count = notificationRepository.countUnreadByUserIdAndPriority(userId, priority);
-            byPriority.put(priority.name().toLowerCase(), count);
+            byPriority.put(priority.name().toLowerCase(Locale.ROOT), 0L);
         }
-
-        // Count by type (only include types with count > 0)
         Map<String, Long> byType = new HashMap<>();
-        for (NotificationType type : NotificationType.values()) {
-            long count = notificationRepository.countUnreadByUserIdAndType(userId, type);
-            if (count > 0) {
-                byType.put(type.name(), count);
-            }
+        for (var bucket : notificationRepository.countUnreadBuckets(userId)) {
+            totalUnread += bucket.getTotal();
+            byPriority.merge(bucket.getPriority().name().toLowerCase(Locale.ROOT), bucket.getTotal(), Long::sum);
+            byType.merge(bucket.getType().name(), bucket.getTotal(), Long::sum);
         }
+        return UnreadCountResponse.builder().unreadCount(totalUnread).byPriority(byPriority).byType(byType).build();
+    }
 
-        return UnreadCountResponse.builder()
-                .unreadCount(totalUnread)
-                .byPriority(byPriority)
-                .byType(byType)
-                .build();
+    @Transactional(readOnly = true)
+    public long getBadge(UUID userId) {
+        return notificationRepository.countUnreadByUserId(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public HistoryCursor.Page<NotificationResponse> getHistory(UUID userId, Boolean isRead, NotificationType type,
+                                                                 NotificationPriority priority, int size, String cursor) {
+        HistoryCursor.validateSize(size);
+        String scope = "inbox:" + userId + ":" + isRead + ":" + type + ":" + priority;
+        var point = HistoryCursor.decode(cursor, scope);
+        var limit = PageRequest.ofSize(size + 1);
+        var rows = point == null ? notificationRepository.historyHead(userId, isRead, type, priority, limit)
+                : notificationRepository.historyBefore(userId, isRead, type, priority, point.createdAt(), point.id(), limit);
+        return HistoryCursor.Page.slice(rows, size, scope, n -> new HistoryCursor(n.getCreatedAt(), n.getId()),
+                page -> page.stream().map(this::toResponse).toList());
     }
 
     /**
@@ -188,15 +205,9 @@ public class NotificationService {
     public MarkReadResponse markAsRead(UUID userId, UUID notificationId) {
         log.info("Marking notification as read: {}, user: {}", notificationId, userId);
 
+        notificationRepository.markUnreadAsRead(notificationId, userId);
         Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
                 .orElseThrow(() -> new NotificationNotFoundException("Không tìm thấy thông báo"));
-
-        if (notification.getIsRead()) {
-            log.debug("Notification already read: {}", notificationId);
-        } else {
-            notification.markAsRead();
-            notificationRepository.save(notification);
-        }
 
         return MarkReadResponse.builder()
                 .id(notification.getId())
@@ -212,6 +223,7 @@ public class NotificationService {
     public BulkActionResponse markAllAsRead(UUID userId) {
         log.info("Marking all notifications as read for user: {}", userId);
 
+        jdbc.execute("SET LOCAL finora.realtime_bulk = 'on'");
         int markedCount = notificationRepository.markAllAsReadByUserId(userId);
 
         log.info("Marked {} notifications as read", markedCount);
@@ -244,6 +256,7 @@ public class NotificationService {
     public BulkActionResponse clearAllRead(UUID userId) {
         log.info("Clearing all read notifications for user: {}", userId);
 
+        jdbc.execute("SET LOCAL finora.realtime_bulk = 'on'");
         int deletedCount = notificationRepository.deleteAllReadByUserId(userId);
 
         log.info("Cleared {} read notifications", deletedCount);
@@ -342,18 +355,9 @@ public class NotificationService {
                     notificationRepository.save(existingForThisWeek);
                 }
             } else {
-                Notification newWeeklyNotif = Notification.builder()
-                        .userId(userId)
-                        .type(NotificationType.WEEKLY_SUMMARY)
-                        .priority(NotificationPriority.NORMAL)
-                        .title(title)
-                        .body(body)
-                        .actionUrl(actionUrl)
-                        .actionText("Xem ngay")
-                        .data(dataJson)
-                        .isRead(false)
-                        .build();
-                notificationRepository.save(newWeeklyNotif);
+                inbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
+                        userId,NotificationType.WEEKLY_SUMMARY,NotificationPriority.NORMAL,title,body,
+                        actionUrl,"Xem ngay",dataJson,"WEEKLY_REPORT:" + lastWeekMonday),null);
             }
         } catch (Exception e) {
             log.warn("Không thể tự động đồng bộ thông báo báo cáo tuần cho user {}: {}", userId, e.getMessage());
@@ -364,7 +368,7 @@ public class NotificationService {
      * Convert Notification entity to NotificationResponse DTO
      */
     private NotificationResponse toResponse(Notification notification) {
-        Map<String, Object> dataMap = parseSimpleJsonData(notification.getData());
+        Map<String, Object> dataMap = parseData(notification.getData());
 
         return NotificationResponse.builder()
                 .id(notification.getId())
@@ -382,29 +386,14 @@ public class NotificationService {
                 .build();
     }
 
-    private Map<String, Object> parseSimpleJsonData(String raw) {
-        if (raw == null || raw.isBlank()) {
+    private Map<String, Object> parseData(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            var data = objectMapper.readValue(raw,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            return data == null || data.isEmpty() ? null : data;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             return null;
         }
-        String trimmed = raw.trim();
-        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
-            return null;
-        }
-        Map<String, Object> map = new HashMap<>();
-        String content = trimmed.substring(1, trimmed.length() - 1).trim();
-        if (content.isEmpty()) {
-            return map;
-        }
-        for (String pair : content.split(",")) {
-            int colonIdx = pair.indexOf(':');
-            if (colonIdx > 0) {
-                String key = pair.substring(0, colonIdx).trim().replace("\"", "");
-                String val = pair.substring(colonIdx + 1).trim().replace("\"", "");
-                if (!key.isEmpty()) {
-                    map.put(key, val);
-                }
-            }
-        }
-        return map.isEmpty() ? null : map;
     }
 }

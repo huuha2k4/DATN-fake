@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { authApi, saveAuthData } from '../api/authApi';
+import { authApi } from '../api/authApi';
 
 interface GoogleSignInButtonProps {
   onSuccess: (res?: any) => void;
@@ -81,7 +81,6 @@ export function GoogleSignInButton({ onSuccess, onError, text = 'continue_with' 
     setLoading(true);
     try {
       const res = await authApi.loginWithGoogle(response.credential);
-      saveAuthData(res.data.user, res.data.tokens);
       onSuccess(res);
     } catch (err: any) {
       onError(err?.message || 'Đăng nhập bằng Google thất bại. Vui lòng thử lại.');

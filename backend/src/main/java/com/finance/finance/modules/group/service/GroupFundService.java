@@ -23,7 +23,7 @@ import com.finance.finance.modules.transaction.service.TransactionService;
 import com.finance.finance.common.enums.TransactionType;
 import com.finance.finance.modules.category.repository.CategoryRepository;
 import com.finance.finance.modules.user.repository.UserRepository;
-import com.finance.finance.modules.notification.service.NotificationService;
+import com.finance.finance.modules.notification.engine.NotificationInbox;
 import com.finance.finance.common.enums.NotificationType;
 import com.finance.finance.common.enums.NotificationPriority;
 import com.finance.finance.common.enums.ContributionPeriodStatus;
@@ -56,7 +56,7 @@ public class GroupFundService {
     private final TransactionService transactionService;
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
-    private final NotificationService notificationService;
+    private final NotificationInbox notificationInbox;
     private final ContributionPeriodRepository contributionPeriodRepository;
     private final MemberContributionObligationRepository obligationRepository;
     private final GroupFinanceConfigRepository financeConfigRepository;
@@ -121,7 +121,7 @@ public class GroupFundService {
                         .description("Nộp quỹ nhóm: " + group.getName()).note(request.getNote())
                         .isExcludedFromReport(true).build());
 
-        contributionRepository.save(GroupFundContribution.builder().fundId(fund.getId())
+        var contribution = contributionRepository.save(GroupFundContribution.builder().fundId(fund.getId())
                 .contributorUserId(currentUserId).sourceAccountId(request.getSourceAccountId())
                 .personalTransactionId(transaction.getId()).periodId(request.getPeriodId())
                 .sourceType(sourceType).status(ContributionStatus.CONFIRMED)
@@ -141,15 +141,15 @@ public class GroupFundService {
             var members = groupMemberRepository.findByGroupId(groupId);
             for (var member : members) {
                 if (!member.getUserId().equals(currentUserId) && Boolean.TRUE.equals(member.getNotificationEnabled())) {
-                    notificationService.createNotification(
+                    notificationInbox.write(new NotificationInbox.Draft(
                             member.getUserId(),
                             NotificationType.GROUP_FUND_DEPOSIT,
                             NotificationPriority.NORMAL,
                             "Thành viên đã nộp quỹ",
                             contributorName + " đã nộp " + formattedAmount + " vào quỹ \"" + groupName + "\".",
                             "/groups?groupId=" + groupId + "&tab=BALANCES",
-                            "Xem quỹ nhóm"
-                    );
+                            "Xem quỹ nhóm",null,"GROUP_FUND:" + contribution.getId() + ":DEPOSITED"
+                    ),null);
                 }
             }
         } catch (Exception ex) {

@@ -1,7 +1,10 @@
 package com.finance.finance.modules.admin.monitoring;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.audit.context.RequestContextFilter;
 import com.finance.finance.modules.finai.tool.FinAiToolRegistry;
 import com.finance.finance.modules.user.repository.UserRepository;
@@ -39,6 +42,7 @@ class AdminMonitoringIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired JwtTokenProvider jwt;
+    @Autowired TokenService testSessions;
     @Autowired ObjectMapper mapper;
     @Autowired OperationMetricWriter writer;
     @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entityManager;
@@ -269,7 +273,7 @@ class AdminMonitoringIntegrationTest {
 
     private String bearer(UUID id) {
         var user = users.findById(id).orElseThrow();
-        return "Bearer " + jwt.generateAccessToken(user);
+        return "Bearer " + issue(jwt, testSessions, user);
     }
 
     private static double elapsed(long started) {

@@ -21,9 +21,9 @@
 
 .greeting-headline {
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 600;
   color: #0f271f;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
@@ -123,7 +123,7 @@
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  font-weight: 800;
+  font-weight: 600;
   font-size: 17px;
   overflow: hidden;
   border: 2.5px solid #ffffff;

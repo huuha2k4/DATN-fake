@@ -37,9 +37,9 @@ export function BottomNav({
     : 'home';
 
   const bottomPadding = Platform.OS === 'android' ? Math.max(insets.bottom, 6) : Math.max(insets.bottom, 12);
-  const activeColor = isDark ? '#34D399' : '#00A86B';
-  const inactiveColor = isDark ? '#64748B' : '#475569';
-  const activePillBg = isDark ? 'rgba(52, 211, 153, 0.16)' : '#E8F8F0';
+  const activeColor = isDark ? '#34D399' : '#059669';
+  const inactiveColor = isDark ? '#94A3B8' : '#64748B';
+  const activePillBg = isDark ? 'rgba(52, 211, 153, 0.16)' : '#E5F5EE';
 
   return (
     <View
@@ -76,7 +76,7 @@ export function BottomNav({
             style={[
               styles.tabLabel,
               { color: inactiveColor },
-              currentTab === 'home' && { color: activeColor, fontWeight: '800' },
+              currentTab === 'home' && { color: activeColor, fontWeight: '600' },
             ]}
           >
             Trang chủ
@@ -106,7 +106,7 @@ export function BottomNav({
             style={[
               styles.tabLabel,
               { color: inactiveColor },
-              currentTab === 'transactions' && { color: activeColor, fontWeight: '800' },
+              currentTab === 'transactions' && { color: activeColor, fontWeight: '600' },
             ]}
           >
             Giao dịch
@@ -152,7 +152,7 @@ export function BottomNav({
             style={[
               styles.tabLabel,
               { color: inactiveColor },
-              currentTab === 'group' && { color: activeColor, fontWeight: '800' },
+              currentTab === 'group' && { color: activeColor, fontWeight: '600' },
             ]}
           >
             Nhóm
@@ -182,7 +182,7 @@ export function BottomNav({
             style={[
               styles.tabLabel,
               { color: inactiveColor },
-              currentTab === 'profile' && { color: activeColor, fontWeight: '800' },
+              currentTab === 'profile' && { color: activeColor, fontWeight: '600' },
             ]}
           >
             Cá nhân
@@ -197,12 +197,12 @@ const styles = StyleSheet.create({
   wrapper: {
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 8,
+    borderTopColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: -3 },
+    elevation: 6,
   },
   barContainer: {
     flexDirection: 'row',
@@ -226,9 +226,9 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   tabLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#64748B',
     marginTop: 1,
   },
   centerButtonWrap: {
@@ -240,17 +240,17 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: '#00A86B',
+    backgroundColor: '#059669',
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: -22,
     borderWidth: 3.5,
     borderColor: '#FFFFFF',
-    shadowColor: '#00A86B',
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    shadowColor: '#059669',
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
   },
   scanButtonPressed: {
     transform: [{ scale: 0.94 }],

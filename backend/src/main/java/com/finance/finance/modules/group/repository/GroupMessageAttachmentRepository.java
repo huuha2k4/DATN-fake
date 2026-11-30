@@ -9,6 +9,7 @@ import java.util.UUID;
 
 @Repository
 public interface GroupMessageAttachmentRepository extends JpaRepository<GroupMessageAttachment, UUID> {
+    boolean existsByFileKey(String fileKey);
     
     List<GroupMessageAttachment> findByMessageId(UUID messageId);
     

@@ -240,7 +240,7 @@ export function SpendingAnalysisScreen({ onNotify }: Props) {
                           </span>
                         )}
                       </div>
-                      <h2 className="mt-1 text-xl font-bold tracking-tight">{persona.title}</h2>
+                      <h2 className="mt-1 text-xl font-bold tracking-normal">{persona.title}</h2>
                       <p className="mt-1 text-xs text-white/90 font-medium">{persona.tagline}</p>
                       <p className="mt-2 text-[11px] leading-5 text-white/80 max-w-2xl">{persona.description}</p>
                     </div>

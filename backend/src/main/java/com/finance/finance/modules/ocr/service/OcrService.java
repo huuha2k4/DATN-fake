@@ -71,10 +71,7 @@ public class OcrService {
     private com.finance.finance.modules.user.repository.UserRepository userRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.finance.finance.modules.notification.repository.NotificationRepository notificationRepository;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.finance.finance.modules.notification.service.NotificationService notificationService;
+    private com.finance.finance.modules.notification.engine.NotificationInbox notificationInbox;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.finance.finance.modules.admin.repository.NotificationTemplateRepository notificationTemplateRepository;
@@ -260,7 +257,7 @@ public class OcrService {
     }
 
     private void checkAndSendOcrLimitWarning(UUID userId) {
-        if (userRepository == null || notificationService == null || notificationRepository == null) {
+        if (userRepository == null || notificationInbox == null) {
             return;
         }
         try {
@@ -293,10 +290,6 @@ public class OcrService {
             if (usedCount < warnThreshold) {
                 return;
             }
-            if (notificationRepository.existsByUserIdAndActionUrlAndCreatedAtAfter(userId, "/pricing", monthStartLocal)) {
-                return;
-            }
-
             String userName = user.getFullName() != null && !user.getFullName().isBlank()
                     ? user.getFullName()
                     : (user.getUsername() != null ? user.getUsername() : "bạn");
@@ -325,23 +318,17 @@ public class OcrService {
                 } catch (IllegalArgumentException ignored) {}
             }
 
-            notificationService.createNotification(
-                    userId,
-                    com.finance.finance.common.enums.NotificationType.SYSTEM,
-                    priority,
-                    title,
-                    body,
-                    "/pricing",
-                    "Nâng cấp VIP"
-            );
+            boolean created = notificationInbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
+                    userId,com.finance.finance.common.enums.NotificationType.SYSTEM,priority,title,body,
+                    "/pricing","Nâng cấp VIP",null,"OCR_LIMIT:" + java.time.YearMonth.from(monthStartLocal)),null);
 
-            if (template != null && notificationTemplateRepository != null) {
+            if (created && template != null && notificationTemplateRepository != null) {
                 template.setTotalDispatched((template.getTotalDispatched() != null ? template.getTotalDispatched() : 0L) + 1L);
                 template.setLastDispatchedAt(java.time.Instant.now());
                 notificationTemplateRepository.save(template);
             }
         } catch (Exception ex) {
-            log.warn("Failed to evaluate OCR limit warning for user {}: {}", userId, ex.getMessage());
+            log.warn("ocr_limit_notice_failed user_id={} error_type={}",userId,ex.getClass().getSimpleName());
         }
     }
 

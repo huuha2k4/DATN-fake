@@ -1,8 +1,11 @@
 package com.finance.finance.modules.auth.service;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.admin.dto.request.AdminPaging;
 import com.finance.finance.modules.admin.service.AdminBroadcastService;
 import com.finance.finance.modules.admin.service.AdminService;
@@ -55,6 +58,7 @@ class AdminPhaseTwoIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired UserRepository users;
     @Autowired JwtTokenProvider jwt;
+    @Autowired TokenService testSessions;
     @Autowired PasswordEncoder encoder;
     @Autowired AdminService admin;
     @Autowired AdminBroadcastService broadcasts;
@@ -333,6 +337,6 @@ class AdminPhaseTwoIntegrationTest {
     }
 
     private String bearer(User user) {
-        return "Bearer " + jwt.generateAccessToken(user);
+        return "Bearer " + issue(jwt, testSessions, user);
     }
 }

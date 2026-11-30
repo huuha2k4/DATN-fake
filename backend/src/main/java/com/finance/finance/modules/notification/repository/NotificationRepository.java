@@ -31,7 +31,7 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
            "AND (:isRead IS NULL OR n.isRead = :isRead) " +
            "AND (:type IS NULL OR n.type = :type) " +
            "AND (:priority IS NULL OR n.priority = :priority) " +
-           "ORDER BY n.createdAt DESC")
+           "ORDER BY n.createdAt DESC, n.id DESC")
     Page<Notification> findByUserIdWithFilters(
             @Param("userId") UUID userId,
             @Param("isRead") Boolean isRead,
@@ -46,19 +46,40 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     @Query("SELECT COUNT(n) FROM Notification n WHERE n.userId = :userId AND n.isRead = false AND n.deletedAt IS NULL")
     long countUnreadByUserId(@Param("userId") UUID userId);
 
-    /**
-     * Count unread notifications by priority
-     */
-    @Query("SELECT COUNT(n) FROM Notification n WHERE n.userId = :userId AND n.isRead = false " +
-           "AND n.priority = :priority AND n.deletedAt IS NULL")
-    long countUnreadByUserIdAndPriority(@Param("userId") UUID userId, @Param("priority") NotificationPriority priority);
+    interface UnreadBucket {
+        NotificationType getType();
+        NotificationPriority getPriority();
+        long getTotal();
+    }
 
-    /**
-     * Count unread notifications by type
-     */
-    @Query("SELECT COUNT(n) FROM Notification n WHERE n.userId = :userId AND n.isRead = false " +
-           "AND n.type = :type AND n.deletedAt IS NULL")
-    long countUnreadByUserIdAndType(@Param("userId") UUID userId, @Param("type") NotificationType type);
+    @Query("""
+            select n.type as type, n.priority as priority, count(n) as total from Notification n
+            where n.userId=:userId and n.isRead=false and n.deletedAt is null
+            group by n.type, n.priority
+            """)
+    java.util.List<UnreadBucket> countUnreadBuckets(UUID userId);
+
+    String HISTORY = """
+            select n from Notification n where n.userId=:userId and n.deletedAt is null
+            and (:isRead is null or n.isRead=:isRead)
+            and (:type is null or n.type=:type)
+            and (:priority is null or n.priority=:priority)
+            """;
+    String HISTORY_ORDER = " order by n.createdAt desc, n.id desc";
+
+    @Query(HISTORY + HISTORY_ORDER)
+    java.util.List<Notification> historyHead(UUID userId, Boolean isRead, NotificationType type,
+                                             NotificationPriority priority, Pageable pageable);
+
+    @Query(HISTORY + " and (n.createdAt, n.id) < (:createdAt, :id)" + HISTORY_ORDER)
+    java.util.List<Notification> historyBefore(UUID userId, Boolean isRead, NotificationType type,
+                                               NotificationPriority priority, java.time.LocalDateTime createdAt,
+                                               UUID id, Pageable pageable);
+
+    @Modifying
+    @Query("UPDATE Notification n SET n.isRead = true, n.readAt = CURRENT_TIMESTAMP " +
+           "WHERE n.id = :id AND n.userId = :userId AND n.isRead = false AND n.deletedAt IS NULL")
+    int markUnreadAsRead(@Param("id") UUID id, @Param("userId") UUID userId);
 
     /**
      * Mark all unread notifications as read

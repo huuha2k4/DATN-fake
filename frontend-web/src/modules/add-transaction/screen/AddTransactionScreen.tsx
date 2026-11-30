@@ -456,7 +456,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
           <div className="mx-auto mb-4 grid size-16 place-items-center rounded-2xl bg-emerald-50 text-[#007F53] dark:bg-emerald-950/60 dark:text-emerald-400">
             <FinanceIcon name="wallet" size={32} />
           </div>
-          <h2 className="m-0 text-lg font-extrabold text-[#0F172A] dark:text-slate-100">
+          <h2 className="m-0 text-lg font-semibold text-[#0F172A] dark:text-slate-100">
             Bạn chưa có ví nào trong tài khoản
           </h2>
           <p className="mt-2 mb-6 text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
@@ -591,19 +591,19 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                     style={{
                       width: `${Math.max(1, (amount ? Number(amount).toLocaleString('vi-VN') : '0').length)}ch`,
                       fontSize: 'clamp(34px, 3.8vw, 46px)',
-                      fontWeight: 900,
+                      fontWeight: '700',
                       lineHeight: '1.1',
                       outline: 'none',
                       border: 'none',
                       boxShadow: 'none',
                       textShadow: '0 2px 4px rgba(0,0,0,0.15)',
                     }}
-                    className="bg-transparent text-center font-black text-white outline-none border-none ring-0 tracking-tight placeholder:text-white/30 drop-shadow-md"
+                    className="bg-transparent text-center font-bold text-white outline-none border-none ring-0 tracking-normal placeholder:text-white/30 drop-shadow-md"
                     autoFocus
                   />
                   <span
-                    style={{ fontSize: 'clamp(22px, 2.6vw, 30px)', fontWeight: 900, textShadow: '0 2px 4px rgba(0,0,0,0.15)' }}
-                    className="absolute left-full ml-1.5 font-black text-white select-none self-center leading-none"
+                    style={{ fontSize: 'clamp(22px, 2.6vw, 30px)', fontWeight: '700', textShadow: '0 2px 4px rgba(0,0,0,0.15)' }}
+                    className="absolute left-full ml-1.5 font-bold text-white select-none self-center leading-none"
                   >
                     ₫
                   </span>
@@ -617,7 +617,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                     key={preset.value}
                     type="button"
                     onClick={() => setAmount(String((Number(amount) || 0) + preset.value))}
-                    className={`rounded-full bg-white px-3.5 py-1 text-xs font-black shadow-md hover:scale-105 active:scale-95 transition cursor-pointer ${
+                    className={`rounded-full bg-white px-3.5 py-1 text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition cursor-pointer ${
                       type === 'EXPENSE'
                         ? 'text-rose-600 hover:bg-rose-50'
                         : type === 'INCOME'
@@ -1116,7 +1116,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#0F172A] dark:text-slate-100">Số dư còn lại dự kiến:</span>
-                <span className={`text-base font-black ${projectedBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[#007F53] dark:text-emerald-400'}`}>
+                <span className={`text-base font-bold ${projectedBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[#007F53] dark:text-emerald-400'}`}>
                   {formatAmount(Math.max(0, projectedBalance))} ₫
                 </span>
               </div>

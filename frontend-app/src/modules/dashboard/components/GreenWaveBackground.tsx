@@ -242,7 +242,7 @@ function GreenWaveBackgroundComponent({
     );
   }
 
-  // Header Light Wave
+  // Header Light Wave: Nền trắng pha xanh mint rất nhẹ + họa tiết mint dịu ở góc trên bên phải
   return (
     <View
       style={[
@@ -252,24 +252,14 @@ function GreenWaveBackgroundComponent({
       ]}
       pointerEvents="none"
     >
-      {/* 1. Lớp nền cơ sở: Xanh đậm ở trên, chuyển dần sang xanh tươi rồi tan mờ hoàn toàn sang trắng ở dưới */}
       <LinearGradient
-        colors={[
-          '#00523D',
-          '#00774F',
-          '#009E60',
-          '#5FD393',
-          '#CCF3DC',
-          '#EAF9F0',
-          '#F4F8F5',
-        ]}
-        locations={[0, 0.24, 0.44, 0.64, 0.8, 0.91, 1]}
-        start={{ x: 0.2, y: 0 }}
-        end={{ x: 0.65, y: 1 }}
+        colors={['#EAF7F1', '#F2FAF6', '#F4F8F6']}
+        locations={[0, 0.55, 1]}
+        start={{ x: 0.9, y: 0 }}
+        end={{ x: 0.2, y: 1 }}
         style={{ width, height }}
       />
 
-      {/* 2. Các lớp sóng SVG uốn lượn chuẩn theo ảnh tham chiếu */}
       <Svg
         width={width}
         height={height}
@@ -278,69 +268,34 @@ function GreenWaveBackgroundComponent({
         style={styles.svgOverlay}
       >
         <Defs>
-          {/* Mảng xanh đậm góc trái trên (nơi có giờ 09:53, Avatar và Chào buổi sáng) */}
-          <SvgLinearGradient id="hdrTopLeftDeep" x1="0" y1="0" x2="0.9" y2="1">
-            <Stop offset="0" stopColor="#004D3B" stopOpacity="0.98" />
-            <Stop offset="0.65" stopColor="#006646" stopOpacity="0.94" />
-            <Stop offset="1" stopColor="#007F53" stopOpacity="0.85" />
+          <SvgLinearGradient id="hdrSoftTopRight" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor="#A7F3D0" stopOpacity="0.48" />
+            <Stop offset="1" stopColor="#34D399" stopOpacity="0.22" />
           </SvgLinearGradient>
-
-          {/* Sóng trung gian xanh lá đậm vừa chạy chéo qua chữ Nguyễn Hữu Hà */}
-          <SvgLinearGradient id="hdrDiagonalRibbon" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor="#008E58" stopOpacity="0.85" />
-            <Stop offset="0.6" stopColor="#00A663" stopOpacity="0.72" />
-            <Stop offset="1" stopColor="#26C478" stopOpacity="0.45" />
-          </SvgLinearGradient>
-
-          {/* Đồi sóng xanh lá tươi (#2CD47D -> #6CEB96) nổi lên bên phải dưới nút Cài đặt */}
-          <SvgLinearGradient id="hdrRightBrightHill" x1="0.2" y1="0" x2="0.8" y2="1">
-            <Stop offset="0" stopColor="#35D882" stopOpacity="0.88" />
-            <Stop offset="0.55" stopColor="#16B869" stopOpacity="0.72" />
-            <Stop offset="1" stopColor="#8EF0B2" stopOpacity="0.2" />
-          </SvgLinearGradient>
-
-          {/* Vầng sáng xanh lục nhạt góc phải trên (chỗ biểu tượng sóng/wifi/pin) */}
-          <SvgLinearGradient id="hdrTopRightGlow" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor="#00995C" stopOpacity="0.6" />
-            <Stop offset="1" stopColor="#2AD17B" stopOpacity="0.82" />
+          <SvgLinearGradient id="hdrSoftTopRightInner" x1="0.2" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor="#6EE7B7" stopOpacity="0.32" />
+            <Stop offset="1" stopColor="#D1FAE5" stopOpacity="0.12" />
           </SvgLinearGradient>
         </Defs>
 
-        {/* Góc phải trên xanh tươi sáng (khu vực cột sóng + pin) */}
+        {/* Họa tiết sóng xanh mint nhẹ ở góc trên bên phải */}
         <Path
-          d="M 235,0 L 400,0 L 400,195 C 330,175 270,130 235,0 Z"
-          fill="url(#hdrTopRightGlow)"
+          d="M 190,0 L 400,0 L 400,235 C 332,208 268,148 228,88 C 208,56 198,24 190,0 Z"
+          fill="url(#hdrSoftTopRight)"
         />
-
-        {/* Dải sóng trung gian uốn chéo mềm mại từ góc phải trên (x=295,y=0) xuống mép trái (x=0,y=236) */}
         <Path
-          d="M 0,0 L 295,0 C 265,92 205,168 105,204 C 55,222 20,232 0,236 Z"
-          fill="url(#hdrDiagonalRibbon)"
-        />
-
-        {/* Vòm xanh đậm chủ đạo góc trái trên ôm trọn Avatar & lời chào */}
-        <Path
-          d="M 0,0 L 252,0 C 228,74 176,136 86,168 C 44,183 16,192 0,196 Z"
-          fill="url(#hdrTopLeftDeep)"
-        />
-
-        {/* Đồi sóng xanh lá tươi cong vòm lên ở bên phải (ngay dưới nút Cài đặt) và thoải dần sang trái */}
-        <Path
-          d="M 168,225 C 218,148 316,134 400,184 L 400,335 L 70,335 C 110,295 140,262 168,225 Z"
-          fill="url(#hdrRightBrightHill)"
+          d="M 248,0 L 400,0 L 400,175 C 350,152 302,102 272,54 C 260,34 252,16 248,0 Z"
+          fill="url(#hdrSoftTopRightInner)"
         />
       </Svg>
 
-      {/* 3. Lớp phủ Gradient tan mờ dần từ trong suốt sang màu nền trang chủ */}
       <LinearGradient
         colors={[
-          'rgba(244, 248, 245, 0)',
-          'rgba(244, 248, 245, 0.06)',
-          'rgba(244, 248, 245, 0.42)',
-          'rgba(244, 248, 245, 0.85)',
-          '#F4F8F5',
+          'rgba(244, 248, 246, 0)',
+          'rgba(244, 248, 246, 0.45)',
+          '#F4F8F6',
         ]}
-        locations={[0, 0.45, 0.68, 0.86, 1]}
+        locations={[0, 0.72, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={styles.bottomFadeOverlay}

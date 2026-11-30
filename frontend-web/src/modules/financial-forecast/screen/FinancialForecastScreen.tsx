@@ -127,7 +127,7 @@ export function FinancialForecastScreen({ onNotify }: Props) {
               <FinanceIcon name="wallet" size={17} />
             </span>
           </div>
-          <strong className="mt-2 text-[28px] font-bold tracking-tight text-[#1e293b] dark:text-white">
+          <strong className="mt-2 text-[28px] font-bold tracking-normal text-[#1e293b] dark:text-white">
             {formatVND(currentBal)}
           </strong>
           <span className="text-[11px] text-[#64748b] dark:text-[#94A3B8]">Tổng hợp từ tất cả ví cá nhân</span>
@@ -140,7 +140,7 @@ export function FinancialForecastScreen({ onNotify }: Props) {
               <FinanceIcon name="spark" size={17} />
             </span>
           </div>
-          <strong className="mt-2 text-[28px] font-bold tracking-tight text-[#007F53] dark:text-[#34d399]">
+          <strong className="mt-2 text-[28px] font-bold tracking-normal text-[#007F53] dark:text-[#34d399]">
             {formatVND(projectedBal)}
           </strong>
           <span className="text-[11px] text-[#64748b] dark:text-[#94A3B8]">
@@ -157,7 +157,7 @@ export function FinancialForecastScreen({ onNotify }: Props) {
               <FinanceIcon name="trend" size={17} />
             </span>
           </div>
-          <strong className={`mt-2 text-[28px] font-bold tracking-tight ${netDiff >= 0 ? 'text-[#007F53] dark:text-[#34d399]' : 'text-[#e11d48]'}`}>
+          <strong className={`mt-2 text-[28px] font-bold tracking-normal ${netDiff >= 0 ? 'text-[#007F53] dark:text-[#34d399]' : 'text-[#e11d48]'}`}>
             {netDiff >= 0 ? `+${formatVND(netDiff)}` : `-${formatVND(Math.abs(netDiff))}`}
           </strong>
           <span className="text-[11px] text-[#64748b] dark:text-[#94A3B8]">
@@ -368,7 +368,7 @@ export function FinancialForecastScreen({ onNotify }: Props) {
                       <span className="size-1.5 rounded-full bg-[#38bdf8] animate-pulse" />
                       <span>{hoveredPoint.date}</span>
                     </div>
-                    <div className="mt-1 text-sm font-extrabold tracking-tight text-white flex items-baseline gap-1">
+                    <div className="mt-1 text-sm font-semibold tracking-normal text-white flex items-baseline gap-1">
                       <span>{formatVND(hoveredPoint.val)}</span>
                     </div>
                   </div>

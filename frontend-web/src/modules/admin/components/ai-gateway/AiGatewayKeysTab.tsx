@@ -58,7 +58,7 @@ export function AiGatewayKeysTab({
         await aiGatewayApi.toggleKeyStatus(entry.credential.id, configVersion, nextEnabled, token);
         onNotify(`${nextEnabled ? 'Đã bật' : 'Đã tắt'} API Key ${entry.credential.id}.`);
         onReload();
-      } catch (err: any) {
+      } catch (err: unknown) {
         onNotify(gatewayErrorMessage(err, 'Không thể cập nhật trạng thái API Key.'));
       } finally {
         setBusyAlias(null);
@@ -75,12 +75,11 @@ export function AiGatewayKeysTab({
         const res = await aiGatewayApi.probeKey(alias, token);
         const ok = res?.ok !== false && !res?.errorCode;
         setProbeResult(
-          `Kiểm tra ${alias}: ${ok ? 'Kết nối thành công' : `Lỗi (${res?.category || res?.errorCode || 'FAILED'})`}${
-            res?.latencyMs ? ` · ${Math.round(res.latencyMs)} ms` : ''
+          `Kiểm tra ${alias}: ${ok ? 'Kết nối thành công' : `Lỗi (${res?.category || res?.errorCode || 'FAILED'})`}${res?.latencyMs ? ` · ${Math.round(res.latencyMs)} ms` : ''
           }`,
         );
         onReload();
-      } catch (err: any) {
+      } catch (err: unknown) {
         setProbeResult(`Kiểm tra ${alias} thất bại: ${gatewayErrorMessage(err)}`);
       } finally {
         setBusyAlias(null);
@@ -95,10 +94,13 @@ export function AiGatewayKeysTab({
       try {
         setProbingAll(true);
         const res = await aiGatewayApi.probeAllKeys(token);
-        const okCount = (res || []).filter((r: any) => r?.result?.ok !== false && !r?.errorCode && r?.status !== 'SKIPPED').length;
+        const okCount = (res || []).filter(
+          (r: { result?: { ok?: boolean }; errorCode?: string; status?: string }) =>
+            r?.result?.ok !== false && !r?.errorCode && r?.status !== 'SKIPPED',
+        ).length;
         setProbeResult(`Đã kiểm tra ${res?.length ?? 0} key: ${okCount} kết nối thành công.`);
         onReload();
-      } catch (err: any) {
+      } catch (err: unknown) {
         setProbeResult(`Kiểm tra hàng loạt thất bại: ${gatewayErrorMessage(err)}`);
       } finally {
         setProbingAll(false);
@@ -123,7 +125,7 @@ export function AiGatewayKeysTab({
         onNotify(`Đã cập nhật cấu hình phân phối tải cho ${editing.credential.id}.`);
         setEditing(null);
         onReload();
-      } catch (err: any) {
+      } catch (err: unknown) {
         onNotify(gatewayErrorMessage(err, 'Không thể lưu cấu hình API Key.'));
       } finally {
         setSaving(false);
@@ -161,120 +163,119 @@ export function AiGatewayKeysTab({
           </div>
 
           <div className="overflow-x-auto">
-          <table className="admin-table w-full text-left text-xs [&_th]:!px-2 [&_td]:!px-2">
-            <thead>
-              <tr>
-                <th className="whitespace-nowrap">Tên / Nhãn</th>
-                <th className="whitespace-nowrap">Provider</th>
-                <th className="whitespace-nowrap">Project</th>
-                <th className="whitespace-nowrap">Model</th>
-                <th className="whitespace-nowrap">Phân bổ tải</th>
-                <th className="whitespace-nowrap text-right">Lượt gọi</th>
-                <th className="whitespace-nowrap text-right">Độ trễ TB</th>
-                <th className="whitespace-nowrap">Trạng thái</th>
-                <th className="whitespace-nowrap text-right">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keys.length === 0 ? (
+            <table className="admin-table w-full text-left text-xs [&_th]:!px-2 [&_td]:!px-2">
+              <thead>
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-[var(--admin-ink-muted)]">
-                    Chưa có API Key nào từ AI Gateway
-                  </td>
+                  <th className="whitespace-nowrap">Tên / Nhãn</th>
+                  <th className="whitespace-nowrap">Provider</th>
+                  <th className="whitespace-nowrap">Project</th>
+                  <th className="whitespace-nowrap">Model</th>
+                  <th className="whitespace-nowrap">Phân bổ tải</th>
+                  <th className="whitespace-nowrap text-right">Lượt gọi</th>
+                  <th className="whitespace-nowrap text-right">Độ trễ TB</th>
+                  <th className="whitespace-nowrap">Trạng thái</th>
+                  <th className="whitespace-nowrap text-right">Thao tác</th>
                 </tr>
-              ) : (
-                keys.map((entry) => {
-                  const c = entry.credential;
-                  const m = entry.metrics;
-                  const badge = keyStatusBadge(c.enabled === false ? 'DISABLED' : c.runtimeStatus);
-                  const w = Number(c.weight ?? 100);
-                  const sharePct = c.enabled === false ? 0 : (w * 100) / totalWeight;
-                  const isBusy = busyAlias === c.id;
+              </thead>
+              <tbody>
+                {keys.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-[var(--admin-ink-muted)]">
+                      Chưa có API Key nào từ AI Gateway
+                    </td>
+                  </tr>
+                ) : (
+                  keys.map((entry) => {
+                    const c = entry.credential;
+                    const m = entry.metrics;
+                    const badge = keyStatusBadge(c.enabled === false ? 'DISABLED' : c.runtimeStatus);
+                    const w = Number(c.weight ?? 100);
+                    const sharePct = c.enabled === false ? 0 : (w * 100) / totalWeight;
+                    const isBusy = busyAlias === c.id;
 
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <div className="font-semibold text-[var(--admin-ink)]">{c.id}</div>
-                        {c.label && c.label !== c.id && (
-                          <div className="text-[11px] text-[var(--admin-ink-muted)]">{c.label}</div>
-                        )}
-                      </td>
-                      <td>
-                        <AdminBadge tone="slate" dot={false}>{c.provider || 'GEMINI'}</AdminBadge>
-                      </td>
-                      <td className="text-[var(--admin-ink-secondary)]">{c.quotaGroup || '—'}</td>
-                      <td className="font-mono text-[11px] text-[var(--admin-ink-secondary)] whitespace-nowrap">
-                        {c.model ? (
-                          <div>{c.model}</div>
-                        ) : Array.isArray(c.models) && c.models.length > 0 ? (
-                          <div className="flex flex-col gap-0.5">
-                            {c.models.map((mName) => (
-                              <span key={mName}>{mName}</span>
-                            ))}
+                    return (
+                      <tr key={c.id}>
+                        <td>
+                          <div className="font-semibold text-[var(--admin-ink)]">{c.id}</div>
+                          {c.label && c.label !== c.id && (
+                            <div className="text-[11px] text-[var(--admin-ink-muted)]">{c.label}</div>
+                          )}
+                        </td>
+                        <td>
+                          <AdminBadge tone="slate" dot={false}>{c.provider || 'GEMINI'}</AdminBadge>
+                        </td>
+                        <td className="text-[var(--admin-ink-secondary)]">{c.quotaGroup || '—'}</td>
+                        <td className="font-mono text-[11px] text-[var(--admin-ink-secondary)] whitespace-nowrap">
+                          {c.model ? (
+                            <div>{c.model}</div>
+                          ) : Array.isArray(c.models) && c.models.length > 0 ? (
+                            <div className="flex flex-col gap-0.5">
+                              {c.models.map((mName) => (
+                                <span key={mName}>{mName}</span>
+                              ))}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="min-w-[105px]">
+                          <div className="flex items-center gap-2">
+                            <span className="w-11 tabular-nums font-semibold">{sharePct.toFixed(1)}%</span>
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--admin-surface-subtle)]">
+                              <div className="h-full rounded-full bg-[#007f53]" style={{ width: `${Math.min(100, sharePct)}%` }} />
+                            </div>
                           </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="min-w-[105px]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-11 tabular-nums font-semibold">{sharePct.toFixed(1)}%</span>
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--admin-surface-subtle)]">
-                            <div className="h-full rounded-full bg-[#007f53]" style={{ width: `${Math.min(100, sharePct)}%` }} />
-                          </div>
-                        </div>
-                        <div className="text-[10.5px] text-[var(--admin-ink-muted)]">Trọng số: {w}</div>
-                      </td>
-                      <td className="text-right tabular-nums">{formatNum(m?.provider_attempts ?? 0)}</td>
-                      <td className="text-right tabular-nums">{formatMs(m?.average_provider_ms)}</td>
-                      <td className="whitespace-nowrap">
-                        <AdminBadge tone={badge.tone}>{badge.label}</AdminBadge>
-                        {c.cooldownRemainingSeconds ? (
-                          <div className="mt-0.5 text-[10.5px] text-amber-600">
-                            Cooldown: {Math.ceil(c.cooldownRemainingSeconds)}s
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                          <button
-                            type="button"
-                            className="admin-btn-secondary px-2 py-1 text-[11px] whitespace-nowrap shrink-0"
-                            disabled={isBusy}
-                            onClick={() => handleProbe(c.id)}
-                            title="Kiểm tra kết nối"
-                          >
-                            Kiểm tra
-                          </button>
-                          <button
-                            type="button"
-                            className="admin-btn-secondary px-2 py-1 text-[11px] whitespace-nowrap shrink-0"
-                            disabled={isBusy}
-                            onClick={() => openEdit(entry)}
-                            title="Sửa trọng số & nhãn"
-                          >
-                            Sửa
-                          </button>
-                          <button
-                            type="button"
-                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap shrink-0 ${
-                              c.enabled === false
+                          <div className="text-[10.5px] text-[var(--admin-ink-muted)]">Trọng số: {w}</div>
+                        </td>
+                        <td className="text-right tabular-nums">{formatNum(m?.provider_attempts ?? 0)}</td>
+                        <td className="text-right tabular-nums">{formatMs(m?.average_provider_ms)}</td>
+                        <td className="whitespace-nowrap">
+                          <AdminBadge tone={badge.tone}>{badge.label}</AdminBadge>
+                          {c.cooldownRemainingSeconds ? (
+                            <div className="mt-0.5 text-[10.5px] text-amber-600">
+                              Cooldown: {Math.ceil(c.cooldownRemainingSeconds)}s
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              className="admin-btn-secondary px-2 py-1 text-[11px] whitespace-nowrap shrink-0"
+                              disabled={isBusy}
+                              onClick={() => handleProbe(c.id)}
+                              title="Kiểm tra kết nối"
+                            >
+                              Kiểm tra
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-btn-secondary px-2 py-1 text-[11px] whitespace-nowrap shrink-0"
+                              disabled={isBusy}
+                              onClick={() => openEdit(entry)}
+                              title="Sửa trọng số & nhãn"
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap shrink-0 ${c.enabled === false
                                 ? 'border-emerald-500/40 text-[#007f53] hover:bg-emerald-500/10'
                                 : 'border-rose-500/40 text-rose-600 hover:bg-rose-500/10'
-                            }`}
-                            disabled={isBusy}
-                            onClick={() => handleToggle(entry)}
-                          >
-                            {c.enabled === false ? 'Bật' : 'Tắt'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                                }`}
+                              disabled={isBusy}
+                              onClick={() => handleToggle(entry)}
+                            >
+                              {c.enabled === false ? 'Bật' : 'Tắt'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       </AdminSurface>

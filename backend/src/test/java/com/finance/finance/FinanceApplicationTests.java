@@ -1,7 +1,10 @@
 package com.finance.finance;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.audit.context.RequestContextFilter;
 import com.finance.finance.modules.finai.client.FinAiAgentClient;
 import com.finance.finance.modules.finai.dto.FinAiClarification;
@@ -37,6 +40,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
     @Autowired WebApplicationContext web;
     @Autowired UserRepository users;
     @Autowired JwtTokenProvider tokens;
+    @Autowired TokenService testSessions;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired RequestContextFilter requestContext;
@@ -60,7 +64,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         when(agent.chat(any(), anyString(), anyString(), anyList(), any())).thenReturn(reply);
 
         var mvc = MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build();
-        String authorization = "Bearer " + tokens.generateAccessToken(user);
+        String authorization = "Bearer " + issue(tokens, testSessions, user);
         String key = UUID.randomUUID().toString();
         var first = mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).header("Idempotency-Key", key)
@@ -111,7 +115,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         when(agent.chat(any(), eq("Ví thử nghiệm"), anyString(), anyList(), any(), any(), eq("wallet-test"))).thenReturn(done);
 
         var mvc = MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build();
-        String authorization = "Bearer " + tokens.generateAccessToken(owner);
+        String authorization = "Bearer " + issue(tokens, testSessions, owner);
         var first = mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content("{\"message\":\"Ghi giao dịch 50k ăn trưa\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.type").value("CLARIFICATION"))
@@ -159,7 +163,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
                         .header("Authorization", authorization).content(invalid))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("AI_DRAFT_STALE"));
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", "Bearer " + tokens.generateAccessToken(other)).content(selection))
+                        .header("Authorization", "Bearer " + issue(tokens, testSessions, other)).content(selection))
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content(selection))
@@ -199,7 +203,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
                     return proposalReply;
                 });
         var mvc = MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build();
-        String authorization = "Bearer " + tokens.generateAccessToken(owner);
+        String authorization = "Bearer " + issue(tokens, testSessions, owner);
         var initial = mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content("{\"message\":\"Create goal\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse();

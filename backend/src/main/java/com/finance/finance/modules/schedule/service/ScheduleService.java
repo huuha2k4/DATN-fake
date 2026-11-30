@@ -35,6 +35,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -54,6 +56,7 @@ import java.util.stream.Collectors;
 public class ScheduleService {
 
     private final ScheduleRepository scheduleRepository;
+    private final PlatformTransactionManager transactionManager;
     private final ScheduleOccurrenceRepository occurrenceRepository;
     private final RecurrenceService recurrenceService;
     private final UserRepository userRepository;
@@ -62,6 +65,8 @@ public class ScheduleService {
     private final TransactionRepository transactionRepository;
     private final TransactionService transactionService;
     private final com.finance.finance.modules.notification.service.NotificationService notificationService;
+    private final com.finance.finance.modules.notification.repository.UserNotificationSettingRepository notificationSettings;
+    private final com.finance.finance.modules.notification.engine.NotificationInbox notificationInbox;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SystemAuditService systemAuditService;
@@ -208,8 +213,7 @@ public class ScheduleService {
      */
     @Transactional
     public ScheduleResponse updateSchedule(Long scheduleId, UpdateScheduleRequest request, UUID userId) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         log.info("Updating schedule: {}", scheduleId);
 
@@ -298,8 +302,7 @@ public class ScheduleService {
      */
     @Transactional
     public void deleteSchedule(Long scheduleId, UUID userId) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         log.info("Deleting schedule: {}", scheduleId);
         schedule.softDelete();
@@ -311,8 +314,7 @@ public class ScheduleService {
      */
     @Transactional
     public ScheduleResponse pauseSchedule(Long scheduleId, PauseScheduleRequest request, UUID userId) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         if (schedule.isPaused()) {
             throw new IllegalStateException("Schedule is already paused");
@@ -330,8 +332,7 @@ public class ScheduleService {
      */
     @Transactional
     public ScheduleResponse resumeSchedule(Long scheduleId, UUID userId) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         if (!schedule.isPaused()) {
             throw new IllegalStateException("Schedule is not paused");
@@ -411,8 +412,7 @@ public class ScheduleService {
             SkipOccurrenceRequest request,
             UUID userId
     ) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         ScheduleOccurrence occurrence = occurrenceRepository.findByIdAndScheduleIdAndUserId(occurrenceId, scheduleId, userId)
                 .orElseThrow(() -> new OccurrenceNotFoundException(occurrenceId));
@@ -459,11 +459,17 @@ public class ScheduleService {
             ExecuteOccurrenceRequest request,
             UUID userId
     ) {
-        Schedule schedule = scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+        Schedule schedule = lockOwnedSchedule(scheduleId, userId);
 
         ScheduleOccurrence occurrence = occurrenceRepository.findByIdAndScheduleIdAndUserId(occurrenceId, scheduleId, userId)
                 .orElseThrow(() -> new OccurrenceNotFoundException(occurrenceId));
+
+        if (occurrence.getStatus() == OccurrenceStatus.EXECUTED && occurrence.getTransactionId() != null) {
+            return executedResponse(schedule, occurrence);
+        }
+        if (schedule.getStatus() != ScheduleStatus.ACTIVE) {
+            throw new IllegalStateException("Can only execute an active schedule");
+        }
 
         if (!occurrence.isPending()) {
             throw new IllegalStateException("Can only execute pending occurrences");
@@ -512,112 +518,154 @@ public class ScheduleService {
             log.error("Failed to send schedule executed notification", ex);
         }
 
+        return executedResponse(schedule, occurrence);
+    }
+
+    private OccurrenceResponse executedResponse(Schedule schedule, ScheduleOccurrence occurrence) {
         return OccurrenceResponse.builder()
                 .occurrenceId(occurrence.getId())
                 .status(occurrence.getStatus().name())
-                .transactionId(transactionId)
+                .transactionId(occurrence.getTransactionId())
                 .executedAt(occurrence.getExecutedAt())
-                .nextOccurrence(nextOccurrence)
+                .nextOccurrence(schedule.getNextOccurrenceDate())
                 .build();
     }
 
-    /**
-     * Runs from the background scheduler. Due schedules are materialised as
-     * occurrences first, so a restart cannot create the same transaction twice.
-     */
-    @Transactional
-    public void processDueSchedules(LocalDate today) {
-        List<Schedule> schedules = scheduleRepository.findSchedulesDueOnOrBefore(
-                ScheduleStatus.ACTIVE, today);
-        for (Schedule schedule : schedules) {
-            LocalDate dueDate = schedule.getNextOccurrenceDate();
-            ScheduleOccurrence occurrence = ensurePendingOccurrence(schedule, dueDate);
-            if (!schedule.isTransaction() || !Boolean.TRUE.equals(schedule.getAutoExecute())) {
-                continue;
-            }
+    private Schedule lockOwnedSchedule(Long scheduleId, UUID userId) {
+        return scheduleRepository.findOwnedRecordForUpdate(scheduleId, userId)
+                .orElseThrow(() -> new ScheduleNotFoundException(scheduleId));
+    }
 
+    private org.springframework.transaction.support.TransactionTemplate jobTransaction() {
+        var template = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
+    }
+
+    public void processDueSchedules(LocalDate today) {
+        var tx = jobTransaction();
+        for (Long id : scheduleRepository.findScheduleIdsDueOnOrBefore(ScheduleStatus.ACTIVE, today)) {
+            LocalDate[] attemptedDate = new LocalDate[1];
             try {
-                java.util.UUID transactionId = createTransactionFromTemplate(
-                        schedule, dueDate, schedule.getUser().getId());
-                occurrence.markAsExecuted(transactionId, dueDate);
-                occurrenceRepository.save(occurrence);
-                schedule.incrementExecuted();
-                LocalDate nextDate = recurrenceService.calculateNextOccurrence(
-                        schedule.getRecurrenceRule(), dueDate, schedule.getStartDate());
-                schedule.setNextOccurrenceDate(nextDate);
-                scheduleRepository.save(schedule);
-                ensurePendingOccurrence(schedule, nextDate);
-                if (systemAuditService != null) {
-                    UUID idempotentEventId = UUID.nameUUIDFromBytes(
-                            ("schedule_exec:" + schedule.getId() + ":" + dueDate).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    systemAuditService.record(AuditEventRequest.builder()
-                            .eventId(idempotentEventId)
-                            .eventType(AuditEventType.RECURRING_TRANSACTION_EXECUTED)
-                            .actorType(AuditActorType.SYSTEM)
-                            .subjectUserId(schedule.getUser().getId())
-                            .source(AuditSource.SYSTEM_JOB)
-                            .correlationId("sched-" + schedule.getId() + "-" + dueDate)
-                            .resourceType("TRANSACTION")
-                            .resourceId(transactionId)
-                            .build());
+                tx.executeWithoutResult(status -> {
+                    var schedule = scheduleRepository.findActiveRecordForUpdate(id).orElse(null);
+                    if (schedule == null || schedule.getStatus() != ScheduleStatus.ACTIVE
+                            || schedule.getNextOccurrenceDate() == null || schedule.getNextOccurrenceDate().isAfter(today)) {
+                        return;
+                    }
+                    LocalDate dueDate = schedule.getNextOccurrenceDate();
+                    var occurrence = ensurePendingOccurrence(schedule, dueDate);
+                    if (!schedule.isTransaction() || !Boolean.TRUE.equals(schedule.getAutoExecute())
+                            || occurrence.getTransactionId() != null
+                            || (!occurrence.isPending() && occurrence.getStatus() != OccurrenceStatus.FAILED)) {
+                        return;
+                    }
+                    attemptedDate[0] = dueDate;
+                    executeDueOccurrence(schedule, occurrence, dueDate);
+                });
+            } catch (RuntimeException ex) {
+                log.error("Automatic execution rolled back for schedule {}", id, ex);
+                if (attemptedDate[0] != null) {
+                    try {
+                        tx.executeWithoutResult(status -> recordAutomaticFailure(id, attemptedDate[0]));
+                    } catch (RuntimeException recordingError) {
+                        log.error("Could not record automatic schedule failure for {}", id, recordingError);
+                    }
                 }
-                sendNotification(schedule, "Lịch tài chính: " + schedule.getName(),
-                        "Giao dịch định kỳ đã được thực hiện thành công.");
-            } catch (Exception ex) {
-                log.error("Automatic execution failed for schedule {}", schedule.getId(), ex);
-                occurrence.markAsFailed(ex.getMessage());
-                occurrenceRepository.save(occurrence);
-                schedule.incrementFailed();
-                scheduleRepository.save(schedule);
-                if (systemAuditService != null) {
-                    systemAuditService.record(AuditEventRequest.builder()
-                            .eventType(AuditEventType.RECURRING_TRANSACTION_FAILED)
-                            .outcome(AuditOutcome.FAILURE)
-                            .severity(AuditSeverity.WARNING)
-                            .actorType(AuditActorType.SYSTEM)
-                            .subjectUserId(schedule.getUser().getId())
-                            .source(AuditSource.SYSTEM_JOB)
-                            .correlationId("sched-" + schedule.getId() + "-" + dueDate)
-                            .reasonCode("RECURRING_EXECUTION_FAILED")
-                            .policyOverride(AuditFailurePolicy.MANDATORY_REQUIRES_NEW)
-                            .build());
-                }
-                sendNotification(schedule, "Không thể thực hiện lịch: " + schedule.getName(),
-                        "Vui lòng kiểm tra tài khoản và thông tin giao dịch rồi thử lại.");
             }
         }
     }
 
-    /** Send each configured upcoming reminder at most once per occurrence. */
-    @Transactional
-    public void sendUpcomingScheduleNotifications(LocalDate today) {
-        List<Schedule> schedules = scheduleRepository.findSchedulesForNotification(
-                ScheduleStatus.ACTIVE, today, today.plusDays(7));
-        for (Schedule schedule : schedules) {
-            int minutesBefore = schedule.getNotificationTimeBeforeMinutes() == null
-                    ? 1440 : schedule.getNotificationTimeBeforeMinutes();
-            long daysBefore = Math.max(1, (minutesBefore + 1439L) / 1440L);
-            long daysUntil = java.time.temporal.ChronoUnit.DAYS.between(
-                    today, schedule.getNextOccurrenceDate());
-            if (daysUntil > daysBefore) {
-                continue;
-            }
-
-            ScheduleOccurrence occurrence = ensurePendingOccurrence(
-                    schedule, schedule.getNextOccurrenceDate());
-            if (occurrence.getNotificationSentAt() != null) {
-                continue;
-            }
-            sendNotification(schedule, "Sắp đến hạn: " + schedule.getName(),
-                    schedule.isReminder() && schedule.getReminderMessage() != null
-                            ? schedule.getReminderMessage()
-                            : "Lịch tài chính sẽ đến hạn vào " + schedule.getNextOccurrenceDate() + ".");
-            occurrence.setNotificationSentAt(LocalDateTime.now());
-            occurrenceRepository.save(occurrence);
+    private void executeDueOccurrence(Schedule schedule, ScheduleOccurrence occurrence, LocalDate dueDate) {
+        UUID transactionId = createTransactionFromTemplate(schedule, dueDate, schedule.getUser().getId());
+        occurrence.markAsExecuted(transactionId, dueDate);
+        occurrenceRepository.save(occurrence);
+        schedule.incrementExecuted();
+        LocalDate nextDate = recurrenceService.calculateNextOccurrence(
+                schedule.getRecurrenceRule(), dueDate, schedule.getStartDate());
+        schedule.setNextOccurrenceDate(nextDate);
+        scheduleRepository.save(schedule);
+        ensurePendingOccurrence(schedule, nextDate);
+        if (systemAuditService != null) {
+            UUID eventId = UUID.nameUUIDFromBytes(
+                    ("schedule_exec:" + schedule.getId() + ":" + dueDate).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            systemAuditService.record(AuditEventRequest.builder()
+                    .eventId(eventId).eventType(AuditEventType.RECURRING_TRANSACTION_EXECUTED)
+                    .actorType(AuditActorType.SYSTEM).subjectUserId(schedule.getUser().getId())
+                    .source(AuditSource.SYSTEM_JOB).correlationId("sched-" + schedule.getId() + "-" + dueDate)
+                    .resourceType("TRANSACTION").resourceId(transactionId).build());
         }
+        sendNotification(schedule, "Lịch tài chính: " + schedule.getName(),
+                "Giao dịch định kỳ đã được thực hiện thành công.");
+    }
+
+    private void recordAutomaticFailure(Long id, LocalDate date) {
+        var schedule = scheduleRepository.findActiveRecordForUpdate(id).orElse(null);
+        if (schedule == null || schedule.getStatus() != ScheduleStatus.ACTIVE
+                || !date.equals(schedule.getNextOccurrenceDate())) return;
+        var occurrence = ensurePendingOccurrence(schedule, date);
+        if (occurrence.getTransactionId() != null
+                || (!occurrence.isPending() && occurrence.getStatus() != OccurrenceStatus.FAILED)) return;
+
+        boolean firstFailure = occurrence.isPending();
+        occurrence.markAsFailed("Automatic execution failed");
+        occurrenceRepository.save(occurrence);
+        if (firstFailure) {
+            schedule.incrementFailed();
+            scheduleRepository.save(schedule);
+            sendNotification(schedule, "Không thể thực hiện lịch: " + schedule.getName(),
+                    "Vui lòng kiểm tra tài khoản và thông tin giao dịch rồi thử lại.");
+        }
+        if (systemAuditService != null) {
+            systemAuditService.record(AuditEventRequest.builder()
+                    .eventType(AuditEventType.RECURRING_TRANSACTION_FAILED)
+                    .outcome(AuditOutcome.FAILURE).severity(AuditSeverity.WARNING)
+                    .actorType(AuditActorType.SYSTEM).subjectUserId(schedule.getUser().getId())
+                    .source(AuditSource.SYSTEM_JOB).correlationId("sched-" + id + "-" + date)
+                    .reasonCode("RECURRING_EXECUTION_FAILED")
+                    .policyOverride(AuditFailurePolicy.MANDATORY_REQUIRES_NEW).build());
+        }
+    }
+
+    public void sendUpcomingScheduleNotifications(LocalDate today) {
+        var tx = jobTransaction();
+        for (Long id : scheduleRepository.findScheduleIdsForNotification(ScheduleStatus.ACTIVE, today, today.plusDays(7))) {
+            try {
+                tx.executeWithoutResult(status -> sendUpcomingReminder(id, today));
+            } catch (RuntimeException ex) {
+                log.error("Failed to save reminder for schedule {}", id, ex);
+            }
+        }
+    }
+
+    private void sendUpcomingReminder(Long id, LocalDate today) {
+        var schedule = scheduleRepository.findActiveRecordForUpdate(id).orElse(null);
+        if (schedule == null || schedule.getStatus() != ScheduleStatus.ACTIVE
+                || !Boolean.TRUE.equals(schedule.getNotificationEnabled()) || schedule.getNextOccurrenceDate() == null) return;
+        var settings = notificationSettings.findByUserId(schedule.getUser().getId()).orElse(null);
+        if (settings != null && (Boolean.FALSE.equals(settings.getRemindersEnabled())
+                || Boolean.FALSE.equals(settings.getScheduleDueReminder()))) return;
+        LocalDate date = schedule.getNextOccurrenceDate();
+        int minutesBefore = schedule.getNotificationTimeBeforeMinutes() == null
+                ? 1440 : schedule.getNotificationTimeBeforeMinutes();
+        long daysBefore = Math.min(7, Math.max(1, (minutesBefore + 1439L) / 1440L));
+        if (date.isBefore(today) || date.isAfter(today.plusDays(daysBefore))) return;
+
+        ScheduleOccurrence occurrence = ensurePendingOccurrence(schedule, date);
+        if (!occurrence.isPending() || occurrence.getNotificationSentAt() != null) return;
+        String body = schedule.isReminder() && schedule.getReminderMessage() != null
+                ? schedule.getReminderMessage()
+                : "Lịch tài chính sẽ đến hạn vào " + date + ".";
+        notificationInbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
+                schedule.getUser().getId(),com.finance.finance.common.enums.NotificationType.RECURRING_DUE,
+                com.finance.finance.common.enums.NotificationPriority.NORMAL,"Sắp đến hạn: " + schedule.getName(),
+                body,"/schedules","Xem lịch tài chính",null,"SCHEDULE:" + occurrence.getId() + ":UPCOMING"),null);
+        occurrence.setNotificationSentAt(LocalDateTime.now());
+        occurrenceRepository.save(occurrence);
     }
 
     private ScheduleOccurrence ensurePendingOccurrence(Schedule schedule, LocalDate date) {
+        if (date == null) return null;
         return occurrenceRepository.findByScheduleIdAndScheduledDate(schedule.getId(), date)
                 .orElseGet(() -> occurrenceRepository.save(ScheduleOccurrence.builder()
                         .schedule(schedule)

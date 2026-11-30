@@ -658,7 +658,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                 Tổng tiền đã tích lũy
               </p>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-xl sm:text-2xl font-black text-[#007F53] dark:text-emerald-400 tracking-tight">
+                <span className="text-xl sm:text-2xl font-bold text-[#007F53] dark:text-emerald-400 tracking-normal">
                   {totalAccumulated.toLocaleString('vi-VN')} <span className="text-sm font-bold text-[#007F53] dark:text-emerald-400">đ</span>
                 </span>
                 {totalTargetAmount > 0 ? (
@@ -682,7 +682,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
               <p className="text-xs font-semibold text-gray-600 dark:text-gray-400">
                 Theo mục tiêu đã tích lũy
               </p>
-              <p className="mt-0.5 text-xl sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight">
+              <p className="mt-0.5 text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-normal">
                 {totalGoalsAmount.toLocaleString('vi-VN')} <span className="text-sm font-bold text-gray-800 dark:text-gray-200">đ</span>
               </p>
             </div>
@@ -699,7 +699,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
               <p className="text-xs font-semibold text-gray-600 dark:text-gray-400">
                 Tiết kiệm tự do &amp; Quỹ dự phòng
               </p>
-              <p className="mt-0.5 text-xl sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight">
+              <p className="mt-0.5 text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-normal">
                 {totalSavingsAmount.toLocaleString('vi-VN')} <span className="text-sm font-bold text-gray-800 dark:text-gray-200">đ</span>
               </p>
             </div>
@@ -799,7 +799,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                         </div>
 
                         <div className="text-xs font-medium">
-                          <strong className="text-[#007F53] dark:text-emerald-400 font-extrabold text-[13px]">
+                          <strong className="text-[#007F53] dark:text-emerald-400 font-semibold text-[13px]">
                             {formatVND(current)}
                           </strong>
                           <span className="text-gray-400 mx-1">/</span>
@@ -873,7 +873,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                           {s.description || 'Tiết kiệm tự do'}
                         </p>
 
-                        <p className="text-base font-extrabold text-[#007F53] dark:text-emerald-400">
+                        <p className="text-base font-semibold text-[#007F53] dark:text-emerald-400">
                           {formatVND(current)}
                         </p>
                       </div>
@@ -1144,7 +1144,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                   <img src={imgSrc} alt={selectedGoal.name} className="size-full object-contain" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-xl font-extrabold text-gray-900 dark:text-white leading-tight">{selectedGoal.name}</h3>
+                  <h3 className="text-xl font-semibold text-gray-900 dark:text-white leading-tight">{selectedGoal.name}</h3>
                   <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400 px-2.5 py-1 rounded-full border border-emerald-100 dark:border-emerald-800/40">
                       <FinanceIcon name="target" size={12} color="#16a34a" />
@@ -1181,7 +1181,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                           <p className="text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1.5 flex items-center gap-1.5">
                             <span>Tổng số dư đang tích lũy</span>
                           </p>
-                          <p className="text-3xl font-black text-[#007F53] dark:text-emerald-400 mb-3 tracking-tight">
+                          <p className="text-3xl font-bold text-[#007F53] dark:text-emerald-400 mb-3 tracking-normal">
                             {formatVND(current)}
                           </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed max-w-sm">
@@ -1242,7 +1242,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                               className="size-7 object-contain mb-1"
                               onError={(e) => { (e.target as HTMLImageElement).src = '/saving_cat_free_3d.png'; }}
                             />
-                            <p className="text-sm font-extrabold text-[#007F53] dark:text-emerald-400 leading-tight">{formatVND(current)}</p>
+                            <p className="text-sm font-semibold text-[#007F53] dark:text-emerald-400 leading-tight">{formatVND(current)}</p>
                             <p className="text-[11px] text-gray-400 font-medium">/{formatVND(target)}</p>
                           </div>
 
@@ -1267,7 +1267,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                               </div>
                               <div>
                                 <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-none mb-0.5">{m.label}</p>
-                                <p className={`text-sm font-extrabold leading-tight ${m.label === 'Còn thiếu' ? 'text-rose-600' : 'text-gray-900 dark:text-white'}`}>
+                                <p className={`text-sm font-semibold leading-tight ${m.label === 'Còn thiếu' ? 'text-rose-600' : 'text-gray-900 dark:text-white'}`}>
                                   {m.value}
                                 </p>
                               </div>
@@ -1285,7 +1285,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                             </div>
                             <span className="text-[11px] text-gray-500 dark:text-gray-400 font-medium">Hạn chót</span>
                           </div>
-                          <p className="text-sm font-extrabold text-gray-900 dark:text-white">
+                          <p className="text-sm font-semibold text-gray-900 dark:text-white">
                             {selectedGoal.targetDate ? formatDisplayDate(selectedGoal.targetDate) : 'Không thời hạn'}
                           </p>
                           {daysRemaining !== null && (
@@ -1299,7 +1299,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
                             </div>
                             <span className="text-[11px] text-gray-500 dark:text-gray-400 font-medium">Tần suất đóng góp</span>
                           </div>
-                          <p className="text-sm font-extrabold text-gray-900 dark:text-white">
+                          <p className="text-sm font-semibold text-gray-900 dark:text-white">
                             {(() => {
                               const freq = selectedGoal.autoSave?.frequency;
                               if (!freq) return 'Hàng tháng';
@@ -1445,7 +1445,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
 
                             {/* Amount + chevron */}
                             <div className="flex items-center gap-1 shrink-0">
-                              <span className={`text-xs font-extrabold ${isWd ? 'text-rose-600' : 'text-emerald-600'}`}>
+                              <span className={`text-xs font-semibold ${isWd ? 'text-rose-600' : 'text-emerald-600'}`}>
                                 {isWd ? '-' : '+'}{formatVND(absAmt)}
                               </span>
                               <FinanceIcon name="chevron-right" size={13} color="#94A3B8" />
@@ -1750,7 +1750,7 @@ export function GoalsManagementScreen({ onNotify }: Props) {
               <p className="text-xs font-medium text-gray-500 mb-1">
                 {selectedTxItem.type === 'withdraw' ? 'Số tiền đã rút' : 'Số tiền đã nộp'}
               </p>
-              <p className={`text-2xl font-black ${selectedTxItem.type === 'withdraw' ? 'text-rose-600' : 'text-[#007F53] dark:text-emerald-400'}`}>
+              <p className={`text-2xl font-bold ${selectedTxItem.type === 'withdraw' ? 'text-rose-600' : 'text-[#007F53] dark:text-emerald-400'}`}>
                 {selectedTxItem.type === 'withdraw' ? '-' : '+'}{formatVND(selectedTxItem.amount)}
               </p>
             </div>

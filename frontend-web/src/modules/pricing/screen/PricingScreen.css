@@ -96,10 +96,10 @@
 
 .pricing-hero-title {
   font-size: 2.25rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary, #0f172a);
   margin: 0;
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
   line-height: 1.25;
 }
 
@@ -251,7 +251,7 @@
   padding: 0.3rem 1rem;
   border-radius: 999px;
   font-size: 0.75rem;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -271,7 +271,7 @@
 
 .plan-title {
   font-size: 1.35rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary, #0f172a);
   margin: 0;
 }
@@ -308,9 +308,9 @@
 
 .plan-price-num {
   font-size: 2.4rem;
-  font-weight: 900;
+  font-weight: 700;
   color: var(--text-primary, #0f172a);
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
 }
 
 :root[data-theme='dark'] .plan-price-num,
@@ -396,7 +396,7 @@
 }
 
 .check-mark {
-  font-weight: 800;
+  font-weight: 600;
   color: #10b981;
   font-size: 0.95rem;
   flex-shrink: 0;
@@ -500,7 +500,7 @@
 .faq-title {
   text-align: center;
   font-size: 1.5rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary, #0f172a);
   margin: 0 0 2rem 0;
 }

@@ -3,8 +3,7 @@ package com.finance.finance.modules.group.service;
 import com.finance.finance.common.enums.NotificationPriority;
 import com.finance.finance.common.enums.NotificationType;
 import com.finance.finance.modules.group.repository.GroupMemberRepository;
-import com.finance.finance.modules.notification.repository.NotificationRepository;
-import com.finance.finance.modules.notification.service.NotificationService;
+import com.finance.finance.modules.notification.engine.NotificationInbox;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -14,8 +13,7 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 class GroupFinanceNotifications {
-    private final NotificationService service;
-    private final NotificationRepository notifications;
+    private final NotificationInbox inbox;
     private final GroupMemberRepository members;
 
     void send(UUID groupId, UUID userId, String tab, String target, UUID id, String event, String title, String message) {
@@ -23,8 +21,8 @@ class GroupFinanceNotifications {
         if (member == null || !Boolean.TRUE.equals(member.getNotificationEnabled())
                 || Boolean.TRUE.equals(member.getIsChildProfile())) return;
         String link = "/groups?groupId=" + groupId + "&tab=" + tab + "&" + target + "=" + id + "&event=" + event;
-        if (notifications.existsByUserIdAndActionUrl(userId, link)) return;
-        service.createNotification(userId, NotificationType.GROUP_FUND_DEPOSIT, NotificationPriority.NORMAL,
-                title, message, link, "Mở tài chính nhóm");
+        inbox.write(new NotificationInbox.Draft(userId, NotificationType.GROUP_FUND_DEPOSIT,
+                NotificationPriority.NORMAL,title,message,link,"Mở tài chính nhóm",null,
+                "GROUP_FINANCE:" + target + ":" + id + ":" + event),null);
     }
 }

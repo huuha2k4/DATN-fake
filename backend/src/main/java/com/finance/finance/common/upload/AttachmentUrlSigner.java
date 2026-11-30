@@ -30,18 +30,18 @@ public class AttachmentUrlSigner {
         this.ttlSeconds = ttlSeconds;
     }
 
-    public String createUrl(UUID groupId, UUID attachmentId) {
+    public String createUrl(UUID groupId, UUID attachmentId, UUID viewerId) {
         long expires = Instant.now().getEpochSecond() + ttlSeconds;
-        String signature = sign(groupId, attachmentId, expires);
+        String signature = signGroupAttachment(groupId, attachmentId, viewerId, expires);
         return "/api/v1/groups/" + groupId + "/messages/attachments/" + attachmentId
-                + "?expires=" + expires + "&signature=" + signature;
+                + "?viewer=" + viewerId + "&expires=" + expires + "&signature=" + signature;
     }
 
-    public boolean isValid(UUID groupId, UUID attachmentId, long expires, String signature) {
+    public boolean isValid(UUID groupId, UUID attachmentId, UUID viewerId, long expires, String signature) {
         if (signature == null || signature.isBlank() || expires < Instant.now().getEpochSecond()) {
             return false;
         }
-        byte[] expected = sign(groupId, attachmentId, expires).getBytes(StandardCharsets.US_ASCII);
+        byte[] expected = signGroupAttachment(groupId, attachmentId, viewerId, expires).getBytes(StandardCharsets.US_ASCII);
         byte[] actual = signature.getBytes(StandardCharsets.US_ASCII);
         return MessageDigest.isEqual(expected, actual);
     }
@@ -85,8 +85,10 @@ public class AttachmentUrlSigner {
         return q >= 0 ? url.substring(0, q) : url;
     }
 
-    private String sign(UUID groupId, UUID attachmentId, long expires) {
-        return signPayload(groupId + ":" + attachmentId + ":" + expires);
+    private String signGroupAttachment(UUID groupId, UUID attachmentId, UUID viewerId, long expires) {
+        // Legacy capabilities can only be redeemed by an authenticated current member.
+        return viewerId == null ? signPayload(groupId + ":" + attachmentId + ":" + expires)
+                : signPayload("group-attachment:" + groupId + ":" + attachmentId + ":" + viewerId + ":" + expires);
     }
 
     private String signPayload(String payload) {

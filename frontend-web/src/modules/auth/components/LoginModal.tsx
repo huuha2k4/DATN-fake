@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { authApi, saveAuthData, type LoginRequest } from '../api/authApi';
+import { authApi, type LoginRequest } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import './AuthModal.css';
@@ -27,8 +27,7 @@ export function LoginModal({ onClose, onSuccess, onSwitchToRegister, onForgotPas
     setLoading(true);
 
     try {
-      const response = await authApi.login(formData);
-      saveAuthData(response.data.user, response.data.tokens);
+      await authApi.login(formData);
       onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tài khoản hoặc mật khẩu không chính xác');

@@ -46,7 +46,7 @@ public class GoalService {
     private final TransactionService transactionService;
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
-    private final com.finance.finance.modules.notification.service.NotificationService notificationService;
+    private final com.finance.finance.modules.notification.engine.GoalMilestones goalMilestones;
 
     @Autowired(required = false)
     private SystemAuditService systemAuditService;
@@ -185,13 +185,15 @@ public class GoalService {
     public GoalResponse updateGoal(UUID userId, UUID goalId, UpdateGoalRequest request) {
         log.info("Updating goal: {}", goalId);
 
-        Goal goal = goalRepository.findByIdAndUserId(goalId, userId)
+        Goal goal = goalRepository.findOwnedForUpdate(goalId, userId)
                 .orElseThrow(() -> new GoalNotFoundException("Không tìm thấy mục tiêu"));
 
         // Check version
         if (!goal.getVersion().equals(request.getVersion())) {
             throw new IllegalStateException("Dữ liệu đã bị thay đổi bởi người khác. Vui lòng tải lại.");
         }
+
+        BigDecimal previousTarget = goal.getTargetAmount();
 
         // Update fields
         if (request.getName() != null) goal.setName(request.getName());
@@ -207,6 +209,9 @@ public class GoalService {
         if (request.getAccountId() != null) goal.setAccountId(request.getAccountId());
 
         goal = goalRepository.save(goal);
+        if (request.getTargetAmount() != null && goal.getStatus() == GoalStatus.IN_PROGRESS) {
+            goalMilestones.evaluate(goal, goal.getCurrentAmount(), previousTarget);
+        }
         if (systemAuditService != null) {
             systemAuditService.record(AuditEventRequest.builder()
                     .eventType(AuditEventType.GOAL_CREATED)
@@ -225,7 +230,7 @@ public class GoalService {
     public void deleteGoal(UUID userId, UUID goalId) {
         log.info("Deleting goal: {}", goalId);
 
-        Goal goal = goalRepository.findByIdAndUserId(goalId, userId)
+        Goal goal = goalRepository.findOwnedForUpdate(goalId, userId)
                 .orElseThrow(() -> new GoalNotFoundException("Không tìm thấy mục tiêu"));
 
         // Kiểm tra nếu còn tiền trong mục tiêu
@@ -307,9 +312,9 @@ public class GoalService {
 
     @Transactional
     public ContributeResponse contribute(UUID userId, UUID goalId, ContributeRequest request) {
-        log.info("Contributing to goal: {}, amount: {}", goalId, request.getAmount());
+        log.info("Contributing to goal: {}", goalId);
 
-        Goal goal = goalRepository.findByIdAndUserId(goalId, userId)
+        Goal goal = goalRepository.findOwnedForUpdate(goalId, userId)
                 .orElseThrow(() -> new GoalNotFoundException("Không tìm thấy mục tiêu"));
 
         if (goal.getStatus() != GoalStatus.IN_PROGRESS) {
@@ -403,43 +408,10 @@ public class GoalService {
         if (!wasAchieved && goal.getCurrentAmount().compareTo(goal.getTargetAmount()) >= 0) {
             goal.setStatus(GoalStatus.ACHIEVED);
             goal.setCompletedAt(LocalDateTime.now());
-            
-            try {
-                notificationService.createNotification(
-                        userId,
-                        com.finance.finance.common.enums.NotificationType.GOAL_ACHIEVED,
-                        com.finance.finance.common.enums.NotificationPriority.HIGH,
-                        "🎉 Chúc mừng bạn đã hoàn thành mục tiêu: " + goal.getName(),
-                        String.format("Bạn đã tích lũy thành công %,.0f VNĐ cho mục tiêu '%s'. Chúc mừng thành tích tài chính tuyệt vời này!",
-                                goal.getTargetAmount().doubleValue(), goal.getName()),
-                        "/goals",
-                        "Xem mục tiêu"
-                );
-            } catch (Exception ex) {
-                log.error("Failed to send goal achieved notification", ex);
-            }
-        } else {
-            // Milestone alert (e.g. 50%, 80%)
-            double pct = goal.getPercentageComplete();
-            if (pct >= 50.0 && pct < 55.0) {
-                try {
-                    notificationService.createNotification(
-                            userId,
-                            com.finance.finance.common.enums.NotificationType.GOAL_MILESTONE,
-                            com.finance.finance.common.enums.NotificationPriority.NORMAL,
-                            "Cột mốc mục tiêu: " + goal.getName(),
-                            String.format("Tuyệt vời! Mục tiêu '%s' đã đạt hơn 50%% chặng đường tích lũy (%,.0f / %,.0f VNĐ). Hãy tiếp tục duy trì!",
-                                    goal.getName(), goal.getCurrentAmount().doubleValue(), goal.getTargetAmount().doubleValue()),
-                            "/goals",
-                            "Xem mục tiêu"
-                    );
-                } catch (Exception ex) {
-                    log.error("Failed to send goal milestone notification", ex);
-                }
-            }
         }
-        
+
         goalRepository.save(goal);
+        goalMilestones.evaluate(goal, currentAmount, goal.getTargetAmount());
         if (systemAuditService != null) {
             systemAuditService.record(AuditEventRequest.builder()
                     .eventType(AuditEventType.GOAL_CONTRIBUTION_ADDED)
@@ -468,9 +440,9 @@ public class GoalService {
      */
     @Transactional
     public ContributeResponse withdraw(UUID userId, UUID goalId, WithdrawGoalRequest request) {
-        log.info("Withdrawing from goal: {}, user: {}, amount: {}", goalId, userId, request.getAmount());
+        log.info("Withdrawing from goal: {}, user: {}", goalId, userId);
 
-        Goal goal = goalRepository.findByIdAndUserId(goalId, userId)
+        Goal goal = goalRepository.findOwnedForUpdate(goalId, userId)
                 .orElseThrow(() -> new GoalNotFoundException("Không tìm thấy mục tiêu / khoản tiết kiệm"));
 
         if (goal.getStatus() == GoalStatus.CANCELLED) {
@@ -647,7 +619,7 @@ public class GoalService {
     public GoalResponse completeGoal(UUID userId, UUID goalId, CompleteGoalRequest request) {
         log.info("Completing goal: {}", goalId);
 
-        Goal goal = goalRepository.findByIdAndUserId(goalId, userId)
+        Goal goal = goalRepository.findOwnedForUpdate(goalId, userId)
                 .orElseThrow(() -> new GoalNotFoundException("Không tìm thấy mục tiêu"));
 
         goal.complete(request.getCompletedNote(), request.getActualAmountUsed());

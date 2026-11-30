@@ -12,6 +12,7 @@ import {
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
 import { getStoredUser } from '../../auth/api/authApi';
 import { groupApi } from '../../group/api/groupApi';
+import { childWalletTransactions } from '../../group/utils/childWalletTransactions';
 import './CashFlowManagementScreen.css';
 
 type Props = {
@@ -199,35 +200,17 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
     try {
       setLoading(true);
       if (isChildAccount) {
-        const entries = await groupApi.getSpendRequests(currentUser!.childWalletGroupId!, currentUser!.childWalletId!);
-        const mapped = entries.filter((entry) => entry.status === 'APPROVED').map((entry) => {
-          const isDeposit = entry.description?.startsWith('[INCOME_DEPOSIT] ');
-          const isChoreReward = entry.description?.startsWith('[INCOME_CHORE] ');
-          const isMoneyReq = entry.description?.startsWith('[MONEY_REQUEST] ');
-          const income = isDeposit || isChoreReward || isMoneyReq;
-
-          let displayDesc = entry.description || 'Giao dịch';
-          if (isDeposit) {
-            displayDesc = `Bố/mẹ nạp ví: ${entry.description.replace('[INCOME_DEPOSIT] ', '')}`;
-          } else if (isChoreReward) {
-            displayDesc = `Thưởng nhiệm vụ: ${entry.description.replace('[INCOME_CHORE] ', '')}`;
-          } else if (isMoneyReq) {
-            displayDesc = `Bố/mẹ cấp tiền: ${entry.description.replace('[MONEY_REQUEST] ', '')}`;
-          }
-
-          return {
-            id: entry.id,
-            transactionType: income ? 'INCOME' : 'EXPENSE',
-            accountId: currentUser!.childWalletId!,
-            accountName: 'Ví của em',
-            amount: entry.amount,
-            currencyCode: entry.currency || 'VND',
-            description: displayDesc,
-            transactionDate: entry.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
-            transactionTime: entry.createdAt?.slice(11, 16),
-            createdAt: entry.createdAt,
-            category: entry.category,
-          } as TransactionItem;
+        const groupId = currentUser!.childWalletGroupId!;
+        const walletId = currentUser!.childWalletId!;
+        const [entries, wallet] = await Promise.all([
+          groupApi.getSpendRequests(groupId, walletId),
+          groupApi.getChildWallet(groupId, walletId).catch(() => null),
+        ]);
+        const mapped = childWalletTransactions(entries, {
+          id: walletId,
+          name: 'Ví của em',
+          currencyCode: wallet?.currency || 'VND',
+          balance: wallet?.balance == null ? undefined : Number(wallet.balance),
         }).filter((entry) => activeTab === 'ALL' || entry.transactionType === activeTab)
           .filter((entry) => !debouncedSearch || entry.description.toLowerCase().includes(debouncedSearch.toLowerCase()));
         // Lọc theo bộ lọc Tháng
@@ -812,7 +795,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700 shadow-xs border border-emerald-100">
                 <FinanceIcon name="income" size={18} />
               </span>
-              <h3 className="text-xl font-black text-emerald-700 sm:text-2xl truncate">
+              <h3 className="text-xl font-bold text-emerald-700 sm:text-2xl truncate">
                 +{formatVND(summary.totalIncome)}
               </h3>
             </div>
@@ -839,7 +822,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-600 shadow-xs border border-rose-100">
                 <FinanceIcon name="expense" size={18} />
               </span>
-              <h3 className="text-xl font-black text-rose-600 sm:text-2xl truncate">
+              <h3 className="text-xl font-bold text-rose-600 sm:text-2xl truncate">
                 -{formatVND(summary.totalExpense)}
               </h3>
             </div>
@@ -863,7 +846,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 {summary.netCashFlow >= 0 ? 'Thặng dư tích lũy' : 'Thâm hụt dòng tiền'}
               </span>
             </div>
-            <h3 className="text-2xl font-black text-white sm:text-3xl mt-2 drop-shadow-sm truncate">
+            <h3 className="text-2xl font-bold text-white sm:text-3xl mt-2 drop-shadow-sm truncate">
               {summary.netCashFlow >= 0 ? `+${formatVND(summary.netCashFlow)}` : `-${formatVND(Math.abs(summary.netCashFlow))}`}
             </h3>
           </div>
@@ -1416,9 +1399,9 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                       </td>
 
                       {/* 5. SỐ TIỀN */}
-                      <td className="px-4 py-3.5 text-right font-black text-sm">
+                      <td className="px-4 py-3.5 text-right font-bold text-sm">
                         <span
-                          className={`text-[14px] font-extrabold tracking-tight ${isIncome
+                          className={`text-[14px] font-semibold tracking-normal ${isIncome
                               ? 'text-[#16a34a]'
                               : isTransfer
                                 ? 'text-[#0284c7]'
@@ -1744,12 +1727,12 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     value={editAmount ? Number(editAmount.replace(/\D/g, '') || 0).toLocaleString('vi-VN') : ''}
                     onChange={(e) => setEditAmount(e.target.value.replace(/\D/g, ''))}
                     placeholder="Nhập số tiền..."
-                    className="w-56 text-center text-2xl font-black rounded-xl border border-emerald-500 bg-white dark:bg-[#111827] px-3 py-1.5 text-[#0F172A] dark:text-white focus:outline-none"
+                    className="w-56 text-center text-2xl font-bold rounded-xl border border-emerald-500 bg-white dark:bg-[#111827] px-3 py-1.5 text-[#0F172A] dark:text-white focus:outline-none"
                   />
                 </div>
               ) : (
                 <div
-                  className={`mt-1 ${isTwoCol ? 'text-2xl sm:text-3xl' : 'text-3xl'} font-black tracking-tight ${
+                  className={`mt-1 ${isTwoCol ? 'text-2xl sm:text-3xl' : 'text-3xl'} font-bold tracking-normal ${
                     selectedTxDetail.transactionType === 'INCOME'
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : selectedTxDetail.transactionType === 'TRANSFER'
@@ -1898,11 +1881,11 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 )}
 
                 {/* Số dư ví trước & sau giao dịch */}
-                {(selectedTxDetail.balanceBefore != null || selectedTxDetail.balanceAfter != null) && (
+                {(isChildAccount || selectedTxDetail.balanceBefore != null || selectedTxDetail.balanceAfter != null) && (
                   <div className="py-2.5 grid grid-cols-2 gap-2.5">
                     <div className="rounded-xl border border-[#E2E8F0] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] px-3 py-2">
                       <span className="block text-[10.5px] font-semibold text-[#64748B] dark:text-slate-400">
-                        Số dư trước GD
+                        Số dư trước giao dịch
                       </span>
                       <span className="mt-0.5 block text-xs font-bold text-[#0F172A] dark:text-white tabular-nums">
                         {selectedTxDetail.balanceBefore != null ? formatVND(selectedTxDetail.balanceBefore) : '—'}
@@ -1910,12 +1893,19 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     </div>
                     <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/30 px-3 py-2">
                       <span className="block text-[10.5px] font-semibold text-[#007F53] dark:text-emerald-400">
-                        Số dư sau GD
+                        Số dư sau giao dịch
                       </span>
                       <span className="mt-0.5 block text-xs font-bold text-[#007F53] dark:text-emerald-300 tabular-nums">
                         {selectedTxDetail.balanceAfter != null ? formatVND(selectedTxDetail.balanceAfter) : '—'}
                       </span>
                     </div>
+                    {isChildAccount && (
+                      <p className="col-span-2 text-[11px] text-[#64748B] dark:text-slate-400">
+                        {selectedTxDetail.balanceAfter != null
+                          ? 'Tính từ số dư hiện tại và lịch sử đã ghi sổ.'
+                          : 'Chưa tải được số dư ví để tính lại.'}
+                      </p>
+                    )}
                   </div>
                 )}
 

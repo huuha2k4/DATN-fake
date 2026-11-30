@@ -57,7 +57,7 @@ export function AccountBrandBadge({
           backgroundColor: preset.bgColor,
           color: preset.textColor,
         }}
-        className="inline-flex shrink-0 items-center justify-center rounded-xl text-[10px] font-extrabold tracking-tight"
+        className="inline-flex shrink-0 items-center justify-center rounded-xl text-[10px] font-semibold tracking-normal"
       >
         {preset.shortName.slice(0, 4)}
       </span>

@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { api } from '../../core/api/api';
 import { getStoredUser } from '../../auth/api/authApi';
 import { compressImageForUpload } from '../../core/utils/imageCompress';
@@ -389,6 +390,28 @@ export interface GroupMessageReactionItem {
   reaction: string;
   userId: string;
   userName?: string;
+}
+
+export interface ChatSummary {
+  groupId: string;
+  groupName: string;
+  groupAvatar: string | null;
+  groupType: GroupType;
+  memberCount: number;
+  lastSenderId: string | null;
+  lastMessageId: string | null;
+  lastMessagePreview: string | null;
+  lastMessageType: GroupMessageResponse['messageType'] | null;
+  lastMessageAt: string | null;
+  lastSenderName: string | null;
+  unreadCount: number;
+  notificationEnabled: boolean;
+}
+
+export interface ChatHistory {
+  items: GroupMessageResponse[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 
 export interface GroupMessageResponse {
@@ -866,6 +889,21 @@ export const groupApi = {
   },
 
   // 6. Tin nhắn nhóm (Chat)
+  async getChatSummary(refresh?: { signal?: AbortSignal }): Promise<ChatSummary[]> {
+    const { data } = await api.get('/groups/chat-summary', { signal: refresh?.signal });
+    return data;
+  },
+
+  async getChatHistory(groupId: string, cursor?: string, signal?: AbortSignal): Promise<ChatHistory> {
+    const { data } = await api.get(`/groups/${groupId}/messages/history`, { params: { size: 50, cursor }, signal });
+    return data;
+  },
+
+  async getChatMessage(groupId: string, id: string, signal: AbortSignal): Promise<GroupMessageResponse | null> {
+    try { return (await api.get(`/groups/${groupId}/messages/${id}`, { signal })).data; }
+    catch (error) { if (isAxiosError(error) && error.response?.status === 404) return null; throw error; }
+  },
+
   async getMessages(groupId: string): Promise<GroupMessageResponse[]> {
     try {
       const res = await api.get(`/groups/${groupId}/messages?page=0&size=50`);
@@ -883,17 +921,29 @@ export const groupApi = {
     groupId: string,
     content: string,
     expenseId?: string,
-    attachments?: MessageAttachmentItem[]
+    attachments?: MessageAttachmentItem[],
+    idempotencyKey: string = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
   ): Promise<GroupMessageResponse> {
     const isImage = attachments && attachments.some(a => a.mimeType?.startsWith('image/'));
     const messageType = expenseId ? 'EXPENSE_CARD' : (isImage ? 'IMAGE' : 'TEXT');
-    const res = await api.post(`/groups/${groupId}/messages`, {
+    const payload = {
       content: content || (isImage ? 'Đã gửi một ảnh' : 'Đã gửi tệp đính kèm'),
       messageType,
       expenseId,
       attachments,
+    };
+    const send = async (): Promise<GroupMessageResponse> => {
+      const res = await api.post(`/groups/${groupId}/messages`, payload, {
+        headers: { 'Idempotency-Key': idempotencyKey },
+      });
+      const message = res.data?.data || res.data;
+      if (!message?.id) throw new Error('Phản hồi gửi tin nhắn không đầy đủ');
+      return message;
+    };
+    return send().catch((error: unknown) => {
+      if (!isAxiosError(error) || !error.response || error.response.status >= 500) return send();
+      throw error;
     });
-    return res.data?.data || res.data;
   },
 
   async markMessagesAsRead(groupId: string, messageIds: string[]): Promise<void> {

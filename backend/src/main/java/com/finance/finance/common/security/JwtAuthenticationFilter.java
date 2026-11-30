@@ -16,14 +16,18 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.UUID;
+import java.time.Instant;
+import com.finance.finance.modules.auth.repository.RefreshTokenRepository;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     
+    public static final String AUTH_SESSION_ID = "finora.authSessionId";
+
     private final JwtTokenProvider tokenProvider;
+    private final RefreshTokenRepository refreshTokens;
     private final UserDetailsService userDetailsService;
     private final com.finance.finance.modules.admin.service.SystemConfigService systemConfigService;
     
@@ -34,14 +38,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String jwt = getJwtFromRequest(request);
             
             if (StringUtils.hasText(jwt)) {
-                var claims = tokenProvider.verifiedClaims(jwt);
-                UUID userId = UUID.fromString(claims.getSubject());
-                Number version = claims.get("sessionVersion", Number.class);
-                
-                UserDetails userDetails = userDetailsService.loadUserByUsername(userId.toString());
+                var access = tokenProvider.verifyAccess(jwt);
+                UserDetails userDetails = userDetailsService.loadUserByUsername(access.userId().toString());
                 if (userDetails instanceof com.finance.finance.modules.user.entity.User user
                         && user.isEnabled() && user.isAccountNonLocked()
-                        && user.getSessionVersion() == (version == null ? 0 : version.longValue())) {
+                        && user.getSessionVersion() == access.sessionVersion()
+                        && refreshTokens.existsByUserIdAndSessionIdAndRevokedFalseAndExpiresAtAfter(
+                                access.userId(), access.sessionId(), Instant.now())) {
+                    request.setAttribute(AUTH_SESSION_ID, access.sessionId());
                     UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

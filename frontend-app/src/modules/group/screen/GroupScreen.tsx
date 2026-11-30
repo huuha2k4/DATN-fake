@@ -1,6 +1,13 @@
+import { compareMessages } from '../../../../../frontend-web/src/modules/core/realtime/history';
+import { useGroupRevocation, useTypingReporter } from '../../core/realtime/hooks';
+import { realtime } from '../../core/realtime/client';
+import { useChatHistory } from '../api/useChatHistory';
+import { refreshResource, usePolledResource } from '../api/restPolling';
+import { randomUUID } from 'expo-crypto';
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { styles } from './GroupScreen.styles';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVisibleMessageReceipts } from '../api/useVisibleMessageReceipts';
 import {
   ActivityIndicator,
   Dimensions,
@@ -140,13 +147,7 @@ function ChatAttachmentImageItem({
   );
 }
 
-function sortMessagesChronologically(list: GroupMessageResponse[]): GroupMessageResponse[] {
-  return [...list].sort((a, b) => {
-    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-    return timeA - timeB;
-  });
-}
+
 
 // Định dạng ngày phân cách giống bản Web & Messenger
 function formatMessengerDateDivider(dateStr: string): string {
@@ -418,7 +419,6 @@ export function GroupScreen({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedImageAttachment, setSelectedImageAttachment] = useState<{ uri: string; name: string; type: string; width?: number; height?: number } | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
-  const [chatVisibleCount, setChatVisibleCount] = useState<number>(25);
   const chatScrollViewRef = useRef<any>(null);
   const detailTxScrollViewRef = useRef<any>(null);
   const expenseFormScrollViewRef = useRef<any>(null);
@@ -550,89 +550,17 @@ export function GroupScreen({
     }
   };
 
-  const loadGroups = async (isRefresh = false) => {
+  const loadGroups = async (isRefresh = false, fromSummary = false) => {
+    const session = authStorage.sessionEpoch();
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
-    loadPendingInvitations();
+    if (!fromSummary) loadPendingInvitations();
     try {
       const data = await groupApi.getGroups();
-      setGroups(data);
+      if (session !== authStorage.sessionEpoch()) return;
+      setGroups(data.filter(group => !realtime.isRevoked(group.id)));
 
-      // Nạp tin nhắn gần nhất cho từng nhóm
-      if (data && data.length > 0) {
-        const msgEntries = await Promise.all(
-          data.map(async (g) => {
-            try {
-              const msgs = await groupApi.getMessages(g.id);
-              if (msgs && msgs.length > 0) {
-                // Sắp xếp theo thời gian mới nhất (createdAt DESC) để phần tử đầu tiên luôn là tin nhắn mới nhất
-                const sortedMsgs = [...msgs].sort((a, b) => {
-                  const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-                  const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-                  return tB - tA;
-                });
-                const last = sortedMsgs[0];
-                let sender = last.sender?.fullName || last.sender?.username || 'Thành viên';
-                if (currentUser && last.senderId === currentUser.id) {
-                  sender = 'Bạn';
-                }
-                let timeStr = 'Vừa xong';
-                if (last.createdAt) {
-                  const d = new Date(last.createdAt);
-                  const now = new Date();
-                  const isToday = d.toDateString() === now.toDateString();
-                  if (isToday) {
-                    timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-                  } else {
-                    timeStr = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-                  }
-                }
-                let previewText = last.content;
-                if (!previewText && last.attachments && last.attachments.length > 0) {
-                  previewText = '[Hình ảnh]';
-                }
-                if (!previewText) {
-                  previewText = 'Đã gửi một tin nhắn';
-                }
-                // Tính chính xác số lượng tin nhắn chưa đọc đối với user hiện tại
-                const currentUserIdStr = currentUser?.id ? String(currentUser.id).toLowerCase() : '';
-                let calculatedUnread = 0;
-                if (currentUserIdStr) {
-                  calculatedUnread = msgs.filter((m) => {
-                    if (m.senderId === currentUser?.id) return false;
-                    const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
-                    return !readList.includes(currentUserIdStr);
-                  }).length;
-                } else {
-                  calculatedUnread = g.unreadMessageCount || 0;
-                }
-
-                return [
-                  g.id,
-                  {
-                    senderName: sender,
-                    content: previewText,
-                    time: timeStr,
-                    unreadCount: calculatedUnread,
-                  },
-                ] as const;
-              }
-            } catch {
-              // ignore
-            }
-            return [
-              g.id,
-              {
-                senderName: '',
-                content: g.description || 'Đã tạo nhóm',
-                time: g.createdAt ? `${new Date(g.createdAt).getDate()}/${new Date(g.createdAt).getMonth() + 1}` : 'Hôm nay',
-                unreadCount: g.unreadMessageCount || 0,
-              },
-            ] as const;
-          })
-        );
-        setLastMessageMap(Object.fromEntries(msgEntries));
-      }
+      if (!fromSummary && currentUser?.id) refreshResource(`chat-summary:${currentUser.id}`);
     } catch {
       // ignore
     } finally {
@@ -751,15 +679,15 @@ export function GroupScreen({
 
   // Nạp dữ liệu chi tiết nhóm khi mở
   const loadGroupDetailData = async (groupId: string) => {
+    const session = authStorage.sessionEpoch();
     setLoadingDetail(true);
     try {
-      const [expList, memList, bal, fund, contributions, msgList, wallets, pendingInvs, cfg, activePeriod, reimbList, settlementList] = await Promise.all([
+      const [expList, memList, bal, fund, contributions, wallets, pendingInvs, cfg, activePeriod, reimbList, settlementList] = await Promise.all([
         groupApi.getExpenses(groupId),
         groupApi.getMembers(groupId),
         groupApi.getBalances(groupId),
         groupApi.getFund(groupId),
         groupApi.getFundContributions(groupId),
-        groupApi.getMessages(groupId),
         groupApi.getChildWallets(groupId),
         groupApi.getSentPendingInvitations(groupId).catch(() => []),
         groupApi.getFinanceConfig(groupId).catch(() => null),
@@ -767,12 +695,12 @@ export function GroupScreen({
         groupApi.getFundReimbursements(groupId).catch(() => []),
         groupApi.getSettlements(groupId).catch(() => []),
       ]);
+      if (session !== authStorage.sessionEpoch() || realtime.isRevoked(groupId)) return;
       setExpenses(expList);
       setMembers(memList);
       setBalanceData(bal);
       setFundData(fund);
       setFundContributions(contributions);
-      setMessages(sortMessagesChronologically(msgList));
       setChildWallets(wallets || []);
       setSentPendingInvitations(pendingInvs || []);
       setFinanceConfig(cfg);
@@ -833,10 +761,16 @@ export function GroupScreen({
     }
   };
 
+  const shownMessages = useMemo(() => messages.filter((message) => !hiddenMessageIds.includes(message.id)),
+    [messages, hiddenMessageIds]);
+  const receipts = useVisibleMessageReceipts(
+    detailTab === 'CHAT' ? selectedGroup?.id : undefined,
+    currentUser?.id, shownMessages, setMessages,
+  );
+
   // Reset flag tự động cuộn và số lượng tin hiển thị ban đầu khi chuyển tab hoặc đổi nhóm
   useEffect(() => {
     hasAutoScrolledOnEnterRef.current = false;
-    setChatVisibleCount(25);
   }, [selectedGroup?.id, detailTab]);
 
   // Đánh dấu đã đọc và tự động cuộn đến tin nhắn chưa đọc hoặc xuống cuối cùng khi vào tab CHAT
@@ -849,34 +783,6 @@ export function GroupScreen({
       const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
       return !readList.includes(currentUserIdStr);
     });
-
-    // 1. Nếu có tin nhắn chưa đọc, gọi API mark as read
-    if (unreadMsgs.length > 0) {
-      const unreadIds = unreadMsgs.map((m) => m.id);
-      groupApi.markMessagesAsRead(selectedGroup.id, unreadIds).then(() => {
-        // Cập nhật state tin nhắn để hiện avatar đã đọc
-        setMessages((prev) =>
-          prev.map((m) => {
-            if (unreadIds.includes(m.id)) {
-              const currentReads = m.readByUserIds || [];
-              return { ...m, readByUserIds: [...currentReads, currentUser.id] };
-            }
-            return m;
-          })
-        );
-        // Đồng thời cập nhật badge ngoài danh sách nhóm về 0
-        setLastMessageMap((prev) => {
-          if (!prev[selectedGroup.id]) return prev;
-          return {
-            ...prev,
-            [selectedGroup.id]: {
-              ...prev[selectedGroup.id],
-              unreadCount: 0,
-            },
-          };
-        });
-      }).catch(() => {});
-    }
 
     // 2. Cuộn thông minh khi lần đầu mở vào tab CHAT
     if (!hasAutoScrolledOnEnterRef.current) {
@@ -894,20 +800,52 @@ export function GroupScreen({
     }
   }, [detailTab, selectedGroup?.id, currentUser?.id, messages.length]);
 
-  // Polling tin nhắn khi đang ở tab CHAT
-  useEffect(() => {
-    if (!selectedGroup || detailTab !== 'CHAT') return;
-    const interval = setInterval(async () => {
-      try {
-        const msgs = await groupApi.getMessages(selectedGroup.id);
-        shouldAutoScrollRef.current = false;
-        setMessages(sortMessagesChronologically(msgs));
-      } catch {
-        // ignore
-      }
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [selectedGroup?.id, detailTab]);
+  const chatScrollMetrics = useRef({ offset: 0, height: 0 });
+  const chatPrependAnchor = useRef<{ offset: number; height: number } | null>(null);
+  const typingRoom = (detailTab === 'CHAT' ? selectedGroup?.id : undefined);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  useEffect(() => { setTypingUsers([]); }, [typingRoom, currentUser?.id]);
+  useTypingReporter(typingRoom, newMessageText, groupApi.reportTyping);
+  usePolledResource(typingRoom && currentUser?.id ? 'typing:' + currentUser.id + ':' + typingRoom : undefined,
+    3000, () => groupApi.getTypingUsers(typingRoom!), ids => setTypingUsers(ids.filter(id => id !== currentUser?.id)), () => setTypingUsers([]));
+  const typingLabel = typingUsers.map(id => {
+    const user = members.find(member => member.userId === id)?.user;
+    return user?.fullName || 'Ai đó';
+  }).join(', ');
+  useGroupRevocation(group => {
+    setGroups(current => current.filter(item => item.id !== group));
+    if (selectedGroup?.id === group) {
+      setSelectedGroup(null);
+      setMessages([]);
+      setNewMessageText('');
+      setTypingUsers([]);
+    }
+  }, () => { setGroups([]); setSelectedGroup(null); setMessages([]); setNewMessageText(''); });
+  const loadOlderMessages = useChatHistory(currentUser?.id,
+    detailTab === 'CHAT' ? selectedGroup?.id : undefined, 4000, setMessages);
+  const summaryKey = currentUser?.id ? `chat-summary:${currentUser.id}` : undefined;
+  useEffect(() => { setLastMessageMap({}); }, [summaryKey]);
+  usePolledResource(summaryKey, 15000, groupApi.getChatSummary, (rows) => {
+    const descriptions = new Map(rows.map(row => [row.groupId, row]));
+    const apply = (group: GroupResponse) => {
+      const summary = descriptions.get(group.id);
+      return summary && (group.name !== summary.groupName || (group.avatarKey ?? null) !== summary.groupAvatar)
+        ? { ...group, name: summary.groupName, avatarKey: summary.groupAvatar ?? undefined } : group;
+    };
+    setGroups(current => current.map(apply));
+    setSelectedGroup(current => current ? apply(current) : current);
+    if (!loading && !refreshing && rows.some(row => !groups.some(group => group.id === row.groupId))) void loadGroups(false, true);
+    setLastMessageMap(Object.fromEntries(rows.map((item) => {
+      const time = item.lastMessageAt ? new Date(item.lastMessageAt) : null;
+      const label = time && time.toDateString() === new Date().toDateString()
+        ? time.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        : time ? `${time.getDate()}/${time.getMonth() + 1}` : '';
+      return [item.groupId, {
+        senderName: item.lastSenderId === currentUser?.id ? 'Bạn' : item.lastSenderName || '',
+        content: item.lastMessagePreview || 'Đã tạo nhóm', time: label, unreadCount: item.unreadCount,
+      }];
+    })));
+  });
 
   // Chọn hình ảnh từ thư viện để gửi trong cuộc trò chuyện
   const handlePickChatImage = async () => {
@@ -942,6 +880,11 @@ export function GroupScreen({
   };
 
   // Gửi tin nhắn trong nhóm (hỗ trợ kèm ảnh)
+  const draftSendRef = useRef<{
+    group: string; text: string; image: typeof selectedImageAttachment; key: string;
+    attachments?: Awaited<ReturnType<typeof groupApi.uploadMessageAttachment>>[];
+  } | null>(null);
+
   const handleSendMessage = async () => {
     if (!selectedGroup) return;
     const hasText = newMessageText.trim().length > 0;
@@ -949,29 +892,37 @@ export function GroupScreen({
     if (!hasText && !hasImage) return;
     if (sendingMessage || uploadingAttachment) return;
 
+    const group = selectedGroup.id;
     const text = newMessageText.trim();
-    const imageToSend = selectedImageAttachment;
-    setNewMessageText('');
-    setSelectedImageAttachment(null);
-    setShowEmojiPicker(false);
+    const image = selectedImageAttachment;
+    let draft = draftSendRef.current;
+    if (!draft || draft.group !== group || draft.text !== text || draft.image !== image) {
+      draft = { group, text, image, key: randomUUID() };
+      draftSendRef.current = draft;
+    }
     setSendingMessage(true);
 
+    const sendEpoch = realtime.generation;
     try {
-      let attachmentsList = undefined;
-      if (imageToSend) {
+      if (image && !draft.attachments) {
         setUploadingAttachment(true);
-        const uploaded = await groupApi.uploadMessageAttachment(selectedGroup.id, imageToSend);
-        attachmentsList = [{
+        const uploaded = await groupApi.uploadMessageAttachment(group, image);
+        draft.attachments = [{
           ...uploaded,
-          width: imageToSend.width || uploaded.width,
-          height: imageToSend.height || uploaded.height,
+          width: image.width || uploaded.width,
+          height: image.height || uploaded.height,
         }];
       }
 
       shouldAutoScrollRef.current = true;
-      const msg = await groupApi.sendMessage(selectedGroup.id, text, undefined, attachmentsList);
-      setMessages((prev) => [...prev, msg]);
-      
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      const msg = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      draftSendRef.current = null;
+      setNewMessageText((current) => current.trim() === text ? '' : current);
+      setSelectedImageAttachment((current) => current === image ? null : current);
+      setShowEmojiPicker(false);
+      setMessages((prev) => prev.some((message) => message.id === msg.id) ? prev : [...prev, msg].sort(compareMessages));
       // Cập nhật ngay tin nhắn gần nhất cho nhóm này ở danh sách ngoài
       setLastMessageMap((prev) => ({
         ...prev,
@@ -979,7 +930,7 @@ export function GroupScreen({
           senderName: 'Bạn',
           content: msg.content || (msg.attachments && msg.attachments.length > 0 ? '[Hình ảnh]' : 'Đã gửi một tin nhắn'),
           time: 'Vừa xong',
-          unreadCount: 0,
+          unreadCount: prev[selectedGroup.id]?.unreadCount ?? selectedGroup.unreadMessageCount ?? 0,
         },
       }));
 
@@ -1619,17 +1570,32 @@ export function GroupScreen({
           >
               <ScrollView
                 ref={chatScrollViewRef}
+                onLayout={(event) => receipts.viewportLayout(event.nativeEvent.layout)}
                 style={styles.chatMessagesScrollView}
                 contentContainerStyle={styles.chatMessagesContentContainer}
                 showsVerticalScrollIndicator={false}
                 scrollEventThrottle={16}
                 onScroll={(e) => {
+                  receipts.scroll(e.nativeEvent);
                   const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
                   // Nếu cuộn lên cách đáy hơn 80px thì hiển thị nút cuộn xuống
                   const isCloseToBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - 80;
                   setShowScrollBottomBtn(!isCloseToBottom);
+                  chatScrollMetrics.current = { offset: contentOffset.y, height: contentSize.height };
+                  if (contentOffset.y < 100 && !isCloseToBottom) {
+                    void loadOlderMessages(() => {
+                      receipts.pauseUntilScroll();
+                      chatPrependAnchor.current = chatScrollMetrics.current;
+                    });
+                  }
                 }}
-                onContentSizeChange={() => {
+                onContentSizeChange={(_, height) => {
+                  const anchor = chatPrependAnchor.current;
+                  if (anchor) {
+                    chatPrependAnchor.current = null;
+                    chatScrollViewRef.current?.scrollTo({ y: anchor.offset + height - anchor.height, animated: false });
+                    return;
+                  }
                   if (shouldAutoScrollRef.current) {
                     chatScrollViewRef.current?.scrollToEnd({ animated: false });
                   }
@@ -1644,7 +1610,7 @@ export function GroupScreen({
                   </Text>
                 </View>
               ) : (
-                <View style={styles.chatStreamList}>
+                <View style={styles.chatStreamList} onLayout={(event) => receipts.rowsLayout(event.nativeEvent.layout)}>
                   {(() => {
                     // Tính toán tin nhắn cuối cùng mỗi thành viên đã xem (giống hệt bản Web)
                     const lastSeenMap: Record<string, string> = {};
@@ -1673,39 +1639,10 @@ export function GroupScreen({
                         })
                       : null;
 
-                    // Chỉ lấy số lượng tin nhắn mới nhất theo chatVisibleCount
-                    const nonHiddenMessages = messages.filter((m) => !hiddenMessageIds.includes(m.id));
-                    const hasOlderMessages = nonHiddenMessages.length > chatVisibleCount;
-                    const visibleMessages = hasOlderMessages
-                      ? nonHiddenMessages.slice(-chatVisibleCount)
-                      : nonHiddenMessages;
+                    const visibleMessages = shownMessages;
 
                     return (
                       <>
-                        {hasOlderMessages && (
-                          <View style={styles.chatLoadMoreWrap}>
-                            <Pressable
-                              style={[
-                                styles.chatLoadMoreBtn,
-                                isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
-                              ]}
-                              onPress={() => {
-                                shouldAutoScrollRef.current = false;
-                                setChatVisibleCount((prev) => Math.min(nonHiddenMessages.length, prev + 25));
-                              }}
-                            >
-                              <FinanceIcon name="chevron-up" size={15} color={isDark ? themeColors.textSecondary : '#475569'} />
-                              <Text
-                                style={[
-                                  styles.chatLoadMoreBtnText,
-                                  isDark && { color: themeColors.textSecondary },
-                                ]}
-                              >
-                                Xem các tin nhắn cũ hơn ({nonHiddenMessages.length - chatVisibleCount})
-                              </Text>
-                            </Pressable>
-                          </View>
-                        )}
                         {visibleMessages.map((msg, index, filteredArr) => {
                       const isFirstUnread = firstUnreadMsg && firstUnreadMsg.id === msg.id;
                       const isMe = msg.senderId === currentUser?.id;
@@ -1792,6 +1729,7 @@ export function GroupScreen({
                           key={msg.id}
                           onLayout={(e) => {
                             messageItemLayouts.current[msg.id] = e.nativeEvent.layout.y;
+                            receipts.rowLayout(msg.id, e.nativeEvent.layout);
                           }}
                         >
                           {/* Vạch phân cách Tin nhắn chưa đọc (chỉ hiện trước tin nhắn chưa đọc đầu tiên) */}
@@ -2272,7 +2210,7 @@ export function GroupScreen({
                     styles.chatTextInputWeb,
                     isDark && { color: themeColors.textPrimary },
                   ]}
-                  placeholder={selectedImageAttachment ? 'Thêm chú thích ảnh...' : 'Nhập tin nhắn...'}
+                  placeholder={selectedImageAttachment ? 'Thêm chú thích ảnh...' : typingLabel ? typingLabel + ' \u0111ang so\u1ea1n tin nh\u1eafn...' : 'Nhập tin nhắn...'}
                   placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
                   value={newMessageText}
                   onChangeText={setNewMessageText}
@@ -2856,7 +2794,7 @@ export function GroupScreen({
 
                   {(financeConfig?.useContributionPeriods || activeContributionPeriod) && (
                     <ContributionPeriods
-                      key={selectedGroup.id}
+                      key={`contribution-${selectedGroup.id}`}
                       groupId={selectedGroup.id}
                       members={members}
                       active={activeContributionPeriod}
@@ -3019,7 +2957,7 @@ export function GroupScreen({
 
                   {(financeConfig?.allowFundReimbursements || fundReimbursements.length > 0 || fundContributions.some((c) => c.status === 'PENDING')) && (
                     <FundOperations
-                      key={selectedGroup.id}
+                      key={`fund-ops-${selectedGroup.id}`}
                       groupId={selectedGroup.id}
                       userId={currentUser?.id}
                       canManage={!!isAdmin}
@@ -3939,7 +3877,7 @@ export function GroupScreen({
                 financeSettingsSection={
                   financeConfig ? (
                     <FinanceSettings
-                      key={selectedGroup.id}
+                      key={`finance-settings-${selectedGroup.id}`}
                       config={financeConfig}
                       canManage={!!isAdmin}
                       onSaved={setFinanceConfig}
@@ -6372,7 +6310,7 @@ export function GroupScreen({
             const typeInfo = GROUP_TYPE_MAP[item.groupType] || GROUP_TYPE_MAP.OTHER;
             const isOwner = item.myRole === 'OWNER' || (currentUser && item.ownerId === currentUser.id);
             const lastMsg = lastMessageMap[item.id];
-            const unread = lastMsg?.unreadCount || item.unreadMessageCount || 0;
+            const unread = lastMsg?.unreadCount ?? item.unreadMessageCount ?? 0;
 
             return (
               <Pressable

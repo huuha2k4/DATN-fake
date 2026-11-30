@@ -29,6 +29,7 @@ export default defineConfig(({ mode }) => {
       allowedHosts: true,
       hmr: false,
       proxy: {
+        '/ws/realtime': { target: backendTarget, ws: true, changeOrigin: true },
         '/api': {
           target: backendTarget,
           changeOrigin: true,

@@ -7,7 +7,6 @@ import io.jsonwebtoken.security.SignatureException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Component;
 
@@ -34,20 +33,23 @@ public class JwtTokenProvider {
     @Value("${app.jwt.issuer}")
     private String issuer;
     
+    private static final long MAX_ACCESS_TOKEN_TTL_MS = 900_000L;
     private SecretKey secretKey;
     
     @PostConstruct
     public void init() {
+        accessTokenExpiration = Math.min(accessTokenExpiration, MAX_ACCESS_TOKEN_TTL_MS);
         this.secretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
     }
     
-    public String generateAccessToken(User user) {
+    public String generateAccessToken(User user, UUID sessionId) {
         Instant now = Instant.now();
         Instant expiryDate = now.plusMillis(accessTokenExpiration);
         
         return Jwts.builder()
                 .subject(user.getId().toString())
                 .claim("sessionVersion", user.getSessionVersion())
+                .claim("sid", sessionId.toString())
                 .claim("email", user.getEmail())
                 .claim("role", user.getSystemRole().name())
                 .claim("subscription", user.getSubscriptionTier().name())
@@ -59,11 +61,6 @@ public class JwtTokenProvider {
                 .expiration(Date.from(expiryDate))
                 .signWith(secretKey)
                 .compact();
-    }
-    
-    public String generateAccessToken(Authentication authentication) {
-        User user = (User) authentication.getPrincipal();
-        return generateAccessToken(user);
     }
     
     public UUID getUserIdFromToken(String token) {
@@ -81,6 +78,19 @@ public class JwtTokenProvider {
                 .parseSignedClaims(token).getPayload();
     }
     
+    public record VerifiedAccess(UUID userId, long sessionVersion, UUID sessionId, Instant expiresAt) {}
+
+    public VerifiedAccess verifyAccess(String token) {
+        Claims claims = verifiedClaims(token);
+        Number version = claims.get("sessionVersion", Number.class);
+        String sessionId = claims.get("sid", String.class);
+        if (claims.getExpiration() == null || sessionId == null || version == null) {
+            throw new IllegalArgumentException("Missing access token claims");
+        }
+        return new VerifiedAccess(UUID.fromString(claims.getSubject()),
+                version.longValue(), UUID.fromString(sessionId), claims.getExpiration().toInstant());
+    }
+
     public String getEmailFromToken(String token) {
         Claims claims = Jwts.parser()
                 .verifyWith(secretKey)
@@ -93,11 +103,7 @@ public class JwtTokenProvider {
     
     public boolean validateToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith(secretKey)
-                    .requireIssuer(issuer)
-                    .build()
-                    .parseSignedClaims(token);
+            verifyAccess(token);
             return true;
         } catch (SignatureException ex) {
             log.error("Invalid JWT signature");
@@ -110,7 +116,7 @@ public class JwtTokenProvider {
         } catch (JwtException ex) {
             log.error("Invalid JWT claim or token: {}", ex.getMessage());
         } catch (IllegalArgumentException ex) {
-            log.error("JWT claims string is empty");
+            log.error("Required JWT claims are missing or invalid");
         }
         return false;
     }

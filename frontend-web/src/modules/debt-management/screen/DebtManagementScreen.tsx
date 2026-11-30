@@ -480,7 +480,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
             <span className="block text-xs font-bold text-[#334155] dark:text-rose-200/90">
               Khoản nợ (Đi vay)
             </span>
-            <p className="m-0 mt-0.5 truncate text-xl font-extrabold tabular-nums text-[#e11d48] dark:text-rose-400">
+            <p className="m-0 mt-0.5 truncate text-xl font-semibold tabular-nums text-[#e11d48] dark:text-rose-400">
               {formatCurrency(summary?.total_borrowing || 0)}
             </p>
             <span className="block text-[11px] text-[#64748B] dark:text-slate-400">
@@ -497,7 +497,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
             <span className="block text-xs font-bold text-[#334155] dark:text-emerald-200/90">
               Cho vay (Thu hồi)
             </span>
-            <p className="m-0 mt-0.5 truncate text-xl font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+            <p className="m-0 mt-0.5 truncate text-xl font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
               {formatCurrency(summary?.total_lending || 0)}
             </p>
             <span className="block text-[11px] text-[#64748B] dark:text-slate-400">
@@ -648,7 +648,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
                   {/* Col 2: Tổng nợ */}
                   <div className="flex items-center justify-between lg:block">
                     <span className="block text-[11px] font-medium text-[#64748B] dark:text-slate-400">Tổng nợ</span>
-                    <strong className="mt-0.5 block text-[13px] font-extrabold tabular-nums text-[#0F172A] dark:text-slate-100">
+                    <strong className="mt-0.5 block text-[13px] font-semibold tabular-nums text-[#0F172A] dark:text-slate-100">
                       {formatCurrency(item.principal_amount)}
                     </strong>
                   </div>
@@ -657,7 +657,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
                   <div className="flex items-center justify-between lg:block">
                     <span className="block text-[11px] font-medium text-[#64748B] dark:text-slate-400">Còn lại</span>
                     <strong
-                      className={`mt-0.5 block text-[13px] font-extrabold tabular-nums ${
+                      className={`mt-0.5 block text-[13px] font-semibold tabular-nums ${
                         isPaid
                           ? 'text-[#007F53] dark:text-emerald-400'
                           : isBorrowing
@@ -678,7 +678,7 @@ export function DebtManagementScreen({ onNotify }: Props) {
                       <div className="flex-1">
                         <ProgressBar percent={pct} colorClass={isBorrowing ? 'borrowing' : 'lending'} />
                       </div>
-                      <span className="w-9 shrink-0 text-right text-xs font-extrabold tabular-nums text-[#0F172A] dark:text-slate-100">
+                      <span className="w-9 shrink-0 text-right text-xs font-semibold tabular-nums text-[#0F172A] dark:text-slate-100">
                         {pct}%
                       </span>
                     </div>

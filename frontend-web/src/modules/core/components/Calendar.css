@@ -64,7 +64,7 @@
 
 /* Hôm nay */
 .finora-calendar .rdp-today .rdp-day_button {
-  font-weight: 800 !important;
+  font-weight: 600 !important;
   color: #007B58 !important;
   border: 1.5px solid #007B58 !important;
 }

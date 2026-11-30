@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { userApi } from '../../user/api/userApi';
-import { getStoredUser, saveAuthData, getStoredTokens } from '../../auth/api/authApi';
+import { getStoredUser } from '../../auth/api/authApi';
 import {
   User as UserIcon,
   Lock,
@@ -159,18 +159,15 @@ export const CompleteProfileModalWeb: React.FC<CompleteProfileModalWebProps> = (
       });
 
       // Lưu lại user mới cập nhật
-      const tokens = getStoredTokens();
-      if (currentUser && tokens) {
-        saveAuthData(
+      if (currentUser) {
+        localStorage.setItem("user", JSON.stringify(
           {
             ...currentUser,
             fullName: updated.fullName,
             username: updated.username || currentUser.username,
             dateOfBirth: updated.dateOfBirth || currentUser.dateOfBirth,
             avatarUrl: updated.avatarUrl || currentUser.avatarUrl,
-          },
-          tokens
-        );
+          }));
       }
 
       onSuccess();

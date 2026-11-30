@@ -1,3 +1,4 @@
+import { refreshResource } from './restPolling';
 import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
 import { invalidateMobileQueryCache } from '../../core/utils/mobileQueryCache';
 
@@ -253,6 +254,28 @@ export interface GroupMessageReaction {
   userName?: string;
 }
 
+export interface ChatSummary {
+  groupId: string;
+  groupName: string;
+  groupAvatar: string | null;
+  groupType: GroupType;
+  memberCount: number;
+  lastSenderId: string | null;
+  lastMessageId: string | null;
+  lastMessagePreview: string | null;
+  lastMessageType: GroupMessageResponse['messageType'] | null;
+  lastMessageAt: string | null;
+  lastSenderName: string | null;
+  unreadCount: number;
+  notificationEnabled: boolean;
+}
+
+export interface ChatHistory {
+  items: GroupMessageResponse[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
 export interface GroupMessageResponse {
   id: string;
   groupId: string;
@@ -386,7 +409,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(json?.message || `Lỗi HTTP ${res.status}`);
+    throw Object.assign(new Error(json?.message || `Lỗi HTTP ${res.status}`), { status: res.status });
   }
   return (json?.data !== undefined ? json.data : json) as T;
 }
@@ -710,6 +733,28 @@ export const groupApi = {
   },
 
   // 7. Tin nhắn trò chuyện nhóm (Group Chat)
+  getChatSummary(refresh?: { signal?: AbortSignal }): Promise<ChatSummary[]> {
+    return request('/groups/chat-summary', { signal: refresh?.signal });
+  },
+
+  getChatHistory(groupId: string, cursor?: string, signal?: AbortSignal): Promise<ChatHistory> {
+    return request(`/groups/${groupId}/messages/history?size=50${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`, { signal });
+  },
+
+  async getChatMessage(groupId: string, id: string, signal: AbortSignal): Promise<GroupMessageResponse | null> {
+    try { return await request(`/groups/${groupId}/messages/${id}`, { signal }); }
+    catch (error) { if ((error as { status?: number })?.status === 404) return null; throw error; }
+  },
+
+  async reportTyping(groupId: string, typing: boolean) {
+    await request(`/groups/${groupId}/messages/typing?typing=${typing}`, { method: 'POST' }).catch(() => {});
+  },
+
+  async getTypingUsers(groupId: string) {
+    const data = await request<{ typingUserIds: string[] }>(`/groups/${groupId}/messages/typing`);
+    return data.typingUserIds ?? [];
+  },
+
   async getMessages(groupId: string): Promise<GroupMessageResponse[]> {
     try {
       const data = await request<any>(`/groups/${groupId}/messages?page=0&size=50`);
@@ -726,7 +771,8 @@ export const groupApi = {
     groupId: string,
     content: string,
     expenseId?: string,
-    attachments?: MessageAttachmentItem[]
+    attachments?: MessageAttachmentItem[],
+    idempotencyKey: string = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   ): Promise<GroupMessageResponse> {
     let messageType: 'TEXT' | 'EXPENSE_CARD' | 'IMAGE' = 'TEXT';
     if (expenseId) {
@@ -736,15 +782,24 @@ export const groupApi = {
       messageType = isImg ? 'IMAGE' : 'TEXT';
     }
 
-    return await request<GroupMessageResponse>(`/groups/${groupId}/messages`, {
+    const path = `/groups/${groupId}/messages`;
+    const options = {
       method: 'POST',
-      body: JSON.stringify({
-        content,
-        messageType,
-        expenseId,
-        attachments,
-      }),
-    });
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ content, messageType, expenseId, attachments }),
+    };
+    const send = async () => {
+      const message = await request<GroupMessageResponse>(path, options);
+      if (!message?.id) throw new Error('Phản hồi gửi tin nhắn không đầy đủ');
+      return message;
+    };
+    try {
+      return await send();
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      if (status != null && status < 500) throw error;
+      return send();
+    }
   },
 
   async uploadChildWalletAvatar(groupId: string, file: { uri: string; name: string; type: string }): Promise<string> {
@@ -876,14 +931,12 @@ export const groupApi = {
 
   async markMessagesAsRead(groupId: string, messageIds: string[]): Promise<void> {
     if (!messageIds || messageIds.length === 0) return;
-    try {
-      await request<void>(`/groups/${groupId}/messages/mark-read`, {
-        method: 'POST',
-        body: JSON.stringify({ messageIds }),
-      });
-    } catch {
-      // ignore
-    }
+    await request<void>(`/groups/${groupId}/messages/mark-read`, {
+      method: 'POST',
+      body: JSON.stringify({ messageIds }),
+    });
+    const user = authStorage.getUser()?.id;
+    if (user) refreshResource(`chat-summary:${user}`);
   },
 
   // 8. Bình luận trên khoản chi / đóng góp quỹ (Comments)

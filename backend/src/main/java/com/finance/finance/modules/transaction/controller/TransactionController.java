@@ -155,41 +155,6 @@ public class TransactionController {
     }
     
     /**
-     * POST /api/v1/transactions/batch
-     * Batch create transactions
-     */
-    @PostMapping("/batch")
-    public ResponseEntity<BatchCreateResponse> batchCreateTransactions(
-            @AuthenticationPrincipal User user,
-            @Valid @RequestBody BatchCreateRequest request) {
-        
-        UUID userId = user.getId();
-        log.info("POST /transactions/batch - user: {}, count: {}", userId, request.getTransactions().size());
-        
-        BatchCreateResponse response = transactionService.batchCreateTransactions(userId, request);
-        
-        return ResponseEntity.ok(response);
-    }
-    
-    /**
-     * POST /api/v1/transactions/{id}/split
-     * Split a transaction into multiple parts
-     */
-    @PostMapping("/{id}/split")
-    public ResponseEntity<List<TransactionResponse>> splitTransaction(
-            @AuthenticationPrincipal User user,
-            @PathVariable UUID id,
-            @Valid @RequestBody SplitTransactionRequest request) {
-        
-        UUID userId = user.getId();
-        log.info("POST /transactions/{}/split - user: {}, parts: {}", id, userId, request.getSplits().size());
-        
-        List<TransactionResponse> response = transactionService.splitTransaction(userId, id, request);
-        
-        return ResponseEntity.ok(response);
-    }
-    
-    /**
      * GET /api/v1/transactions/summary
      * Get transaction summary by period
      */
@@ -276,23 +241,5 @@ public class TransactionController {
 
         TransactionResponse response = transactionService.uploadAttachment(userId, id, file);
         return ResponseEntity.ok(response);
-    }
-    
-    /**
-     * DELETE /api/v1/transactions/{id}/attachments/{attachmentId}
-     * Delete attachment
-     * TODO: Implement attachment deletion
-     */
-    @DeleteMapping("/{id}/attachments/{attachmentId}")
-    public ResponseEntity<Void> deleteAttachment(
-            @AuthenticationPrincipal User user,
-            @PathVariable UUID id,
-            @PathVariable UUID attachmentId) {
-        
-        UUID userId = user.getId();
-        log.info("DELETE /transactions/{}/attachments/{} - user: {}", id, attachmentId, userId);
-        
-        // TODO: Implement attachment deletion
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
     }
 }

@@ -242,7 +242,7 @@
   font-weight: 600;
   color: #0f172a;
   flex: 1;
-  letter-spacing: -0.2px;
+  letter-spacing: 0;
 }
 
 .mini-quick-arrow {

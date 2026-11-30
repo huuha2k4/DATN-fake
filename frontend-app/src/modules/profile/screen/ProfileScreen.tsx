@@ -1,3 +1,4 @@
+import { usePolledResource } from '../../group/api/restPolling';
 import React, { useEffect, useState } from 'react';
 import { Image, ImageBackground, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, ActivityIndicator } from 'react-native';
 import { AppAlert as Alert } from '../../../context/DialogContext';
@@ -49,24 +50,10 @@ export function ProfileScreen({
     onSubPageChange?.(currentSubPage !== 'MAIN');
   }, [currentSubPage, onSubPageChange]);
 
-  // Kiểm tra số lượng thông báo chưa đọc để hiển thị chấm đỏ
-  useEffect(() => {
-    let isMounted = true;
-    const fetchUnread = () => {
-      notificationApi
-        .getUnreadCount()
-        .then((count) => {
-          if (isMounted) setUnreadCount(count || 0);
-        })
-        .catch(() => {});
-    };
-    fetchUnread();
-    const interval = setInterval(fetchUnread, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
+  const badgeUser = authStorage.getUser()?.id;
+  useEffect(() => { setUnreadCount(0); }, [badgeUser]);
+  usePolledResource(badgeUser ? `notification-badge:${badgeUser}` : undefined, 30000,
+    notificationApi.getBadge, setUnreadCount);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const currentUser = authStorage.getUser();
 

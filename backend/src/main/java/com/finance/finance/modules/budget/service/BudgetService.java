@@ -39,6 +39,7 @@ public class BudgetService {
 
     private final BudgetRepository budgetRepository;
     private final BudgetItemRepository budgetItemRepository;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final CategoryRepository categoryRepository;
     private final TransactionRepository transactionRepository;
 
@@ -135,6 +136,7 @@ public class BudgetService {
                     .newValues(Map.of("totalAmount", budget.getTotalAmount()))
                     .build());
         }
+        budgetAlerts.evaluate(userId);
         return mapToResponse(budget, false);
     }
 
@@ -334,6 +336,7 @@ public class BudgetService {
                     .newValues(Map.of("totalAmount", budget.getTotalAmount()))
                     .build());
         }
+        budgetAlerts.evaluate(userId);
         return mapToResponse(budget, false);
     }
 
@@ -466,6 +469,7 @@ public class BudgetService {
 
         log.info("Budget item added successfully: {}", item.getId());
 
+        budgetAlerts.evaluate(userId, item.getCategoryId());
         return mapItemToResponse(item);
     }
 
@@ -505,6 +509,7 @@ public class BudgetService {
         recalculateBudgetItem(item, budget);
 
         log.info("Budget item updated successfully: {}", itemId);
+        budgetAlerts.evaluate(userId, item.getCategoryId());
         return mapItemToResponse(item);
     }
 
@@ -670,6 +675,7 @@ public class BudgetService {
         newBudget = budgetRepository.save(newBudget);
         log.info("Budget duplicated successfully: {}", newBudget.getId());
 
+        budgetAlerts.evaluate(userId);
         return mapToResponse(newBudget, false);
     }
 

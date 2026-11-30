@@ -18,4 +18,10 @@ public class NotificationListResponse {
 
     @JsonProperty("unread_count")
     private Long unreadCount;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private long totalItems;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private int totalPages;
 }

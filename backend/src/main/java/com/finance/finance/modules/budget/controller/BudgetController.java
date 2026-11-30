@@ -161,25 +161,6 @@ public class BudgetController {
     }
 
     /**
-     * Lấy trạng thái chi tiêu hiện tại
-     * GET /api/v1/budgets/{id}/status
-     */
-    @GetMapping("/{id}/status")
-    public ResponseEntity<Map<String, Object>> getBudgetStatus(
-            @AuthenticationPrincipal User user,
-            @PathVariable UUID id) {
-        log.info("Get budget status: {} for user: {}", id, user.getId());
-
-        BudgetStatusResponse statusResponse = budgetService.getBudgetStatus(user.getId(), id);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("success", true);
-        response.put("data", statusResponse);
-
-        return ResponseEntity.ok(response);
-    }
-
-    /**
      * Thêm budget item (category) vào ngân sách
      * POST /api/v1/budgets/{id}/items
      * Idempotent: Prevent duplicate budget item creation
@@ -266,24 +247,4 @@ public class BudgetController {
         return ResponseEntity.ok(response);
     }
 
-    /**
-     * Copy ngân sách sang kỳ khác
-     * POST /api/v1/budgets/{id}/duplicate
-     */
-    @PostMapping("/{id}/duplicate")
-    public ResponseEntity<Map<String, Object>> duplicateBudget(
-            @AuthenticationPrincipal User user,
-            @PathVariable UUID id,
-            @Valid @RequestBody DuplicateBudgetRequest request) {
-        log.info("Duplicate budget: {} for user: {}", id, user.getId());
-
-        BudgetResponse budgetResponse = budgetService.duplicateBudget(user.getId(), id, request);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("success", true);
-        response.put("data", budgetResponse);
-        response.put("message", "Đã tạo ngân sách mới từ template");
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
-    }
 }

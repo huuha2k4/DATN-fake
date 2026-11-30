@@ -75,6 +75,7 @@ public class ChildWalletService {
     private final PasswordEncoder passwordEncoder;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final CategoryRepository categoryRepository;
     private final GroupFundRepository groupFundRepository;
     private final GroupExpenseRepository groupExpenseRepository;
@@ -395,6 +396,7 @@ public class ChildWalletService {
                     .source(TransactionSource.MANUAL)
                     .build();
             transactionRepository.save(parentTx);
+            budgetAlerts.evaluate(parentTx.getUserId(),parentTx.getCategoryId());
         }
 
         // Add to balance

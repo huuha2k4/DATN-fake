@@ -241,7 +241,7 @@ public class FinAiToolExecutor {
                 TransactionFilter.builder().accountId(accountId).build(), groupBy);
         return Map.of("source", "CHILD_WALLET", "period", Map.of("fromDate", from, "toDate", to),
                 "summary", report.summary(), "byCategory", report.byCategory(), "byPeriod", report.byPeriod(),
-                "recentExpenses", report.recentExpenses());
+                "recentExpenses", report.recentExpenses(), "recentWalletOutflows", report.recentWalletOutflows());
     }
 
     private String formatVndDisplay(BigDecimal amount) {
@@ -308,8 +308,12 @@ public class FinAiToolExecutor {
                 safe.put("role", member.getRole());
                 safe.put("childProfile", member.isChildProfile());
                 if (member.getUser() != null) {
-                    safe.put("name", member.getUser().getDisplayName() != null
-                            ? member.getUser().getDisplayName() : member.getUser().getFullName());
+                    var u = member.getUser();
+                    String displayName = u.getDisplayName() != null && !u.getDisplayName().isBlank() ? u.getDisplayName() : null;
+                    String fullName = u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : null;
+                    String resolvedName = displayName != null ? displayName : (fullName != null ? fullName : u.getEmail());
+                    safe.put("name", resolvedName);
+                    if (fullName != null) safe.put("fullName", fullName);
                 }
                 return safe;
             }).toList();

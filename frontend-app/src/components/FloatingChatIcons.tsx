@@ -1,9 +1,15 @@
+import { compareMessages } from '../../../frontend-web/src/modules/core/realtime/history';
+import { useGroupRevocation, useTypingReporter } from '../modules/core/realtime/hooks';
+import { realtime } from '../modules/core/realtime/client';
+import { useChatHistory } from '../modules/group/api/useChatHistory';
+import { refreshResource, usePolledResource } from '../modules/group/api/restPolling';
+import { randomUUID } from 'expo-crypto';
+import { useVisibleMessageReceipts } from '../modules/group/api/useVisibleMessageReceipts';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Animated,
-  AppState,
   Dimensions,
   Easing,
   FlatList,
@@ -81,9 +87,10 @@ interface FloatingChatIconsProps {
   visible?: boolean;
 }
 
+type PreviewGroup = Pick<GroupResponse, 'id' | 'name' | 'groupType' | 'avatarKey' | 'memberCount'>;
 interface GroupChatSummary {
-  group: GroupResponse;
-  lastMessage?: GroupMessageResponse | null;
+  group: PreviewGroup;
+  lastMessage?: Pick<GroupMessageResponse, 'senderId' | 'sender' | 'createdAt' | 'messageType' | 'content'> | null;
   unreadCount: number;
 }
 
@@ -105,13 +112,7 @@ const AI_QUICK_CHIPS = [
 ];
 
 // Hàm sắp xếp tin nhắn tăng dần theo thời gian (cũ ở trên, mới ở dưới)
-function sortMessagesChronologically(list: GroupMessageResponse[]): GroupMessageResponse[] {
-  return [...list].sort((a, b) => {
-    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-    return timeA - timeB;
-  });
-}
+
 
 // Định dạng vạch phân cách ngày giống trong phòng trò chuyện nhóm & Messenger
 function formatMessengerDateDivider(dateStr: string): string {
@@ -187,7 +188,7 @@ function FormattedAiText({
         if (part.startsWith('**') && part.endsWith('**')) {
           const boldContent = part.slice(2, -2);
           return (
-            <Text key={idx} style={{ fontWeight: '800' }}>
+            <Text key={idx} style={{ fontWeight: '700' }}>
               {boldContent}
             </Text>
           );
@@ -251,7 +252,7 @@ export function FloatingChatIcons({
   const [activePopup, setActivePopup] = useState<'AI' | 'GROUPS' | 'ACTIVE_GROUP_CHAT' | null>(null);
 
   // Nhóm đang mở chat trực tiếp trong popup
-  const [selectedGroup, setSelectedGroup] = useState<GroupResponse | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState<PreviewGroup | null>(null);
   const [groupMessages, setGroupMessages] = useState<GroupMessageResponse[]>([]);
   const [groupInputText, setGroupInputText] = useState('');
   const [sendingGroupMsg, setSendingGroupMsg] = useState(false);
@@ -377,155 +378,62 @@ export function FloatingChatIcons({
     return unsub;
   }, [activePopup, closePopup]);
 
-  // Nạp danh sách các nhóm
-  const loadGroupChats = useCallback(async () => {
-    try {
-      const groups = await groupApi.getGroups();
-      if (!Array.isArray(groups) || groups.length === 0) {
-        setGroupSummaries([]);
-        setTotalUnread(0);
-        return;
-      }
-
-      const summaries = await Promise.all(
-        groups.map(async (g) => {
-          try {
-            const msgs = await groupApi.getMessages(g.id).catch(() => []);
-            const sorted = sortMessagesChronologically(msgs || []);
-            const lastMsg = sorted.length > 0 ? sorted[sorted.length - 1] : null;
-
-            // Tính chính xác số lượng tin nhắn chưa đọc đối với user hiện tại
-            let unread = 0;
-            const currentUserId = currentUser?.id;
-            if (currentUserId && sorted.length > 0) {
-              const myIdStr = String(currentUserId).toLowerCase();
-              unread = sorted.filter((m) => {
-                if (m.senderId === currentUserId) return false;
-                const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
-                return !readList.includes(myIdStr);
-              }).length;
-            } else {
-              unread = g.unreadMessageCount || 0;
-            }
-
-            return {
-              group: g,
-              lastMessage: lastMsg,
-              unreadCount: unread,
-            };
-          } catch {
-            return {
-              group: g,
-              lastMessage: null,
-              unreadCount: 0,
-            };
-          }
-        })
-      );
-
-      setGroupSummaries(summaries);
-      const sumUnread = summaries.reduce((acc, curr) => acc + (curr.unreadCount || 0), 0);
-      setTotalUnread(sumUnread);
-    } catch {
-      // ignore
-    } finally {
+  const summaryKey = currentUser?.id ? `chat-summary:${currentUser.id}` : undefined;
+  useEffect(() => { setGroupSummaries([]); setTotalUnread(0); }, [summaryKey]);
+  usePolledResource(summaryKey, activePopup === 'GROUPS' || activePopup === 'ACTIVE_GROUP_CHAT' ? 4000 : 15000,
+    groupApi.getChatSummary, (rows) => {
+      setGroupSummaries(rows.map((row) => ({
+        group: { id: row.groupId, name: row.groupName, avatarKey: row.groupAvatar || undefined,
+          groupType: row.groupType, memberCount: row.memberCount },
+        lastMessage: row.lastMessageId ? {
+          senderId: row.lastSenderId || '',
+          sender: { id: row.lastSenderId || '', fullName: row.lastSenderName || 'Thành viên' },
+          createdAt: row.lastMessageAt || '', messageType: row.lastMessageType || 'TEXT',
+          content: row.lastMessagePreview || '',
+        } : null,
+        unreadCount: row.unreadCount,
+      })));
+      setTotalUnread(rows.reduce((sum, row) => sum + row.unreadCount, 0));
       setLoadingGroups(false);
-    }
-  }, [currentUser?.id]);
-
-  useEffect(() => {
-    setLoadingGroups(true);
-    loadGroupChats();
-    // Chỉ poll thường xuyên (4s) khi popup chat đang mở & app đang active; khi đóng chỉ kiểm tra mỗi 15s
-    const isGroupPopupOpen = activePopup === 'GROUPS' || activePopup === 'ACTIVE_GROUP_CHAT';
-    const pollMs = isGroupPopupOpen ? 4000 : 15000;
-    const pollInterval = setInterval(() => {
-      if (AppState.currentState === 'active') {
-        loadGroupChats();
-      }
-    }, pollMs);
-    const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') loadGroupChats();
     });
-    return () => {
-      clearInterval(pollInterval);
-      appStateSub.remove();
-    };
-  }, [loadGroupChats, activePopup]);
 
-  // Polling tự động lấy tin nhắn mới mỗi 3.5 giây khi đang mở phòng chat nhóm trong popup
+  const roomId = activePopup === 'ACTIVE_GROUP_CHAT' ? selectedGroup?.id : undefined;
+  const groupReceipts = useVisibleMessageReceipts(roomId, currentUser?.id, groupMessages, setGroupMessages);
+  const typingRoom = roomId;
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  useEffect(() => { setTypingUsers([]); }, [typingRoom, currentUser?.id]);
+  useTypingReporter(typingRoom, groupInputText, groupApi.reportTyping);
+  usePolledResource(typingRoom && currentUser?.id ? 'typing:' + currentUser.id + ':' + typingRoom : undefined,
+    3000, () => groupApi.getTypingUsers(typingRoom!), ids => setTypingUsers(ids.filter(id => id !== currentUser?.id)), () => setTypingUsers([]));
+  const typingLabel = typingUsers.map(id => {
+    const user = groupMembers.find(member => member.userId === id)?.user;
+    return user?.fullName || 'Ai đó';
+  }).join(', ');
+  useGroupRevocation(group => {
+    if (selectedGroup?.id === group) {
+      setSelectedGroup(null);
+      setGroupMessages([]);
+      setGroupInputText('');
+      setTypingUsers([]);
+      setActivePopup('GROUPS');
+    }
+  }, () => { setSelectedGroup(null); setGroupMessages([]); setGroupInputText(''); });
+  const loadOlderMessages = useChatHistory(currentUser?.id, roomId, 3500, setGroupMessages);
+  const didPositionRoom = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (activePopup !== 'ACTIVE_GROUP_CHAT' || !selectedGroup?.id) return;
-    const msgInterval = setInterval(async () => {
-      try {
-        const msgs = await groupApi.getMessages(selectedGroup.id);
-        const sorted = sortMessagesChronologically(msgs || []);
-        setGroupMessages(sorted);
+    if (!roomId || groupMessages[0]?.groupId !== roomId || didPositionRoom.current === roomId) return;
+    const timer = setTimeout(() => {
+      didPositionRoom.current = roomId;
+      groupChatScrollRef.current?.scrollToEnd({ animated: false });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [roomId, groupMessages.length]);
 
-        // Tự động đánh dấu đã xem nếu có tin nhắn mới từ người khác
-        const myId = currentUser?.id;
-        if (myId && sorted.length > 0) {
-          const myIdStr = String(myId).toLowerCase();
-          const unreadIds = sorted
-            .filter((m) => {
-              if (m.senderId === myId) return false;
-              const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
-              return !readList.includes(myIdStr);
-            })
-            .map((m) => m.id);
-
-          if (unreadIds.length > 0) {
-            groupApi.markMessagesAsRead(selectedGroup.id, unreadIds).catch(() => { });
-          }
-        }
-      } catch {
-        // ignore polling error
-      }
-    }, 3500);
-
-    return () => clearInterval(msgInterval);
-  }, [activePopup, selectedGroup?.id, currentUser?.id]);
-
-  // Nạp tin nhắn khi mở chat 1 nhóm cụ thể trong popup và tự động đánh dấu đã xem
-  const loadActiveGroupMessages = useCallback(async (groupId: string) => {
-    try {
-      groupApi.getMembers(groupId).then((mems) => setGroupMembers(mems || [])).catch(() => { });
-      const msgs = await groupApi.getMessages(groupId);
-      const sorted = sortMessagesChronologically(msgs || []);
-      setGroupMessages(sorted);
-
-      // Tự động đánh dấu đã xem các tin nhắn chưa đọc của nhóm khi vào xem
-      const myId = currentUser?.id;
-      if (myId && sorted.length > 0) {
-        const myIdStr = String(myId).toLowerCase();
-        const unreadIds = sorted
-          .filter((m) => {
-            if (m.senderId === myId) return false;
-            const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
-            return !readList.includes(myIdStr);
-          })
-          .map((m) => m.id);
-
-        if (unreadIds.length > 0) {
-          groupApi.markMessagesAsRead(groupId, unreadIds).catch(() => { });
-          // Cập nhật ngay unreadCount của nhóm này về 0
-          setGroupSummaries((prev) =>
-            prev.map((s) => (s.group.id === groupId ? { ...s, unreadCount: 0 } : s))
-          );
-          setTotalUnread((prev) => Math.max(0, prev - unreadIds.length));
-        }
-      }
-
-      setTimeout(() => {
-        groupChatScrollRef.current?.scrollToEnd({ animated: false });
-      }, 120);
-    } catch { }
-  }, [currentUser?.id]);
-
-  const handleSelectGroup = (group: GroupResponse) => {
+  const handleSelectGroup = (group: PreviewGroup) => {
     setSelectedGroup(group);
     setActivePopup('ACTIVE_GROUP_CHAT');
-    loadActiveGroupMessages(group.id);
+    didPositionRoom.current = undefined;
+    groupApi.getMembers(group.id).then((members) => setGroupMembers(members || [])).catch(() => {});
   };
 
   // Chọn ảnh từ thư viện để gửi trong popup chat nhóm
@@ -561,6 +469,11 @@ export function FloatingChatIcons({
   };
 
   // Gửi tin nhắn vào nhóm (hỗ trợ kèm ảnh)
+  const draftSendRef = useRef<{
+    group: string; text: string; image: typeof selectedGroupImage; key: string;
+    attachments?: Awaited<ReturnType<typeof groupApi.uploadMessageAttachment>>[];
+  } | null>(null);
+
   const handleSendGroupMessage = async () => {
     if (!selectedGroup) return;
     const hasText = groupInputText.trim().length > 0;
@@ -568,30 +481,39 @@ export function FloatingChatIcons({
     if (!hasText && !hasImage) return;
     if (sendingGroupMsg || uploadingGroupImage) return;
 
-    const txt = groupInputText.trim();
-    const imageToSend = selectedGroupImage;
-    setGroupInputText('');
-    setSelectedGroupImage(null);
+    const group = selectedGroup.id;
+    const text = groupInputText.trim();
+    const image = selectedGroupImage;
+    let draft = draftSendRef.current;
+    if (!draft || draft.group !== group || draft.text !== text || draft.image !== image) {
+      draft = { group, text, image, key: randomUUID() };
+      draftSendRef.current = draft;
+    }
     setSendingGroupMsg(true);
 
+    const sendEpoch = realtime.generation;
     try {
-      let attachmentsList = undefined;
-      if (imageToSend) {
+      if (image && !draft.attachments) {
         setUploadingGroupImage(true);
-        const uploaded = await groupApi.uploadMessageAttachment(selectedGroup.id, imageToSend);
-        attachmentsList = [{
+        const uploaded = await groupApi.uploadMessageAttachment(group, image);
+        draft.attachments = [{
           ...uploaded,
-          width: imageToSend.width || uploaded.width,
-          height: imageToSend.height || uploaded.height,
+          width: image.width || uploaded.width,
+          height: image.height || uploaded.height,
         }];
       }
 
-      const newMsg = await groupApi.sendMessage(selectedGroup.id, txt, undefined, attachmentsList);
-      setGroupMessages((prev) => [...prev, newMsg]);
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      const newMsg = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      draftSendRef.current = null;
+      setGroupInputText((current) => current.trim() === text ? '' : current);
+      setSelectedGroupImage((current) => current === image ? null : current);
+      setGroupMessages((prev) => prev.some((message) => message.id === newMsg.id) ? prev : [...prev, newMsg].sort(compareMessages));
       setTimeout(() => {
         groupChatScrollRef.current?.scrollToEnd({ animated: true });
       }, 100);
-      loadGroupChats();
+      if (summaryKey) refreshResource(summaryKey);
     } catch {
       // ignore
     } finally {
@@ -778,7 +700,7 @@ export function FloatingChatIcons({
   if (!visible) return null;
 
   // Lấy avatar thực tế đã cài đặt cho nhóm
-  const renderGroupAvatar = (group: GroupResponse, size = 42) => {
+  const renderGroupAvatar = (group: PreviewGroup, size = 42) => {
     const customAvatarUri = group.avatarKey ? userProfileApi.formatAvatarUrl(group.avatarKey) : null;
     const defaultIcon = GROUP_DEFAULT_ICONS[group.groupType] || GROUP_DEFAULT_ICONS.PROJECT;
 
@@ -951,7 +873,7 @@ export function FloatingChatIcons({
                 <View style={[styles.cardHeaderEmerald, !isDark && styles.cardHeaderLight]}>
                   <View style={styles.headerLeftRow}>
                     <View style={[styles.aiHeaderAvatarBox, !isDark && styles.aiHeaderAvatarBoxLight]}>
-                      <Image source={finAiAvatarImg} style={styles.aiHeaderAvatarImg} resizeMode="contain" />
+                      <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.aiHeaderAvatarImg} resizeMode="cover" />
                     </View>
                     <View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -998,7 +920,7 @@ export function FloatingChatIcons({
                         ]}
                       >
                         {msg.sender === 'ai' && (
-                          <Image source={finAiAvatarImg} style={styles.msgAvatarImg} resizeMode="contain" />
+                          <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.msgAvatarImg} resizeMode="cover" />
                         )}
                         <View
                           style={[
@@ -1041,7 +963,7 @@ export function FloatingChatIcons({
 
                   {aiLoading && (
                     <View style={[styles.messageRow, styles.messageRowAi]}>
-                      <Image source={finAiAvatarImg} style={styles.msgAvatarImg} resizeMode="contain" />
+                      <Image source={isDark ? finAiAvatarDarkImg : finAiAvatarImg} style={styles.msgAvatarImg} resizeMode="cover" />
                       <View style={[styles.msgBubble, isDark ? styles.msgBubbleAi : styles.msgBubbleAiLight, styles.aiTypingBubble]}>
                         <ActivityIndicator size="small" color={isDark ? '#34D399' : '#059669'} />
                         <Text style={[styles.aiTypingText, isDark && { color: '#A7F3D0' }]}>
@@ -1283,13 +1205,19 @@ export function FloatingChatIcons({
                 {/* Danh sách tin nhắn phòng chat */}
                 <ScrollView
                   ref={groupChatScrollRef}
+                  maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+                  onLayout={(event) => groupReceipts.viewportLayout(event.nativeEvent.layout)}
                   style={styles.chatScrollView}
                   contentContainerStyle={styles.chatScrollContent}
                   showsVerticalScrollIndicator={false}
                   onScroll={(e) => {
+                    groupReceipts.scroll(e.nativeEvent);
                     const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
                     const isCloseToBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - 60;
                     setShowScrollBottomBtn(!isCloseToBottom);
+                    if (contentOffset.y < 100 && !isCloseToBottom) {
+                      void loadOlderMessages(() => groupReceipts.pauseUntilScroll());
+                    }
                   }}
                   scrollEventThrottle={16}
                 >
@@ -1343,6 +1271,7 @@ export function FloatingChatIcons({
                         )}
 
                         <View
+                          onLayout={(event) => groupReceipts.rowLayout(m.id, event.nativeEvent.layout)}
                           style={[
                             styles.messageRow,
                             isMe ? styles.messageRowUser : styles.messageRowAi,
@@ -1565,7 +1494,7 @@ export function FloatingChatIcons({
 
                   <TextInput
                     style={[styles.inputField, !isDark && styles.inputFieldLight]}
-                    placeholder={selectedGroupImage ? 'Thêm chú thích ảnh...' : 'Nhắn tin vào nhóm...'}
+                    placeholder={selectedGroupImage ? 'Thêm chú thích ảnh...' : typingLabel ? typingLabel + ' \u0111ang so\u1ea1n tin nh\u1eafn...' : 'Nhắn tin vào nhóm...'}
                     placeholderTextColor={isDark ? '#6EE7B7' : '#94A3B8'}
                     value={groupInputText}
                     onChangeText={setGroupInputText}
@@ -1996,47 +1925,54 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     zIndex: 9999,
   },
   floatingBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.2,
+    borderColor: '#A7F3D0',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 10,
+    shadowColor: '#065F46',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 4,
   },
   floatingBtnDark: {
-    shadowOpacity: 0.55,
+    backgroundColor: '#1E293B',
+    borderColor: 'rgba(52, 211, 153, 0.35)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.35,
   },
   floatingBtnActive: {
-    backgroundColor: '#064E3B',
-    transform: [{ scale: 1.05 }],
+    backgroundColor: '#065F46',
+    borderColor: '#059669',
+    transform: [{ scale: 1.04 }],
   },
   floatingBtnPressed: {
-    transform: [{ scale: 0.92 }],
+    transform: [{ scale: 0.94 }],
     opacity: 0.9,
   },
   chatGroupBtn: {
-    backgroundColor: 'transparent',
+    overflow: 'hidden',
   },
   chatGroupFloatingImg: {
     width: '100%',
     height: '100%',
-    borderRadius: 27,
+    borderRadius: 25,
   },
   finAiBtn: {
-    backgroundColor: 'transparent',
+    overflow: 'hidden',
   },
   finAiAvatarImg: {
     width: '100%',
     height: '100%',
-    borderRadius: 27,
+    borderRadius: 25,
   },
   sparkleDot: {
     position: 'absolute',
@@ -2068,7 +2004,7 @@ const styles = StyleSheet.create({
   badgeText: {
     color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
   },
 
   /* Màn mờ nhẹ đóng popup */
@@ -2127,15 +2063,15 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#34D399',
+    overflow: 'hidden',
   },
   aiHeaderAvatarImg: {
-    width: 26,
-    height: 26,
+    width: '100%',
+    height: '100%',
+    borderRadius: 18,
   },
   groupHeaderBadge: {
     width: 34,
@@ -2177,7 +2113,7 @@ const styles = StyleSheet.create({
   verifiedCheckTxt: {
     color: '#064E3B',
     fontSize: 9,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   headerRightActions: {
     flexDirection: 'row',
@@ -2270,7 +2206,7 @@ const styles = StyleSheet.create({
   unreadBadgeTxtEmerald: {
     color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
   },
 
   /* Chat Messages View */
@@ -2361,7 +2297,7 @@ const styles = StyleSheet.create({
   userSenderAvatarTxt: {
     color: '#FFFFFF',
     fontSize: 10.5,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   senderNameLabel: {
     fontSize: 10.5,
@@ -2609,8 +2545,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAF9',
   },
   aiHeaderAvatarBoxLight: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: 'transparent',
+    borderColor: 'transparent',
   },
   headerTitleTxtLight: {
     color: '#0F172A',
@@ -2768,7 +2704,7 @@ const styles = StyleSheet.create({
   },
   reactionModalTitle: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#0F172A',
   },
   reactionModalCloseText: {
@@ -2798,7 +2734,7 @@ const styles = StyleSheet.create({
   },
   reactionModalTabTextActive: {
     color: '#059669',
-    fontWeight: '800',
+    fontWeight: '700',
   },
   reactionModalTabEmojiText: {
     fontSize: 12,
@@ -2832,7 +2768,7 @@ const styles = StyleSheet.create({
   },
   reactionModalAvatarInitial: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#FFFFFF',
   },
   reactionModalUserName: {

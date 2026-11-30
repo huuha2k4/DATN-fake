@@ -1,3 +1,6 @@
+import { refreshAccessToken } from '../../core/api/api';
+import { announceWebSession, getWebSessionEpoch, withWebSessionLock, getWebAccessToken, setWebAccessToken, WEB_SESSION_KEY } from '../../core/api/sessionSignal';
+export { getWebSessionEpoch } from '../../core/api/sessionSignal';
 import { clearQueryCache } from '../../core/utils/queryCache';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api/v1';
@@ -18,7 +21,6 @@ export interface LoginRequest {
 
 export interface AuthTokens {
   access_token: string;
-  refresh_token: string;
   token_type: string;
   expires_in: number;
 }
@@ -89,69 +91,43 @@ export const authApi = {
   },
 
   async register(data: RegisterRequest): Promise<AuthResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/register`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Đăng ký thất bại');
-    }
-
-    return response.json();
+    return openWebSession('register', data, 'Đăng ký thất bại');
   },
 
   async login(data: LoginRequest): Promise<AuthResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/login`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Đăng nhập thất bại');
-    }
-
-    return response.json();
+    return openWebSession('login', data, 'Đăng nhập thất bại');
   },
 
   async loginWithGoogle(idToken: string): Promise<AuthResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/google`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ idToken }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Đăng nhập Google thất bại');
-    }
-
-    return response.json();
+    return openWebSession('google', { idToken }, 'Đăng nhập Google thất bại');
   },
 
   async logout(allDevices = false): Promise<void> {
-    const token = localStorage.getItem('access_token');
-    const response = await fetch(`${API_BASE_URL}/auth/logout`, {
+    const epoch = getWebSessionEpoch();
+    const marker = localStorage.getItem(WEB_SESSION_KEY);
+    const send = (token: string) => fetch(`${API_BASE_URL}/auth/logout`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
+        'X-Finora-Session': 'web',
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ all_devices: allDevices }),
     });
 
-    if (!response.ok) {
-      throw new Error('Đăng xuất thất bại');
+    try {
+      let token = getWebAccessToken() || await refreshAccessToken();
+      let response = await withWebSessionLock(() =>
+        getWebSessionEpoch() === epoch && localStorage.getItem(WEB_SESSION_KEY) === marker ? send(token) : undefined);
+      if (response?.status === 401) {
+        token = await refreshAccessToken();
+        response = await withWebSessionLock(() =>
+          getWebSessionEpoch() === epoch && localStorage.getItem(WEB_SESSION_KEY) === marker ? send(token) : undefined);
+      }
+      if (response && !response.ok) throw new Error('Logout failed');
+    } finally {
+      if (getWebSessionEpoch() === epoch && localStorage.getItem(WEB_SESSION_KEY) === marker) clearAuthData();
     }
   },
 
@@ -231,18 +207,34 @@ export const authApi = {
   },
 };
 
-export const saveAuthData = (user: User, tokens: AuthTokens) => {
-  clearQueryCache();
-  localStorage.setItem('user', JSON.stringify(user));
-  localStorage.setItem('access_token', tokens.access_token);
-  localStorage.setItem('refresh_token', tokens.refresh_token);
-};
+async function openWebSession(path: string, payload: unknown, errorMessage: string): Promise<AuthResponse> {
+  return withWebSessionLock(async () => {
+    const response = await fetch(`${API_BASE_URL}/auth/${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Finora-Session': 'web' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || errorMessage);
+    }
+    const result: AuthResponse = await response.json();
+    clearQueryCache();
+    localStorage.setItem('user', JSON.stringify(result.data.user));
+    localStorage.setItem(WEB_SESSION_KEY, globalThis.crypto?.randomUUID?.() ?? String(Date.now()));
+    setWebAccessToken(result.data.tokens.access_token);
+    announceWebSession(true);
+    return result;
+  });
+}
 
 export const clearAuthData = () => {
   clearQueryCache();
+  setWebAccessToken(null);
   localStorage.removeItem('user');
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
+  localStorage.removeItem(WEB_SESSION_KEY);
+  announceWebSession(true);
 };
 
 export const getStoredUser = (): User | null => {
@@ -250,18 +242,4 @@ export const getStoredUser = (): User | null => {
   return userData ? JSON.parse(userData) : null;
 };
 
-export const getStoredTokens = (): AuthTokens | null => {
-  const accessToken = localStorage.getItem('access_token');
-  const refreshToken = localStorage.getItem('refresh_token');
-  if (!accessToken) return null;
-  return {
-    access_token: accessToken,
-    refresh_token: refreshToken || '',
-    token_type: 'Bearer',
-    expires_in: 3600,
-  };
-};
-
-export const isAuthenticated = (): boolean => {
-  return !!localStorage.getItem('access_token');
-};
+export const isAuthenticated = (): boolean => !!getWebAccessToken();

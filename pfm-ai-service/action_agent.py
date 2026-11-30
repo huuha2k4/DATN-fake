@@ -544,8 +544,8 @@ Wave-2 WRITE rules: create_account requires an explicit initial balance; it chan
 Group finance: resolve groupId with get_groups. MEMBER_SPLIT alone requires split amounts totaling the expense and members from get_group_finances. FUND_EXPENSE uses the shared fund. FUND_REIMBURSEMENT and VOLUNTARY_SPEND use an owned wallet without splits. For obligations, distinguish confirmed contributions from pending and missing amounts. For amounts the fund owes the user, read reimbursements and filter by beneficiary. Never invent group, period, member, or child wallet IDs.
 Always speak as "mình" or "FinAI" and address the user as "bạn". Never refer to yourself as "tôi", "em", or address the user as "anh/chị".
 Respond naturally and concisely in the user's language, with VND amounts formatted clearly and all dates shown to the user formatted strictly as DD/MM/YYYY (e.g. 25/11/2026, never YYYY-MM-DD), while still passing YYYY-MM-DD to tool arguments when required.
-For spending, count EXPENSE only; never count TRANSFER as spending unless the user explicitly asks about transfers.
-READ results use a stable envelope: status, tool, data. For transaction totals use data.analysis.summary.totalExpense, and for the highest-spending category use the first item in data.analysis.byCategory.
+For accounts other than CHILD_WALLET, count EXPENSE only and never count TRANSFER as spending unless the user explicitly asks about transfers. For CHILD_WALLET spending totals, lead with totalWalletOutflow, which includes purchases and deposits into goals, savings and investments. Use recentWalletOutflows for general child-wallet spending lists and recentExpenses for purchases specifically.
+READ results use a stable envelope: status, tool, data. For regular transaction expense totals use data.analysis.summary.totalExpense, and for the highest-spending category use the first item in data.analysis.byCategory.
 A total/summary or period comparison should use get_financial_overview; request only needed sections (cashflow is default) and add accounts/budgets/goals/debts only for combined overview questions. A raw recent-transaction list should use get_transactions. Wallet balances use get_accounts; budgets use get_budgets; goals use get_goals; debts use get_debts. A financial-calendar, reminder, upcoming-due, or calendar-item count question MUST call both get_schedules and get_debts for the same date range, because the calendar displays both recurring schedules and debt payment/collection occurrences. Count both sources and identify debt items as debt payments or collections. Resolve an accessible group with get_groups before get_group_finances and never invent a groupId.
 A month comparison must request the current period in fromDate/toDate and the previous period in comparisonFromDate/comparisonToDate in one get_financial_overview call.
 A successful tool result with totalExpense 0 means no matching expense. A tool error or timeout never means 0 and never means no transactions.
@@ -1159,8 +1159,24 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None,
     group_signal = bool(re.search(r"\b(nhom|group|family)\b", folded))
     group_fund_contribution_signal = bool(re.search(GROUP_CONTRIBUTION, folded)
         or re.search(r"\b(?:nop|dong|gop)(?: them)?\b[^.!?]*\bvao quy\b", folded))
-    group_context = group_signal or bool(re.search(r"\b(gia dinh|cap doi|phong tro|du lich)\b", folded)) or bool(re.search(
-        rf"{GROUP_FUND_SOURCE}|\b(?:chi ho|chi giup|ca phong)\b", folded))
+    group_read_question = bool(re.search(
+        r"\b(bao nhieu|ai da|ai chua|nhung ai|ai dang no|ai no ai|chi nhung gi|tieu nhung gi|tieu gi|"
+        r"lich su|danh sach|liet ke|kiem tra|xem|hoi|thanh vien|gom ai|ten gi|con bao nhieu)\b",
+        folded,
+    ))
+    member_followup = bool(re.search(r"\b(thanh vien|member|members)\b", folded)) and (
+        group_signal or any(
+            "get_groups" in _intent_tools(str(item.get("content", "")))
+            or re.search(r"\b(nhom|quy|thanh vien|group)\b", _fold_text(str(item.get("content", ""))))
+            for item in history[-8:]
+        )
+    )
+    group_context = (
+        group_signal
+        or member_followup
+        or bool(re.search(r"\b(gia dinh|cap doi|phong tro|du lich)\b", folded))
+        or bool(re.search(rf"{GROUP_FUND_SOURCE}|\b(?:chi ho|chi giup|ca phong)\b", folded))
+    )
     group_expense_signal = group_context and bool(re.search(
         r"\b(?:chi|tieu|expense|giao dich nhom|group transaction|an|mua|tra tien|thanh toan|ung|chia deu)\b", folded))
     group_payment_command = bool(re.match(r"(?:hay\s+|cho toi\s+)?lay\b", folded)
@@ -1185,7 +1201,7 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None,
     if child_wallet_account and not _is_general_advice(message) and not _is_financial_knowledge(message):
         asks_amount = bool(re.search(r"\b(bao nhieu|how much|tong thu|tong chi|tong ket|thu chi|so voi)\b", folded))
         history_signal = bool(re.search(r"\b(lich su|liet ke|gan nhat|nhung khoan|nhung mon|nhung gi|giao dich nao)\b", folded))
-        spending_signal = bool(re.search(r"\b(chi|tieu|mua|chi tieu|tra tien|spend|expenses?)\b", folded))
+        spending_signal = bool(re.search(r"\b(chi|tieu|mua|tra tien|tien ra|spend|expenses?)\b", folded))
         income_signal = bool(re.search(r"\b(thu nhap|tong thu|kiem duoc|da nhan|khoan thu|income)\b", folded))
         record = bool(re.search(r"\b(ghi(?: lai| chep)?|them giao dich|tao giao dich|record|add transaction)\b", folded))
         explicit_expense = bool(re.match(r"(?:hay |giup (?:em|toi) )?(?:chi|thu)\b", folded))
@@ -1207,8 +1223,10 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None,
         ) and not history_signal:
             return ToolRoute((), "casual", 0, 0, "child_wallet_deposit_help")
         if current <= wallet_tools:
-            if asks_amount and (spending_signal or income_signal or _personal_spending_analysis(message)
-                                or re.search(r"\b(thu chi|tong thu|dong tien)\b", folded)):
+            if (history_signal and spending_signal) or (
+                asks_amount and (spending_signal or income_signal or _personal_spending_analysis(message)
+                                 or re.search(r"\b(thu chi|tong thu|dong tien)\b", folded))
+            ):
                 return ToolRoute(("get_financial_overview",), "simple_read", 0, 1, "child_wallet_cashflow")
             if history_signal or current == {"get_transactions"}:
                 return ToolRoute(("get_transactions",), "simple_read", 0, 1, "child_wallet_history")
@@ -1254,9 +1272,13 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None,
     if not child_data_question and (child_spend_signal or (create_signal and child_signal)):
         return ToolRoute(("get_groups", "get_group_finances", "get_transactions", "get_categories", "create_child_spend"),
                          "write", 6, 6, "child_wallet_spend_write")
-    if group_context and re.search(r"\b(bao nhieu|ai chua|ai dang no|ai no ai)\b", folded):
+    if member_followup or (
+        (group_context or group_fund_contribution_signal)
+        and group_read_question
+        and not (create_signal and has_amount)
+    ):
         return ToolRoute(("get_groups", "get_group_finances"), "group_read", 4, 5, "group_context")
-    if group_fund_contribution_signal:
+    if group_fund_contribution_signal and not group_read_question:
         return ToolRoute(("get_groups", "get_group_finances", "get_accounts", "contribute_group_fund"),
                          "write", 6, 6, "group_fund_write")
     if (create_signal or terse_transaction or group_payment_command) and group_expense_signal:
@@ -1572,6 +1594,7 @@ def _empty_collection(data: Any, tool_name: str) -> bool:
 
 
 def _child_wallet_outflow(summary: dict, show_goal_deposits: bool) -> str:
+    total = _format_vnd(summary['totalWalletOutflow'])
     amounts = [f"chi tiêu {_format_vnd(summary['totalExpense'])}"]
     goal_deposits = summary.get("totalGoalDeposits")
     other_deposits = summary.get("totalOtherDeposits")
@@ -1579,9 +1602,8 @@ def _child_wallet_outflow(summary: dict, show_goal_deposits: bool) -> str:
         amounts.append(f"góp vào mục tiêu {_format_vnd(goal_deposits)}")
     if other_deposits and float(other_deposits) > 0:
         amounts.append(f"chuyển vào tiết kiệm hoặc đầu tư {_format_vnd(other_deposits)}")
-    if float(goal_deposits or 0) > 0 or float(other_deposits or 0) > 0:
-        return ", ".join(amounts) + f" (tổng tiền ra khỏi ví {_format_vnd(summary['totalWalletOutflow'])})"
-    return ", ".join(amounts)
+    breakdown = f" ({', '.join(amounts)})" if len(amounts) > 1 else ""
+    return f"chi ra tổng cộng {total}{breakdown}"
 
 
 def _child_wallet_read_answer(message: str, data: Any, overview: bool) -> str:
@@ -1612,10 +1634,15 @@ def _child_wallet_read_answer(message: str, data: Any, overview: bool) -> str:
                 comparison = data["comparisonPeriod"]
                 lines.append(f"Từ {comparison['fromDate']} đến {comparison['toDate']}, em đã "
                              + " và ".join(comparison_amounts) + ".")
-            if mentions_expense and re.search(r"\b(nhung mon|nhung gi|nhung khoan|liet ke|cac mon|mua gi|mua nhung)\b", message):
-                entries, count = cashflow["recentExpenses"], summary["expenseCount"]
+            if mentions_expense and re.search(r"\b(nhung mon|nhung gi|nhung khoan|liet ke|cac mon|mua gi|mua nhung|gan nhat|lich su|giao dich nao)\b", message):
+                purchases_only = bool(re.search(r"\b(mua|nhung mon|cac mon)\b", message))
+                if purchases_only:
+                    entries, count = cashflow["recentExpenses"], summary["expenseCount"]
+                else:
+                    entries, count = cashflow["recentWalletOutflows"], summary["walletOutflowCount"]
                 if not entries:
-                    lines.append("Ví của em chưa có khoản mua sắm nào được ghi nhận trong kỳ này.")
+                    label = "khoản mua sắm" if purchases_only else "khoản tiền ra"
+                    lines.append(f"Ví của em chưa có {label} nào được ghi nhận trong kỳ này.")
             else:
                 entries, count = [], 0
                 categories = cashflow.get("byCategory") or []
@@ -1758,6 +1785,11 @@ def _route_guidance(route: ToolRoute) -> str:
     if route.reason == "child_wallet_deposit_write":
         return ("Routing constraint: resolve groupId with get_groups, read get_group_finances section=child_wallets to get walletId, "
                 "and read get_accounts for sourceAccountId. Then call deposit_child_wallet exactly once.")
+    if route.request_type == "group_read":
+        return ("Routing constraint: resolve groupId with get_groups first, then read the relevant sections of "
+                "get_group_finances (use section=members for member names, section=fund and section=contribution_periods "
+                "for who contributed, and section=expenses for group spending). Never guess or invent member names, "
+                "balances, or contributions; state only exact names and numbers returned by the tools.")
     return ""
 
 

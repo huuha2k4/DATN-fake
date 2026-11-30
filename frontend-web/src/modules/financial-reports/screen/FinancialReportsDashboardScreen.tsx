@@ -1563,7 +1563,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 </span>
               </div>
               <div className="my-2.5">
-                <div className="text-[24px] font-black tracking-tight reports-kpi-amount-income dark:text-[#34d399]">
+                <div className="text-[24px] font-bold tracking-normal reports-kpi-amount-income dark:text-[#34d399]">
                   {formatCurrency(summary.totalIncome)}
                 </div>
               </div>
@@ -1582,7 +1582,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 </span>
               </div>
               <div className="my-2.5">
-                <div className="text-[24px] font-black tracking-tight reports-kpi-amount-expense dark:text-rose-400">
+                <div className="text-[24px] font-bold tracking-normal reports-kpi-amount-expense dark:text-rose-400">
                   {formatCurrency(summary.totalExpense)}
                 </div>
               </div>
@@ -1601,7 +1601,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 </span>
               </div>
               <div className="my-2.5">
-                <div className={`text-[24px] font-black tracking-tight ${summary.netCashFlow >= 0 ? 'reports-kpi-amount-net-pos dark:text-[#34d399]' : 'reports-kpi-amount-net-neg dark:text-rose-400'}`}>
+                <div className={`text-[24px] font-bold tracking-normal ${summary.netCashFlow >= 0 ? 'reports-kpi-amount-net-pos dark:text-[#34d399]' : 'reports-kpi-amount-net-neg dark:text-rose-400'}`}>
                   {summary.netCashFlow >= 0 ? '+' : ''}{formatCurrency(summary.netCashFlow)}
                 </div>
               </div>
@@ -1621,7 +1621,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 </span>
               </div>
               <div className="my-2.5">
-                <div className="text-[24px] font-black tracking-tight reports-kpi-amount-savings dark:text-[#f8fafc]">
+                <div className="text-[24px] font-bold tracking-normal reports-kpi-amount-savings dark:text-[#f8fafc]">
                   {savingsRate}%
                 </div>
               </div>
@@ -1640,7 +1640,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
           </span>
           <div className="flex flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
             <p className="reports-advisor-text">
-              <strong className="font-black text-[#007F53] dark:text-[#6ee7b7]">FinAI Nhận định: </strong>
+              <strong className="font-bold text-[#007F53] dark:text-[#6ee7b7]">FinAI Nhận định: </strong>
               {summary.netCashFlow > 0 ? (
                 <>
                   Dòng tiền kỳ này đang dương <strong className="font-bold text-[#007F53] dark:text-[#34d399]">{formatCurrency(summary.netCashFlow)}</strong>.
@@ -1714,10 +1714,10 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                               if (!activeSlice) return null;
                               return (
                                 <>
-                                  <strong className="text-xs font-black truncate max-w-[70px] text-[#0f172a] dark:text-white">
+                                  <strong className="text-xs font-bold truncate max-w-[70px] text-[#0f172a] dark:text-white">
                                     {formatShortCurrency(activeSlice.totalAmount)}
                                   </strong>
-                                  <span className="text-[10px] font-extrabold text-[#007F53] dark:text-[#34d399]">
+                                  <span className="text-[10px] font-semibold text-[#007F53] dark:text-[#34d399]">
                                     {activeSlice.percentage.toFixed(1)}%
                                   </span>
                                   <span className="text-[9px] font-semibold text-slate-500 truncate max-w-[65px]">
@@ -1728,7 +1728,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                             })()
                           ) : (
                             <>
-                              <strong className="text-sm font-black">{formatShortCurrency(summary.totalExpense)}</strong>
+                              <strong className="text-sm font-bold">{formatShortCurrency(summary.totalExpense)}</strong>
                               <span className="text-[10px] font-bold uppercase tracking-wider text-[#007F53] dark:text-[#34d399] truncate max-w-[80px]" title={currentPeriodLabel}>
                                 {periodShortLabel}
                               </span>
@@ -1757,8 +1757,8 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                                   <i className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
                                   <span className="truncate reports-cat-name dark:text-[#e2e8f0]">{item.categoryName}</span>
                                 </span>
-                                <span className="text-right font-extrabold text-[#0f172a] dark:text-white">
-                                  {formatCurrency(item.totalAmount)} <span className="font-extrabold text-[#007F53] dark:text-[#34d399]">({item.percentage.toFixed(1)}%)</span>
+                                <span className="text-right font-semibold text-[#0f172a] dark:text-white">
+                                  {formatCurrency(item.totalAmount)} <span className="font-semibold text-[#007F53] dark:text-[#34d399]">({item.percentage.toFixed(1)}%)</span>
                                 </span>
                               </div>
                             );
@@ -1772,7 +1772,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 <div className="reports-sub-footer mt-4">
                   {categories.length > 0 ? (
                     <span className="text-[#334155] dark:text-[#94a3b8] font-semibold">
-                      Nhóm chiếm tỷ trọng cao nhất: <strong className="font-extrabold text-[#0f172a] dark:text-white">{categories[0].categoryName}</strong> (<strong className="font-black text-[#007F53] dark:text-[#34d399]">{categories[0].percentage.toFixed(1)}%</strong>).
+                      Nhóm chiếm tỷ trọng cao nhất: <strong className="font-semibold text-[#0f172a] dark:text-white">{categories[0].categoryName}</strong> (<strong className="font-bold text-[#007F53] dark:text-[#34d399]">{categories[0].percentage.toFixed(1)}%</strong>).
                     </span>
                   ) : (
                     <span className="text-[#334155] dark:text-[#94a3b8]">Chưa phát sinh dữ liệu chi tiêu.</span>
@@ -1818,7 +1818,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                                   <span className="reports-cat-name dark:text-[#e2e8f0] text-xs whitespace-nowrap">{item.categoryName}</span>
                                 </span>
                               </td>
-                              <td className="px-2 py-2.5 text-right font-extrabold text-[#e11d48] dark:text-rose-400 whitespace-nowrap">
+                              <td className="px-2 py-2.5 text-right font-semibold text-[#e11d48] dark:text-rose-400 whitespace-nowrap">
                                 -{formatCurrency(item.totalAmount)}
                               </td>
                               <td className="px-1.5 py-2.5 text-center whitespace-nowrap">
@@ -1855,10 +1855,10 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
               <div className="reports-card p-4">
                 <span className="text-xs font-bold text-[#5d7568] dark:text-[#94a3b8]">Biến Động Thu Nhập</span>
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-xl font-black text-[#007F53] dark:text-[#34d399]">
+                  <span className="text-xl font-bold text-[#007F53] dark:text-[#34d399]">
                     {formatCurrency(summary.totalIncome)}
                   </span>
-                  <span className={`inline-flex items-center text-xs font-extrabold px-2 py-0.5 rounded-md ${comparisonData.incomeDelta >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                  <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md ${comparisonData.incomeDelta >= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                     }`}>
                     {comparisonData.incomeDelta >= 0 ? '↑ +' : '↓ '}{comparisonData.incomeDelta}%
                   </span>
@@ -1872,10 +1872,10 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
               <div className="reports-card p-4">
                 <span className="text-xs font-bold text-[#5d7568] dark:text-[#94a3b8]">Biến Động Chi Tiêu</span>
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className="text-xl font-black text-[#e11d48] dark:text-rose-400">
+                  <span className="text-xl font-bold text-[#e11d48] dark:text-rose-400">
                     {formatCurrency(summary.totalExpense)}
                   </span>
-                  <span className={`inline-flex items-center text-xs font-extrabold px-2 py-0.5 rounded-md ${comparisonData.expenseDelta <= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                  <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md ${comparisonData.expenseDelta <= 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                     }`}>
                     {comparisonData.expenseDelta > 0 ? '↑ +' : '↓ '}{comparisonData.expenseDelta}%
                   </span>
@@ -1889,10 +1889,10 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
               <div className="reports-card p-4">
                 <span className="text-xs font-bold text-[#5d7568] dark:text-[#94a3b8]">Dòng Tiền Ròng So Sánh</span>
                 <div className="mt-2 flex items-baseline justify-between">
-                  <span className={`text-xl font-black ${summary.netCashFlow >= 0 ? 'text-[#007F53] dark:text-[#34d399]' : 'text-[#e11d48] dark:text-rose-400'}`}>
+                  <span className={`text-xl font-bold ${summary.netCashFlow >= 0 ? 'text-[#007F53] dark:text-[#34d399]' : 'text-[#e11d48] dark:text-rose-400'}`}>
                     {summary.netCashFlow >= 0 ? '+' : ''}{formatCurrency(summary.netCashFlow)}
                   </span>
-                  <span className={`inline-flex items-center text-xs font-extrabold px-2 py-0.5 rounded-md ${summary.netCashFlow >= comparisonData.prevSum.netCashFlow ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                  <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md ${summary.netCashFlow >= comparisonData.prevSum.netCashFlow ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                     }`}>
                     {summary.netCashFlow >= comparisonData.prevSum.netCashFlow ? '↑ Cải thiện' : '↓ Giảm'}
                   </span>
@@ -1949,7 +1949,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                             <td className="px-2 py-2.5 text-right font-medium text-slate-500 whitespace-nowrap">
                               {formatCurrency(item.prevAmount)}
                             </td>
-                            <td className="px-2 py-2.5 text-right font-extrabold text-[#0f172a] dark:text-white whitespace-nowrap">
+                            <td className="px-2 py-2.5 text-right font-semibold text-[#0f172a] dark:text-white whitespace-nowrap">
                               {formatCurrency(item.currentAmount)}
                             </td>
                             <td className={`px-2 py-2.5 text-right font-bold whitespace-nowrap ${isUp ? 'text-rose-600 dark:text-rose-400' : isSame ? 'text-slate-500' : 'text-emerald-600 dark:text-emerald-400'
@@ -2104,7 +2104,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                           {showLabel && (
                             <span
                               className={`whitespace-nowrap ${
-                                isLast ? 'font-extrabold text-[#007F53] dark:text-[#34d399]' : ''
+                                isLast ? 'font-semibold text-[#007F53] dark:text-[#34d399]' : ''
                               }`}
                             >
                               {formatChartDateLabel(item.date)}
@@ -2123,7 +2123,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                   <span className="flex items-center gap-1.5 truncate">
                     <FinanceIcon name="trend" size={14} className="text-[#e11d48] dark:text-rose-400 shrink-0" />
                     <span className="text-[#334155] dark:text-[#94a3b8] font-bold">Khoản chi lớn nhất:</span>
-                    <strong className="text-[#0f172a] dark:text-white truncate font-extrabold ml-1">
+                    <strong className="text-[#0f172a] dark:text-white truncate font-semibold ml-1">
                       {summary.largestExpense ? `${summary.largestExpense.description || 'Chi tiêu'} (${formatCurrency(summary.largestExpense.amount)})` : 'Không có'}
                     </strong>
                   </span>
@@ -2131,7 +2131,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                   <span className="flex items-center gap-1.5 truncate">
                     <FinanceIcon name="trend" size={14} className="text-[#007F53] dark:text-[#34d399] shrink-0" />
                     <span className="text-[#334155] dark:text-[#94a3b8] font-bold">Mốc thu cao nhất:</span>
-                    <strong className="text-[#0f172a] dark:text-white truncate font-extrabold ml-1">
+                    <strong className="text-[#0f172a] dark:text-white truncate font-semibold ml-1">
                       {peakIncomePeriod ? `${formatChartDateLabel(peakIncomePeriod.date)} (${formatCurrency(peakIncomePeriod.income)})` : 'Không có'}
                     </strong>
                   </span>
@@ -2186,10 +2186,10 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                               if (!activeSlice) return null;
                               return (
                                 <>
-                                  <strong className="text-[11px] font-black truncate max-w-[65px] text-[#0f172a] dark:text-white">
+                                  <strong className="text-[11px] font-bold truncate max-w-[65px] text-[#0f172a] dark:text-white">
                                     {formatShortCurrency(activeSlice.totalAmount)}
                                   </strong>
-                                  <span className="text-[9px] font-extrabold text-[#007F53] dark:text-[#34d399]">
+                                  <span className="text-[9px] font-semibold text-[#007F53] dark:text-[#34d399]">
                                     {activeSlice.percentage.toFixed(1)}%
                                   </span>
                                 </>
@@ -2197,7 +2197,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                             })()
                           ) : (
                             <>
-                              <strong className="text-xs font-black">{formatShortCurrency(summary.totalExpense)}</strong>
+                              <strong className="text-xs font-bold">{formatShortCurrency(summary.totalExpense)}</strong>
                               <span className="text-[9px] font-bold uppercase tracking-wider text-[#007F53] dark:text-[#34d399] truncate max-w-[68px]" title={currentPeriodLabel}>
                                 {periodShortLabel}
                               </span>
@@ -2225,8 +2225,8 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                                   <i className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
                                   <span className="truncate reports-cat-name dark:text-[#e2e8f0]">{item.categoryName}</span>
                                 </span>
-                                <span className="text-right font-extrabold text-[#0f172a] dark:text-white">
-                                  {formatShortCurrency(item.totalAmount)} <span className="font-extrabold text-[#007F53] dark:text-[#34d399]">({item.percentage.toFixed(0)}%)</span>
+                                <span className="text-right font-semibold text-[#0f172a] dark:text-white">
+                                  {formatShortCurrency(item.totalAmount)} <span className="font-semibold text-[#007F53] dark:text-[#34d399]">({item.percentage.toFixed(0)}%)</span>
                                 </span>
                               </div>
                             );
@@ -2240,7 +2240,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                 <div className="reports-sub-footer">
                   {categories.length > 0 ? (
                     <span className="text-[#334155] dark:text-[#94a3b8] font-semibold">
-                      Nhóm <strong className="font-extrabold text-[#0f172a] dark:text-white">{categories[0].categoryName}</strong> chiếm cao nhất (<strong className="font-black text-[#007F53] dark:text-[#34d399]">{categories[0].percentage.toFixed(1)}%</strong>).
+                      Nhóm <strong className="font-semibold text-[#0f172a] dark:text-white">{categories[0].categoryName}</strong> chiếm cao nhất (<strong className="font-bold text-[#007F53] dark:text-[#34d399]">{categories[0].percentage.toFixed(1)}%</strong>).
                     </span>
                   ) : (
                     <span className="text-[#334155] dark:text-[#94a3b8]">Ghi nhận giao dịch để kích hoạt phân tích cơ cấu chi tiêu.</span>
@@ -2276,7 +2276,7 @@ export function FinancialReportsDashboardScreen({ onNotify }: Props) {
                               </small>
                             </span>
                           </span>
-                          <strong className="shrink-0 text-right text-xs font-extrabold text-[#e11d48] dark:text-rose-400">
+                          <strong className="shrink-0 text-right text-xs font-semibold text-[#e11d48] dark:text-rose-400">
                             -{formatCurrency(tx.amount)}
                           </strong>
                         </div>

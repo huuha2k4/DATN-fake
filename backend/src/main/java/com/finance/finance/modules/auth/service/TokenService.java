@@ -1,13 +1,10 @@
 package com.finance.finance.modules.auth.service;
 
-import com.finance.finance.common.enums.TokenType;
-import com.finance.finance.common.security.JwtTokenProvider;
-import com.finance.finance.modules.auth.entity.AuthToken;
 import com.finance.finance.modules.auth.entity.RefreshToken;
 import com.finance.finance.modules.user.entity.User;
 import com.finance.finance.modules.auth.exception.InvalidTokenException;
 import com.finance.finance.modules.auth.exception.TokenExpiredException;
-import com.finance.finance.modules.auth.repository.AuthTokenRepository;
+import com.finance.finance.modules.auth.exception.RefreshTokenReuseException;
 import com.finance.finance.modules.auth.repository.RefreshTokenRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,8 +23,7 @@ import java.util.UUID;
 public class TokenService {
     
     private final RefreshTokenRepository refreshTokenRepository;
-    private final AuthTokenRepository authTokenRepository;
-    private final JwtTokenProvider jwtTokenProvider;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final com.finance.finance.modules.user.repository.UserRepository userRepository;
     private final com.finance.finance.modules.admin.service.SystemConfigService systemConfigService;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -45,6 +41,7 @@ public class TokenService {
         RefreshToken refreshToken = RefreshToken.builder()
                 .user(user)
                 .token(token)
+                .sessionId(UUID.randomUUID())
                 .deviceId(deviceId != null ? deviceId : "unknown")
                 .deviceName(deviceName != null ? deviceName : "Unknown Device")
                 .expiresAt(Instant.now().plusMillis(refreshTokenExpiration))
@@ -61,7 +58,7 @@ public class TokenService {
      * Rotate refresh token (invalidate old one, create new one)
      * Implements refresh token rotation for security
      */
-    @Transactional
+    @Transactional(noRollbackFor = RefreshTokenReuseException.class)
     public RefreshToken rotateRefreshToken(String oldTokenValue) {
         UUID ownerId = refreshTokenRepository.findOwnerId(oldTokenValue)
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
@@ -75,19 +72,18 @@ public class TokenService {
         RefreshToken oldToken = refreshTokenRepository.findByToken(oldTokenValue)
                 .orElseThrow(() -> new InvalidTokenException("Refresh token không tồn tại"));
         
-        // Check if token is revoked
-        if (oldToken.isRevoked()) {
-            // Token theft detection: this token was already used
-            // Revoke all tokens in the chain
-            revokeTokenChain(oldToken);
-            throw new InvalidTokenException("Phát hiện token bị sử dụng lại. Tất cả phiên đăng nhập đã bị hủy.");
-        }
-        
-        // Check if token is expired
         if (oldToken.isExpired()) {
-            throw new TokenExpiredException("Refresh token đã hết hạn");
+            throw new TokenExpiredException("Refresh token expired");
         }
-        
+        if (oldToken.isRevoked()) {
+            if (oldToken.getReplacedById() == null) {
+                throw new InvalidTokenException("Refresh token revoked");
+            }
+            revokeSession(ownerId, oldToken.getSessionId());
+            log.warn("Refresh token reuse detected for user {}", ownerId);
+            throw new RefreshTokenReuseException();
+        }
+
         // Revoke old token
         oldToken.setRevoked(true);
         oldToken.setRevokedAt(Instant.now());
@@ -99,11 +95,11 @@ public class TokenService {
         RefreshToken newToken = RefreshToken.builder()
                 .user(oldToken.getUser())
                 .token(newTokenValue)
+                .sessionId(oldToken.getSessionId())
                 .deviceId(oldToken.getDeviceId())
                 .deviceName(oldToken.getDeviceName())
                 .expiresAt(Instant.now().plusMillis(refreshTokenExpiration))
                 .revoked(false)
-                .replacedById(null)  // Will be set when this token is rotated
                 .build();
         
         refreshTokenRepository.save(newToken);
@@ -126,33 +122,12 @@ public class TokenService {
         log.info("Revoked all refresh tokens for user: {}", userId);
     }
     
-    /**
-     * Revoke all refresh tokens for a specific device
-     */
     @Transactional
-    public void revokeDeviceTokens(UUID userId, String deviceId) {
-        refreshTokenRepository.revokeAllByUserIdAndDeviceId(userId, deviceId, Instant.now());
-        log.info("Revoked refresh tokens for user: {}, device: {}", userId, deviceId);
+    public void revokeSession(UUID userId, UUID sessionId) {
+        refreshTokenRepository.revokeSession(userId, sessionId, Instant.now());
+        events.publishEvent(new AuthSessionLoggedOut(userId, sessionId));
     }
-    
-    /**
-     * Revoke token chain when theft is detected
-     */
-    @Transactional
-    protected void revokeTokenChain(RefreshToken stolenToken) {
-        log.warn("Token theft detected for user: {}, revoking token chain", stolenToken.getUser().getId());
-        
-        // Revoke all tokens for this user's device
-        refreshTokenRepository.revokeAllByUserIdAndDeviceId(
-                stolenToken.getUser().getId(),
-                stolenToken.getDeviceId(),
-                Instant.now()
-        );
-    }
-    
-    /**
-     * Lấy danh sách các phiên đăng nhập (thiết bị) đang hoạt động của người dùng
-     */
+
     @Transactional(readOnly = true)
     public java.util.List<RefreshToken> getActiveSessions(UUID userId) {
         return refreshTokenRepository.findByUserIdAndRevokedFalse(userId);

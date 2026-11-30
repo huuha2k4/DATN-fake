@@ -252,7 +252,7 @@ export function LandingScreen({ onAuthenticated }: LandingScreenProps) {
               </div>
 
               <h1 className="hero-modern-h1">
-                Finora – Nền tảng quản lý tài chính cá nhân &amp; gia đình toàn diện
+                Finora – Nền tảng quản lý tài chính cá nhân thông minh
               </h1>
 
               <p className="hero-modern-desc">

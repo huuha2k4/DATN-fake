@@ -29,7 +29,7 @@ export function ChildCashFlowScreen({ onNotify, onAddTransaction }: Props) {
   const expenses = items.filter((item) => !(item.description || '').startsWith('[MONEY_REQUEST] '))
   const history = [...moneyEvents, ...expenses]
   return <main className="mx-auto w-full max-w-6xl p-4 sm:p-6">
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-black text-[#0F172A] dark:text-slate-100">Lịch sử thu & chi</h2><p className="text-sm text-slate-500 dark:text-slate-400">Các khoản thực tế của ví em</p></div><button onClick={onAddTransaction} className="rounded-xl bg-[#007F53] px-4 py-2 text-sm font-bold text-white hover:bg-[#004D3B] transition cursor-pointer">+ Thêm khoản chi</button></div>
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-[#0F172A] dark:text-slate-100">Lịch sử thu & chi</h2><p className="text-sm text-slate-500 dark:text-slate-400">Các khoản thực tế của ví em</p></div><button onClick={onAddTransaction} className="rounded-xl bg-[#007F53] px-4 py-2 text-sm font-bold text-white hover:bg-[#004D3B] transition cursor-pointer">+ Thêm khoản chi</button></div>
     <section className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
       {loading ? (
         <p className="p-10 text-center text-sm text-slate-400">Đang tải lịch sử...</p>

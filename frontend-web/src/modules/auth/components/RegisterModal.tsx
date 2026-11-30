@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
-import { authApi, saveAuthData, type RegisterRequest } from '../api/authApi';
+import { authApi, type RegisterRequest } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { DatePicker } from '../../core/components/DatePicker';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -165,7 +165,6 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
         dateOfBirth: formData.dateOfBirth || undefined,
         otp: formData.otp?.trim(),
       });
-      saveAuthData(response.data.user, response.data.tokens);
       onSuccess();
     } catch (err: any) {
       setError(err?.message || 'Đăng ký thất bại, vui lòng thử lại');

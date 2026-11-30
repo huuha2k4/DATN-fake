@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { clearAuthData } from '../../auth/api/authApi';
+import { authApi } from '../../auth/api/authApi';
 import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
 import { AdminBadge } from './AdminPrimitives';
 import { useTheme } from '../../core/context/ThemeContext';
@@ -81,8 +81,8 @@ export function AdminLayout() {
     return () => window.removeEventListener('ai-gateway-status', onStatus);
   }, []);
 
-  const logout = () => {
-    clearAuthData();
+  const logout = async () => {
+    await authApi.logout().catch(() => {});
     navigate('/');
   };
 

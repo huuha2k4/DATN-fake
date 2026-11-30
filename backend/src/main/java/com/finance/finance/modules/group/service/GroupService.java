@@ -123,7 +123,11 @@ public class GroupService {
     @Transactional(readOnly = true)
     public Page<GroupResponse> getGroups(Pageable pageable, UUID currentUserId) {
         Page<Group> groups = groupRepository.findByUserId(currentUserId, pageable);
-        return groups.map(g -> buildGroupResponse(g, currentUserId));
+        if (!groups.hasContent()) return groups.map(g -> buildGroupResponse(g, currentUserId, 0));
+        var unread = groupMessageReadRepository.countUnreadByGroups(groups.getContent().stream().map(Group::getId).toList(),
+                currentUserId).stream().collect(java.util.stream.Collectors.toMap(
+                GroupMessageReadRepository.GroupUnread::getGroupId, GroupMessageReadRepository.GroupUnread::getUnreadCount));
+        return groups.map(g -> buildGroupResponse(g, currentUserId, unread.getOrDefault(g.getId(), 0L)));
     }
 
     @Transactional(readOnly = true)
@@ -233,6 +237,8 @@ public class GroupService {
 
     @Transactional
     public void leaveGroup(UUID groupId, UUID currentUserId) {
+        groupRepository.findByIdForUpdate(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group not found"));
         GroupMember member = groupMemberRepository.findByGroupIdAndUserId(groupId, currentUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bạn không phải là thành viên của nhóm"));
 
@@ -566,6 +572,8 @@ public class GroupService {
     public void removeMember(UUID groupId, UUID userId, UUID currentUserId) {
         validateAdminOrOwner(groupId, currentUserId);
 
+        groupRepository.findByIdForUpdate(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group not found"));
         GroupMember member = groupMemberRepository.findByGroupIdAndUserId(groupId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Member not found"));
 
@@ -720,10 +728,14 @@ public class GroupService {
     }
 
     private GroupResponse buildGroupResponse(Group group, UUID currentUserId) {
+        return buildGroupResponse(group, currentUserId,
+                groupMessageReadRepository.countUnreadByGroupIdAndUserId(group.getId(), currentUserId));
+    }
+
+    private GroupResponse buildGroupResponse(Group group, UUID currentUserId, long unreadCount) {
         long memberCount = groupMemberRepository.countByGroupId(group.getId());
         long childWalletCount = childWalletRepository.countByGroupId(group.getId());
         BigDecimal totalExpenses = groupExpenseRepository.sumAmountByGroupId(group.getId());
-        long unreadCount = groupMessageReadRepository.countUnreadByGroupIdAndUserId(group.getId(), currentUserId);
         
         GroupMember member = groupMemberRepository.findByGroupIdAndUserId(group.getId(), currentUserId)
                 .orElse(null);

@@ -27,7 +27,9 @@ class FinAiChildWalletLedgerTest {
                 entry("Bút thước", 40_000, day),
                 entry("Nộp tiền vào quỹ/mục tiêu: Xe đạp", 15_000, day),
                 entry("[GOAL_DEPOSIT] Xe đạp", 5_000, day),
-                entry("[INCOME_DEPOSIT] Rút tiền từ quỹ/mục tiêu: Xe đạp", 3_000, day));
+                entry("[SAVINGS_DEPOSIT] Tiết kiệm", 2_000, day),
+                entry("[INCOME_DEPOSIT] Rút tiền từ quỹ/mục tiêu: Xe đạp", 3_000, day),
+                entry("[INCOME_GIFT] Người thân cho", 10_000, day));
         when(repository.findPostedEntries(eq(walletId), any(), any(), eq(zone.getId()))).thenReturn(entries);
 
         var report = new FinAiChildWalletLedger(repository)
@@ -35,9 +37,13 @@ class FinAiChildWalletLedgerTest {
 
         assertEquals(BigDecimal.valueOf(40_000), report.summary().get("totalExpense"));
         assertEquals(BigDecimal.valueOf(20_000), report.summary().get("totalGoalDeposits"));
-        assertEquals(BigDecimal.valueOf(60_000), report.summary().get("totalWalletOutflow"));
-        assertEquals(BigDecimal.ZERO, report.summary().get("totalIncome"));
+        assertEquals(BigDecimal.valueOf(2_000), report.summary().get("totalOtherDeposits"));
+        assertEquals(BigDecimal.valueOf(62_000), report.summary().get("totalWalletOutflow"));
+        assertEquals(4L, report.summary().get("walletOutflowCount"));
+        assertEquals(BigDecimal.valueOf(10_000), report.summary().get("totalIncome"));
         assertEquals(List.of("Bút thước"), report.recentExpenses().stream().map(FinAiChildWalletLedger.Entry::description).toList());
+        assertEquals(List.of("Bút thước", "Nộp tiền vào quỹ/mục tiêu: Xe đạp", "Xe đạp", "Tiết kiệm"),
+                report.recentWalletOutflows().stream().map(FinAiChildWalletLedger.Entry::description).toList());
         assertEquals(report.summary(), report.byPeriod().getFirst().get("summary"));
     }
 

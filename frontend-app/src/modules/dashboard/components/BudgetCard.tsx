@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ChevronRight, Target, Wallet } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { GreenWaveBackground } from './GreenWaveBackground';
+import Svg, { Path } from 'react-native-svg';
 import { themeTokens } from '../themeTokens';
 import { formatCurrency } from '../api/mockData';
 import { useAppTheme } from '../../../context/ThemeContext';
@@ -16,7 +16,7 @@ type Props = {
   onPress?: () => void;
 };
 
-const BANNER_HEIGHT = 108;
+const BANNER_HEIGHT = 112;
 
 export function BudgetCard({
   currentMonth,
@@ -30,29 +30,47 @@ export function BudgetCard({
   const { width: screenWidth } = useWindowDimensions();
   const cardWidth = Math.max(280, screenWidth - themeTokens.spacing.lg * 2);
   const clampedPercent = Math.min(100, Math.max(0, budgetPercent));
+  const isOver = budgetPercent > 100;
+  const isWarn = budgetPercent >= 80 && budgetPercent <= 100;
+
+  const percentColor = isOver
+    ? themeColors.expense
+    : isWarn
+      ? (isDark ? '#FBBF24' : '#B45309')
+      : (isDark ? '#34D399' : '#065F46');
 
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
-        { width: cardWidth, minHeight: BANNER_HEIGHT },
-        isDark && {
-          backgroundColor: '#081711',
-          borderWidth: 1,
+        {
+          width: cardWidth,
+          minHeight: BANNER_HEIGHT,
+          backgroundColor: themeColors.surface,
           borderColor: themeColors.cardBorder,
         },
         pressed && { opacity: 0.94, transform: [{ scale: 0.99 }] },
       ]}
     >
-      {/* Nền Gradient và Sóng tự động tương thích Dark / Light */}
-      <GreenWaveBackground
-        variant="banner"
-        width={cardWidth}
-        height={BANNER_HEIGHT}
+      {/* Nền trắng pha xanh mint rất nhẹ + họa tiết sóng nhẹ góc dưới phải */}
+      <LinearGradient
+        colors={isDark ? ['#121F1A', '#162B23'] : ['#FFFFFF', '#F0FAF5']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFillObject}
       />
+      <View style={styles.waveDecoWrap} pointerEvents="none">
+        <Svg width={200} height={BANNER_HEIGHT} viewBox="0 0 200 112" fill="none">
+          <Path
+            d="M 70,112 C 110,68 158,42 200,56 L 200,112 Z"
+            fill={isDark ? '#10B981' : '#A7F3D0'}
+            fillOpacity={isDark ? 0.12 : 0.3}
+          />
+        </Svg>
+      </View>
 
-      {/* Nội dung chữ & thanh tiến độ đặt nổi lên trên */}
+      {/* Nội dung chữ & thanh tiến độ */}
       <View style={styles.contentWrap}>
         {/* 1. Hàng tiêu đề ngân sách */}
         <View style={styles.headerRow}>
@@ -60,17 +78,21 @@ export function BudgetCard({
             <View
               style={[
                 styles.walletIconBadge,
-                isDark && { backgroundColor: 'rgba(52, 211, 153, 0.2)' },
+                { backgroundColor: themeColors.primary },
               ]}
             >
-              <Wallet size={17} color={isDark ? '#34D399' : '#0F8A5F'} strokeWidth={2.5} />
+              <Wallet size={15} color="#FFFFFF" strokeWidth={2.2} />
             </View>
-            <Text style={styles.budgetTitle}>Ngân sách tháng {currentMonth}</Text>
+            <Text style={[styles.budgetTitle, { color: themeColors.textPrimary }]}>
+              Ngân sách tháng {currentMonth}
+            </Text>
           </View>
 
           <View style={styles.daysRightRow}>
-            <Text style={styles.daysLeftText}>Còn {daysRemaining} ngày</Text>
-            <ChevronRight size={15} color="rgba(255, 255, 255, 0.92)" strokeWidth={2.5} />
+            <Text style={[styles.daysLeftText, { color: themeColors.textSecondary }]}>
+              Còn {daysRemaining} ngày
+            </Text>
+            <ChevronRight size={15} color={themeColors.textSecondary} strokeWidth={2.2} />
           </View>
         </View>
 
@@ -79,22 +101,26 @@ export function BudgetCard({
           <View
             style={[
               styles.track,
-              isDark && { backgroundColor: 'rgba(255, 255, 255, 0.15)' },
+              {
+                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E5F5EE',
+              },
             ]}
           >
             {clampedPercent > 0 && (
               <LinearGradient
                 colors={
-                  budgetPercent >= 100
-                    ? ['#FCA5A5', '#EF4444']
-                    : ['#6CEB96', '#38DA82']
+                  isOver
+                    ? ['#F87171', '#DC2626']
+                    : isWarn
+                      ? ['#FBBF24', '#D97706']
+                      : ['#059669', '#34D399']
                 }
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
                 style={[
                   styles.fill,
                   {
-                    width: `${Math.max(5, clampedPercent)}%`,
+                    width: `${Math.max(4, clampedPercent)}%`,
                   },
                 ]}
               />
@@ -104,15 +130,17 @@ export function BudgetCard({
           <View
             style={[
               styles.percentPill,
-              isDark && { backgroundColor: '#132820' },
+              {
+                backgroundColor: isDark ? '#182923' : '#FFFFFF',
+                borderColor: isOver
+                  ? (isDark ? 'rgba(248,113,113,0.35)' : '#FECACA')
+                  : isWarn
+                    ? (isDark ? 'rgba(251,191,36,0.35)' : '#FDE68A')
+                    : themeColors.cardBorder,
+              },
             ]}
           >
-            <Text
-              style={[
-                styles.percentText,
-                isDark && { color: '#6EE7B7' },
-              ]}
-            >
+            <Text style={[styles.percentText, { color: percentColor }]}>
               {budgetPercent}%
             </Text>
           </View>
@@ -122,14 +150,20 @@ export function BudgetCard({
         <View
           style={[
             styles.spentPillBadge,
-            isDark && { backgroundColor: 'rgba(0, 0, 0, 0.28)' },
+            {
+              backgroundColor: isDark ? 'rgba(52, 211, 153, 0.12)' : '#E5F5EE',
+            },
           ]}
         >
-          <Target size={14} color="#6CEB96" strokeWidth={2.3} />
-          <Text style={styles.detailText} numberOfLines={1}>
+          <Target size={14} color={themeColors.primary} strokeWidth={2.2} />
+          <Text style={[styles.detailText, { color: themeColors.textSecondary }]} numberOfLines={1}>
             Đã chi:{' '}
-            <Text style={styles.detailTextBold}>
-              {formatCurrency(budgetSpent)} / {formatCurrency(budgetTotal)}
+            <Text style={[styles.detailTextBold, { color: themeColors.textPrimary }]}>
+              {formatCurrency(budgetSpent)}
+            </Text>
+            {' / '}
+            <Text style={[styles.detailTextBold, { color: themeColors.textPrimary }]}>
+              {formatCurrency(budgetTotal)}
             </Text>
           </Text>
         </View>
@@ -142,20 +176,27 @@ const styles = StyleSheet.create({
   card: {
     alignSelf: 'center',
     marginTop: 12,
-    backgroundColor: '#0F8C5E',
-    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     position: 'relative',
     overflow: 'hidden',
-    shadowColor: '#0F8C5E',
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 4,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  waveDecoWrap: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
   },
   contentWrap: {
     flex: 1,
     paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingVertical: 12,
     justifyContent: 'space-between',
     zIndex: 2,
   },
@@ -170,28 +211,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   walletIconBadge: {
-    width: 25,
-    height: 25,
-    borderRadius: 12.5,
-    backgroundColor: '#6CEB96',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#059669',
     alignItems: 'center',
     justifyContent: 'center',
   },
   budgetTitle: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111827',
     letterSpacing: -0.2,
   },
   daysRightRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 2,
   },
   daysLeftText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.95)',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#64748B',
   },
   progressRow: {
     flexDirection: 'row',
@@ -200,44 +241,48 @@ const styles = StyleSheet.create({
   },
   track: {
     flex: 1,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#E5F5EE',
     overflow: 'hidden',
     justifyContent: 'center',
   },
   fill: {
     height: '100%',
-    borderRadius: 5,
+    borderRadius: 4,
   },
   percentPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 12,
     backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   percentText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#004D3B',
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#065F46',
+    fontVariant: ['tabular-nums'],
   },
   spentPillBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(0, 77, 59, 0.38)',
+    backgroundColor: '#E5F5EE',
     paddingHorizontal: 10,
-    paddingVertical: 3.5,
+    paddingVertical: 4,
     borderRadius: 12,
     alignSelf: 'flex-start',
   },
   detailText: {
-    fontSize: 11.5,
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontWeight: '500',
+    fontSize: 12.5,
+    color: '#64748B',
+    fontWeight: '400',
   },
   detailTextBold: {
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontWeight: '600',
+    color: '#111827',
+    fontVariant: ['tabular-nums'],
   },
 });

@@ -138,19 +138,6 @@ public class GoalController {
     }
 
     /**
-     * 7. Lấy tiến độ chi tiết của mục tiêu
-     * GET /api/goals/{id}/progress
-     */
-    @GetMapping("/{id}/progress")
-    public ResponseEntity<GoalProgressResponse> getGoalProgress(
-            @PathVariable java.util.UUID id,
-            @AuthenticationPrincipal User user
-    ) {
-        GoalProgressResponse response = goalService.getGoalProgress(user.getId(), id);
-        return ResponseEntity.ok(response);
-    }
-
-    /**
      * 8. Đánh dấu mục tiêu hoàn thành
      * PUT /api/goals/{id}/complete
      */

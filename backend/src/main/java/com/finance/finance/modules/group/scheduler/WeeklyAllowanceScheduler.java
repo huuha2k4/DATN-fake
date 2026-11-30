@@ -16,15 +16,12 @@ import com.finance.finance.modules.group.repository.ChildSpendRequestRepository;
 import com.finance.finance.modules.group.repository.ChildWalletRepository;
 import com.finance.finance.modules.group.repository.GroupExpenseRepository;
 import com.finance.finance.modules.group.repository.GroupFundRepository;
-import com.finance.finance.modules.notification.service.NotificationService;
 import com.finance.finance.modules.transaction.entity.Transaction;
 import com.finance.finance.modules.transaction.repository.TransactionRepository;
-import com.finance.finance.modules.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -41,54 +38,48 @@ public class WeeklyAllowanceScheduler {
     private final ChildSpendRequestRepository spendRequestRepository;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final CategoryRepository categoryRepository;
     private final GroupFundRepository groupFundRepository;
     private final GroupExpenseRepository groupExpenseRepository;
-    private final UserRepository userRepository;
-    private final NotificationService notificationService;
+    private final com.finance.finance.modules.notification.engine.NotificationInbox inbox;
+    private final org.springframework.transaction.PlatformTransactionManager transactions;
 
     /**
      * Chạy mỗi ngày lúc 6:00 sáng để kiểm tra và cấp tiền tiêu vặt hàng tuần
      */
     @Scheduled(cron = "0 0 6 * * *", zone = "Asia/Ho_Chi_Minh")
-    @Transactional
     public void processWeeklyAllowances() {
-        log.info("Starting weekly allowance processing job...");
-        
-        try {
-            List<ChildWallet> dueWallets = walletRepository.findWalletsDueForAllowance();
-            log.info("Found {} wallets due for allowance", dueWallets.size());
-            
-            int successCount = 0;
-            int failedCount = 0;
-            
-            for (ChildWallet wallet : dueWallets) {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        UUID after = new UUID(0,0);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        List<UUID> batch;
+        do {
+            batch = walletRepository.findAllowanceCandidates(after,today,
+                    org.springframework.data.domain.PageRequest.of(0,100));
+            for (UUID id : batch) {
                 try {
-                    processAllowanceForWallet(wallet);
-                    successCount++;
-                } catch (Exception e) {
-                    failedCount++;
-                    log.error("Failed to process allowance for wallet {}: {}", 
-                            wallet.getId(), e.getMessage(), e);
+                    tx.executeWithoutResult(status -> walletRepository.findActiveForUpdate(id)
+                            .ifPresent(wallet -> {
+                                if (wallet.getWeeklyAllowance()!=null && wallet.getWeeklyAllowance().signum()>0
+                                        && (wallet.getNextAllowanceDate()==null || !wallet.getNextAllowanceDate().isAfter(today))) {
+                                    processAllowanceForWallet(wallet,today);
+                                }
+                            }));
+                } catch (RuntimeException failure) {
+                    log.warn("weekly_allowance_failed wallet_id={} error_type={}",id,failure.getClass().getSimpleName());
                 }
+                after=id;
             }
-            
-            log.info("Weekly allowance processing completed. Success: {}, Failed: {}", 
-                    successCount, failedCount);
-                    
-        } catch (Exception e) {
-            log.error("Error during weekly allowance processing: {}", e.getMessage(), e);
-        }
+        } while (batch.size()==100);
     }
 
-    private void processAllowanceForWallet(ChildWallet wallet) {
+    private void processAllowanceForWallet(ChildWallet wallet, LocalDate today) {
+        LocalDate dueDate = wallet.getNextAllowanceDate()==null ? today : wallet.getNextAllowanceDate();
         BigDecimal allowanceAmount = wallet.getWeeklyAllowance();
         String source = wallet.getAllowanceSource();
         UUID sourceAccountId = wallet.getAllowanceAccountId();
         
-        log.info("Processing allowance for wallet {} ({}): amount={}, source={}", 
-                wallet.getId(), wallet.getChildName(), allowanceAmount, source);
-
         // Tìm category FAMILY cho giao dịch
         UUID familyCategory = categoryRepository.findByCode("FAMILY")
                 .map(Category::getId)
@@ -114,7 +105,7 @@ public class WeeklyAllowanceScheduler {
         wallet.setBalance(wallet.getBalance().add(allowanceAmount));
         
         // Tính ngày cấp tiền tiếp theo (sau 7 ngày)
-        LocalDate nextDate = LocalDate.now().plusWeeks(1);
+        LocalDate nextDate = today.plusWeeks(1);
         wallet.setNextAllowanceDate(nextDate);
         wallet.setUpdatedAt(LocalDateTime.now());
         walletRepository.save(wallet);
@@ -135,20 +126,12 @@ public class WeeklyAllowanceScheduler {
 
         // Gửi thông báo cho bé (nếu có tài khoản)
         if (wallet.getUserId() != null) {
-            try {
-                notificationService.createNotification(
-                        wallet.getUserId(),
-                        com.finance.finance.common.enums.NotificationType.CHILD_MONEY_RECEIVED,
-                        com.finance.finance.common.enums.NotificationPriority.NORMAL,
-                        "Bạn nhận được tiền tiêu vặt tuần này! 💰",
-                        "Tiền tiêu vặt hàng tuần " + String.format("%,d", allowanceAmount.longValue()) + 
-                                "đ đã được cộng vào ví của bạn. Hãy chi tiêu hợp lý nhé!",
-                        "/groups?groupId=" + wallet.getGroupId() + "&tab=CHILD_WALLETS&walletId=" + wallet.getId(),
-                        "Xem ví của em"
-                );
-            } catch (Exception e) {
-                log.warn("Failed to send allowance notification to child: {}", e.getMessage());
-            }
+            inbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
+                    wallet.getUserId(),com.finance.finance.common.enums.NotificationType.CHILD_MONEY_RECEIVED,
+                    com.finance.finance.common.enums.NotificationPriority.NORMAL,"Bạn nhận được tiền tiêu vặt tuần này! 💰",
+                    "Tiền tiêu vặt hàng tuần " + String.format("%,d", allowanceAmount.longValue()) + "đ đã được cộng vào ví của bạn.",
+                    "/groups?groupId=" + wallet.getGroupId() + "&tab=CHILD_WALLETS&walletId=" + wallet.getId(),
+                    "Xem ví của em",null,"WEEKLY_ALLOWANCE:" + wallet.getId() + ":" + dueDate),null);
         }
 
         log.info("Successfully processed allowance for wallet {}. Next allowance date: {}", 
@@ -184,7 +167,7 @@ public class WeeklyAllowanceScheduler {
                 .build();
         groupExpenseRepository.save(expense);
         
-        log.info("Deducted {} from group fund for wallet {}", amount, wallet.getId());
+
     }
 
     private void processPersonalAccountAllowance(ChildWallet wallet, BigDecimal amount, 
@@ -217,6 +200,7 @@ public class WeeklyAllowanceScheduler {
                 .source(TransactionSource.MANUAL)
                 .build();
         transactionRepository.save(parentTx);
+        budgetAlerts.evaluate(parentTx.getUserId(),parentTx.getCategoryId());
         
         log.info("Deducted {} from personal account {} for wallet {}", 
                 amount, accountId, wallet.getId());
