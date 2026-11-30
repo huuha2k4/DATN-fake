@@ -1,3 +1,5 @@
+import { authStorage } from '../../auth/api/authApi';
+import { refreshResource, usePolledResource } from '../../group/api/restPolling';
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -64,26 +66,23 @@ export function NotificationsScreen({ onBack, onNavigate }: NotificationsScreenP
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedNotif, setSelectedNotif] = useState<AppNotification | null>(null);
 
-  const loadData = async (showLoadingIndicator = true) => {
-    if (showLoadingIndicator) setIsLoading(true);
+  const inboxUser = authStorage.getUser()?.id;
+  const inboxKey = inboxUser ? `inbox:${inboxUser}` : undefined;
+  useEffect(() => { setNotifications([]); }, [inboxKey]);
+
+  usePolledResource(inboxKey, 30000, ({ signal }) => notificationApi.getNotifications(undefined, signal), (items) => {
+    setNotifications(items);
+    setIsLoading(false);
+  }, () => setIsLoading(false));
+
+  const onRefresh = async () => {
+    if (!inboxKey) return;
+    setIsRefreshing(true);
     try {
-      const data = await notificationApi.getNotifications();
-      setNotifications(data);
-    } catch (e) {
-      console.warn('Lỗi tải thông báo:', e);
+      await refreshResource(inboxKey);
     } finally {
-      if (showLoadingIndicator) setIsLoading(false);
       setIsRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const onRefresh = () => {
-    setIsRefreshing(true);
-    loadData(false);
   };
 
   const handleItemPress = async (item: AppNotification) => {

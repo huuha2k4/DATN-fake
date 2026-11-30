@@ -52,7 +52,7 @@ public class DebtService {
     private SystemAuditService systemAuditService;
     private final CategoryRepository categoryRepository;
     private final com.finance.finance.modules.notification.service.NotificationService notificationService;
-    private final com.finance.finance.modules.notification.repository.NotificationRepository notificationRepository;
+    private final com.finance.finance.modules.notification.engine.NotificationInbox notificationInbox;
 
     // ==================== CREATE DEBT ====================
 
@@ -807,85 +807,69 @@ public class DebtService {
      * - Trước 1 ngày
      * - Vào đúng ngày hẹn trả / thu nợ
      */
-    @Transactional
     public void scanAndSendDebtReminders(LocalDate today) {
-        log.info("[DebtReminder] Bắt đầu quét các khoản nợ cần nhắc nhở vào ngày {}", today);
-        LocalDate maxDate = today.plusDays(3);
-        List<Debt> upcomingDebts = debtRepository.findAllActiveDebtsDueBetween(today, maxDate);
-
-        java.text.NumberFormat nf = java.text.NumberFormat.getInstance(new java.util.Locale("vi", "VN"));
-        java.time.LocalDateTime startOfToday = today.atStartOfDay();
-
-        for (Debt debt : upcomingDebts) {
-            LocalDate targetDate = debt.getDueDate() != null ? debt.getDueDate() : debt.getNextPaymentDate();
-            if (targetDate == null) continue;
-
-            long daysUntil = ChronoUnit.DAYS.between(today, targetDate);
-            if (daysUntil < 0 || daysUntil > 3) continue;
-
-            // Kiểm tra xem hôm nay đã gửi thông báo cho khoản nợ này chưa để tránh spam
-            String actionUrl = "/debts/" + debt.getId();
-            boolean alreadySentToday = notificationRepository.existsByUserIdAndActionUrlAndCreatedAtAfter(
-                    debt.getUser().getId(),
-                    actionUrl,
-                    startOfToday
-            );
-            if (alreadySentToday) {
-                continue;
+        UUID after = new UUID(0,0);
+        List<Debt> batch;
+        do {
+            batch = debtRepository.findDebtReminderBatch(today,today.plusDays(3),after);
+            for (Debt debt : batch) {
+                sendDebtReminder(debt,today);
+                after = debt.getId();
             }
+        } while (batch.size()==200);
+    }
 
-            boolean isLend = debt.getDebtType() == DebtType.LENDING;
-            String counterparty = isLend
-                    ? (debt.getDebtorName() != null ? debt.getDebtorName() : "Người vay")
-                    : (debt.getCreditorName() != null ? debt.getCreditorName() : "Chủ nợ");
+    private void sendDebtReminder(Debt debt, LocalDate today) {
+        LocalDate targetDate = debt.getDueDate() != null ? debt.getDueDate() : debt.getNextPaymentDate();
+        long daysUntil = ChronoUnit.DAYS.between(today, targetDate);
+        String actionUrl = "/debts/" + debt.getId();
+        var nf = java.text.NumberFormat.getInstance(java.util.Locale.forLanguageTag("vi-VN"));
 
-            BigDecimal amountToPay = debt.getRemainingAmount() != null && debt.getRemainingAmount().compareTo(BigDecimal.ZERO) > 0
-                    ? debt.getRemainingAmount()
-                    : debt.getPrincipalAmount();
+        boolean isLend = debt.getDebtType() == DebtType.LENDING;
+        String counterparty = isLend
+                ? (debt.getDebtorName() != null ? debt.getDebtorName() : "Người vay")
+                : (debt.getCreditorName() != null ? debt.getCreditorName() : "Chủ nợ");
 
-            String amountFormatted = nf.format(amountToPay != null ? amountToPay : BigDecimal.ZERO) + " đ";
-            String dateFormatted = String.format("%02d/%02d/%d", targetDate.getDayOfMonth(), targetDate.getMonthValue(), targetDate.getYear());
+        BigDecimal amountToPay = debt.getRemainingAmount() != null && debt.getRemainingAmount().compareTo(BigDecimal.ZERO) > 0
+                ? debt.getRemainingAmount()
+                : debt.getPrincipalAmount();
 
-            String title;
-            String body;
+        String amountFormatted = nf.format(amountToPay != null ? amountToPay : BigDecimal.ZERO) + " đ";
+        String dateFormatted = String.format("%02d/%02d/%d", targetDate.getDayOfMonth(), targetDate.getMonthValue(), targetDate.getYear());
 
-            if (daysUntil == 0) {
-                // Hôm nay đến hạn
-                if (isLend) {
-                    title = "Hôm nay đến hạn thu nợ: " + counterparty + " 💰";
-                    body = String.format("Khoản tiền %s từ %s đã đến hạn thu hôm nay (%s). Hãy liên hệ để đối soát và cập nhật thanh toán.",
-                            amountFormatted, counterparty, dateFormatted);
-                } else {
-                    title = "Hôm nay đến hạn trả nợ: " + counterparty + " ⏰";
-                    body = String.format("Khoản nợ %s cho %s đã đến hạn trả hôm nay (%s). Vui lòng thanh toán đúng hạn để duy trì uy tín tài chính.",
-                            amountFormatted, counterparty, dateFormatted);
-                }
+        String title;
+        String body;
+
+        if (daysUntil == 0) {
+            // Hôm nay đến hạn
+            if (isLend) {
+                title = "Hôm nay đến hạn thu nợ: " + counterparty + " 💰";
+                body = String.format("Khoản tiền %s từ %s đã đến hạn thu hôm nay (%s). Hãy liên hệ để đối soát và cập nhật thanh toán.",
+                        amountFormatted, counterparty, dateFormatted);
             } else {
-                // Còn 1, 2, 3 ngày
-                String daysText = daysUntil == 1 ? "1 ngày nữa (ngày mai)" : daysUntil + " ngày nữa";
-                if (isLend) {
-                    title = String.format("Sắp đến hạn thu nợ từ %s (%s) 📅", counterparty, daysText);
-                    body = String.format("Khoản cho vay %s từ %s sẽ đến hạn thu sau %s (%s).",
-                            amountFormatted, counterparty, daysText, dateFormatted);
-                } else {
-                    title = String.format("Sắp đến hạn trả nợ cho %s (%s) ⚠️", counterparty, daysText);
-                    body = String.format("Khoản nợ %s cho %s sẽ đến hạn thanh toán sau %s (%s). Hãy chuẩn bị tài chính nhé.",
-                            amountFormatted, counterparty, daysText, dateFormatted);
-                }
+                title = "Hôm nay đến hạn trả nợ: " + counterparty + " ⏰";
+                body = String.format("Khoản nợ %s cho %s đã đến hạn trả hôm nay (%s). Vui lòng thanh toán đúng hạn để duy trì uy tín tài chính.",
+                        amountFormatted, counterparty, dateFormatted);
             }
-
-            notificationService.createNotification(
-                    debt.getUser().getId(),
-                    com.finance.finance.common.enums.NotificationType.DEBT_REMINDER,
-                    daysUntil <= 1 ? com.finance.finance.common.enums.NotificationPriority.HIGH : com.finance.finance.common.enums.NotificationPriority.NORMAL,
-                    title,
-                    body,
-                    actionUrl,
-                    "Chi tiết khoản nợ"
-            );
-
-            log.info("[DebtReminder] Đã gửi thông báo nhắc nợ (còn {} ngày) cho user {} - debt {}",
-                    daysUntil, debt.getUser().getId(), debt.getId());
+        } else {
+            // Còn 1, 2, 3 ngày
+            String daysText = daysUntil == 1 ? "1 ngày nữa (ngày mai)" : daysUntil + " ngày nữa";
+            if (isLend) {
+                title = String.format("Sắp đến hạn thu nợ từ %s (%s) 📅", counterparty, daysText);
+                body = String.format("Khoản cho vay %s từ %s sẽ đến hạn thu sau %s (%s).",
+                        amountFormatted, counterparty, daysText, dateFormatted);
+            } else {
+                title = String.format("Sắp đến hạn trả nợ cho %s (%s) ⚠️", counterparty, daysText);
+                body = String.format("Khoản nợ %s cho %s sẽ đến hạn thanh toán sau %s (%s). Hãy chuẩn bị tài chính nhé.",
+                        amountFormatted, counterparty, daysText, dateFormatted);
+            }
         }
+
+        notificationInbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
+                debt.getUser().getId(),
+                com.finance.finance.common.enums.NotificationType.DEBT_REMINDER,
+                daysUntil <= 1 ? com.finance.finance.common.enums.NotificationPriority.HIGH : com.finance.finance.common.enums.NotificationPriority.NORMAL,
+                title,body,actionUrl,"Chi tiết khoản nợ",null,
+                "DEBT:" + debt.getId() + ":" + targetDate + ":" + daysUntil),null);
     }
 }

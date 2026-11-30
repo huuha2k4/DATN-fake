@@ -1,3 +1,5 @@
+import { getStoredUser } from '../../auth/api/authApi';
+import { usePolledResource } from '../../core/utils/restPolling';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
@@ -197,22 +199,13 @@ export function NotificationScreen({ onNotify }: NotificationScreenProps) {
 
   const navigate = useNavigate();
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const res = await notificationApi.getNotifications({ page_size: 50 });
-      setNotifications(res.notifications || []);
-      setUnreadCount(res.unread_count ?? (res.notifications || []).filter((n) => !n.is_read).length);
-    } catch {
-      onNotify('Không thể tải danh sách thông báo từ máy chủ');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
+  const userId = getStoredUser()?.id;
+  useEffect(() => { setNotifications([]); setUnreadCount(0); }, [userId]);
+  usePolledResource(userId ? `inbox:${userId}` : undefined, 30000, notificationApi.getInboxHead, (items) => {
+    setNotifications(items);
+    setLoading(false);
+  }, () => setLoading(false));
+  usePolledResource(userId ? `notification-badge:${userId}` : undefined, 30000, notificationApi.getBadge, setUnreadCount);
 
   const handleItemClick = async (item: NotificationItem) => {
     if (!item.is_read) {

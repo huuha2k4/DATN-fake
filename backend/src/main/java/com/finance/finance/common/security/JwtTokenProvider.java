@@ -81,6 +81,16 @@ public class JwtTokenProvider {
                 .parseSignedClaims(token).getPayload();
     }
     
+    public record VerifiedAccess(UUID userId, long sessionVersion, Instant expiresAt) {}
+
+    public VerifiedAccess verifyAccess(String token) {
+        Claims claims = verifiedClaims(token);
+        Number version = claims.get("sessionVersion", Number.class);
+        if (claims.getExpiration() == null) throw new IllegalArgumentException("Missing expiration");
+        return new VerifiedAccess(UUID.fromString(claims.getSubject()),
+                version == null ? 0 : version.longValue(), claims.getExpiration().toInstant());
+    }
+
     public String getEmailFromToken(String token) {
         Claims claims = Jwts.parser()
                 .verifyWith(secretKey)

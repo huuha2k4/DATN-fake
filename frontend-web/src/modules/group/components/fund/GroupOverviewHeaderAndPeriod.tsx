@@ -134,7 +134,7 @@ export function GroupOverviewHeaderAndPeriod({
             <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-emerald-200/80">
               Quỹ chung nhóm
             </span>
-            <strong className="mt-0.5 block truncate text-[15px] font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+            <strong className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
               {fundBalance.toLocaleString('vi-VN')} đ
             </strong>
             <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
@@ -152,7 +152,7 @@ export function GroupOverviewHeaderAndPeriod({
             <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-rose-200/80">
               Tổng chi tiêu
             </span>
-            <strong className="mt-0.5 block truncate text-[15px] font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+            <strong className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums text-rose-600 dark:text-rose-400">
               {totalExpenses.toLocaleString('vi-VN')} đ
             </strong>
             <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
@@ -170,7 +170,7 @@ export function GroupOverviewHeaderAndPeriod({
             <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-slate-400">
               Thành viên
             </span>
-            <strong className="mt-0.5 block truncate text-[15px] font-extrabold text-[#0F172A] dark:text-slate-100">
+            <strong className="mt-0.5 block truncate text-[15px] font-semibold text-[#0F172A] dark:text-slate-100">
               {members.length} người
             </strong>
             <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
@@ -189,7 +189,7 @@ export function GroupOverviewHeaderAndPeriod({
               <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-amber-200/80">
                 Ví trẻ em ({childWalletsCount})
               </span>
-              <strong className="mt-0.5 block truncate text-[15px] font-extrabold tabular-nums text-amber-600 dark:text-amber-400">
+              <strong className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                 {childWalletsTotal.toLocaleString('vi-VN')} đ
               </strong>
               <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
@@ -206,7 +206,7 @@ export function GroupOverviewHeaderAndPeriod({
               <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-sky-200/80">
                 Trạng thái nợ
               </span>
-              <strong className="mt-0.5 block truncate text-[15px] font-extrabold text-sky-700 dark:text-sky-400">
+              <strong className="mt-0.5 block truncate text-[15px] font-semibold text-sky-700 dark:text-sky-400">
                 {isFullySettled ? 'Sòng phẳng' : 'Có công nợ'}
               </strong>
               <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
@@ -230,7 +230,7 @@ export function GroupOverviewHeaderAndPeriod({
                 <div className="flex flex-wrap items-center gap-2">
                   <h3
                     id="contribution-period-title"
-                    className="m-0 truncate text-sm font-bold tracking-tight text-[#0F172A] dark:text-slate-100"
+                    className="m-0 truncate text-sm font-bold tracking-normal text-[#0F172A] dark:text-slate-100"
                   >
                     {activeContributionPeriod?.name || 'Kỳ đóng quỹ'}
                   </h3>
@@ -360,7 +360,7 @@ export function GroupOverviewHeaderAndPeriod({
                       Tiến độ đóng quỹ
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-baseline gap-1 tabular-nums">
-                      <strong className="text-lg font-extrabold text-[#007F53] dark:text-emerald-400">
+                      <strong className="text-lg font-semibold text-[#007F53] dark:text-emerald-400">
                         {activeContributionPeriod.confirmedAmount.toLocaleString('vi-VN')} đ
                       </strong>
                       <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
@@ -369,7 +369,7 @@ export function GroupOverviewHeaderAndPeriod({
                     </div>
                   </div>
                 </div>
-                <strong className="text-sm font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+                <strong className="text-sm font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
                   {activeContributionPeriod.obligationProgressPercent.toLocaleString('vi-VN')}%
                 </strong>
               </div>
@@ -401,7 +401,7 @@ export function GroupOverviewHeaderAndPeriod({
                     <span className="block truncate text-[10.5px] font-medium text-[#475569] dark:text-slate-400">
                       Đã xác nhận
                     </span>
-                    <strong className="mt-0.5 block truncate text-xs font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+                    <strong className="mt-0.5 block truncate text-xs font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
                       {activeContributionPeriod.confirmedAmount.toLocaleString('vi-VN')} đ
                     </strong>
                   </div>
@@ -415,7 +415,7 @@ export function GroupOverviewHeaderAndPeriod({
                     <span className="block truncate text-[10.5px] font-medium text-[#475569] dark:text-slate-400">
                       Đang chờ duyệt
                     </span>
-                    <strong className="mt-0.5 block truncate text-xs font-extrabold tabular-nums text-amber-600 dark:text-amber-400">
+                    <strong className="mt-0.5 block truncate text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                       {activeContributionPeriod.pendingAmount.toLocaleString('vi-VN')} đ
                     </strong>
                   </div>
@@ -429,7 +429,7 @@ export function GroupOverviewHeaderAndPeriod({
                     <span className="block truncate text-[10.5px] font-medium text-[#475569] dark:text-slate-400">
                       Còn thiếu
                     </span>
-                    <strong className="mt-0.5 block truncate text-xs font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                    <strong className="mt-0.5 block truncate text-xs font-semibold tabular-nums text-rose-600 dark:text-rose-400">
                       {activeContributionPeriod.outstandingAmount.toLocaleString('vi-VN')} đ
                     </strong>
                   </div>
@@ -443,7 +443,7 @@ export function GroupOverviewHeaderAndPeriod({
                     <span className="block truncate text-[10.5px] font-medium text-[#475569] dark:text-slate-400">
                       Đóng vượt
                     </span>
-                    <strong className="mt-0.5 block truncate text-xs font-extrabold tabular-nums text-sky-600 dark:text-sky-400">
+                    <strong className="mt-0.5 block truncate text-xs font-semibold tabular-nums text-sky-600 dark:text-sky-400">
                       {activeContributionPeriod.excessAmount.toLocaleString('vi-VN')} đ
                     </strong>
                   </div>

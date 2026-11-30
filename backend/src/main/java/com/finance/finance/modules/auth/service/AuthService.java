@@ -72,6 +72,7 @@ public class AuthService {
     }
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final EmailService emailService;
     private final UserMapper userMapper;
     private final com.finance.finance.modules.admin.service.SystemConfigService systemConfigService;
@@ -459,6 +460,7 @@ public class AuthService {
                 .metadata(Map.of("allDevices", allDevices))
                 .build());
 
+        events.publishEvent(new AuthSessionLoggedOut(user.getId()));
         return new MessageResponse("Đăng xuất thành công");
     }
 

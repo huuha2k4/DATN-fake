@@ -26,11 +26,16 @@ class FinAiChildWalletLedger {
     enum TransferKind { NONE, GOAL_DEPOSIT, OTHER_DEPOSIT, WITHDRAWAL }
 
     record Entry(UUID id, TransactionType type, BigDecimal amount, UUID categoryId, String categoryName,
-                 String description, LocalDate occurredDate, TransferKind transferKind) {}
+                 String description, LocalDate occurredDate, TransferKind transferKind) {
+        boolean isWalletOutflow() {
+            return type == TransactionType.EXPENSE || transferKind == TransferKind.GOAL_DEPOSIT
+                    || transferKind == TransferKind.OTHER_DEPOSIT;
+        }
+    }
 
     record Report(List<Entry> content, int totalElements, Map<String, Object> summary,
                   List<Map<String, Object>> byCategory, List<Map<String, Object>> byPeriod,
-                  List<Entry> recentExpenses) {}
+                  List<Entry> recentExpenses, List<Entry> recentWalletOutflows) {}
 
     Report read(UUID walletId, LocalDate from, LocalDate to, ZoneId zone, TransactionFilter filter, String groupBy) {
         List<Entry> matches = entries.findPostedEntries(walletId, from.atStartOfDay(zone).toInstant(),
@@ -56,7 +61,8 @@ class FinAiChildWalletLedger {
                 .entrySet().stream().map(item -> Map.<String, Object>of("date", item.getKey(), "summary", totals(item.getValue())))
                 .toList();
         return new Report(matches.stream().skip(filter.getOffset()).limit(filter.getLimit()).toList(),
-                matches.size(), totals(matches), byCategory, byPeriod, expenses.stream().limit(20).toList());
+                matches.size(), totals(matches), byCategory, byPeriod, expenses.stream().limit(20).toList(),
+                matches.stream().filter(Entry::isWalletOutflow).limit(20).toList());
     }
 
     private static String period(LocalDate day, String groupBy) {
@@ -78,6 +84,7 @@ class FinAiChildWalletLedger {
         return Map.of("totalIncome", income, "totalExpense", expense, "netCashFlow", income.subtract(expense),
                 "totalGoalDeposits", goalDeposits, "totalOtherDeposits", otherDeposits,
                 "totalWalletOutflow", expense.add(goalDeposits).add(otherDeposits),
+                "walletOutflowCount", rows.stream().filter(Entry::isWalletOutflow).count(),
                 "transactionCount", rows.size(), "expenseCount",
                 rows.stream().filter(row -> row.type() == TransactionType.EXPENSE).count());
     }

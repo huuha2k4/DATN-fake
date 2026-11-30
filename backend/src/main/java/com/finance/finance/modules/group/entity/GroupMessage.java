@@ -36,6 +36,12 @@ public class GroupMessage {
     @Column(columnDefinition = "text")
     private String content;
 
+    @Column(name = "client_message_key", length = 128)
+    private String clientMessageKey;
+
+    @Column(name = "client_payload_hash", length = 64)
+    private String clientPayloadHash;
+
     @Column(name = "reply_to_message_id")
     private UUID replyToMessageId;
 

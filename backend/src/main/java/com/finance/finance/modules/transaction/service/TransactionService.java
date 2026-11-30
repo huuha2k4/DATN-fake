@@ -65,8 +65,8 @@ public class TransactionService {
     private final CategoryRepository categoryRepository;
     private final FileUploadValidator fileUploadValidator;
     private final com.finance.finance.common.upload.ImageCompressionHelper imageCompressionHelper;
-    private final com.finance.finance.modules.budget.repository.BudgetItemRepository budgetItemRepository;
-    private final com.finance.finance.modules.notification.service.NotificationService notificationService;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
+    private final com.finance.finance.modules.notification.engine.GoalMilestones goalMilestones;
     private final ChildWalletRepository childWalletRepository;
     private final com.finance.finance.modules.ocr.repository.ReceiptRepository receiptRepository;
     private final com.finance.finance.modules.goal.repository.GoalContributionRepository goalContributionRepository;
@@ -169,14 +169,7 @@ public class TransactionService {
                     .build());
         }
 
-        // Check and trigger Budget Alert if expense
-        if (request.getTransactionType() == TransactionType.EXPENSE && request.getCategoryId() != null) {
-            try {
-                checkAndTriggerBudgetAlert(userId, request.getCategoryId(), category != null ? category.getName() : "Danh mục");
-            } catch (Exception ex) {
-                log.error("Failed to check budget alert for transaction", ex);
-            }
-        }
+        budgetAlerts.evaluate(userId, expenseCategory(saved));
         
         TransactionResponse.CategoryDto catDto = mapToCategoryDto(category);
         return transactionMapper.toResponse(
@@ -337,6 +330,7 @@ public class TransactionService {
         // pointing at one account while the balance mutation was applied to another one.
         validateUpdateReferences(userId, transaction, request);
 
+        UUID previousExpenseCategory = expenseCategory(transaction);
         // 1. Revert old balance impact before applying updated values
         revertAccountBalancesForTransaction(userId, transaction);
         
@@ -371,6 +365,7 @@ public class TransactionService {
             
             // Sync Goal if this transaction was linked to a goal contribution or withdrawal
             syncLinkedGoalOnUpdate(updated);
+            budgetAlerts.evaluate(userId, previousExpenseCategory, expenseCategory(updated));
 
             // Sync Debt Payment if this transaction was linked to a debt repayment or collection
             syncLinkedDebtOnUpdate(updated);
@@ -445,6 +440,7 @@ public class TransactionService {
 
         // Sync Schedule occurrence on transaction delete
         syncLinkedScheduleOnDelete(transaction);
+        budgetAlerts.evaluate(userId, expenseCategory(transaction));
         
         log.info("Transaction deleted and balance reverted successfully: {}", transactionId);
         if (systemAuditService != null) {
@@ -676,6 +672,7 @@ public class TransactionService {
                 }
             }
             goalRepository.save(goal);
+            goalMilestones.evaluate(goal, currentGoalAmount, goal.getTargetAmount());
             log.info("Synced Goal {} currentAmount to {} after Transaction {} update", goal.getId(), newGoalAmount, tx.getId());
         });
     }
@@ -924,6 +921,12 @@ public class TransactionService {
             transactionRepository.save(original);
         }
         
+        if (original.getType() == TransactionType.EXPENSE) {
+            List<UUID> categories = new ArrayList<>();
+            categories.add(original.getCategoryId());
+            request.getSplits().forEach(split -> categories.add(split.getCategoryId()));
+            budgetAlerts.evaluate(userId, categories.toArray(UUID[]::new));
+        }
         log.info("Transaction split completed: {} parts created", splitTransactions.size());
         
         return splitTransactions;
@@ -1301,52 +1304,8 @@ public class TransactionService {
                 .build();
     }
 
-    private void checkAndTriggerBudgetAlert(UUID userId, UUID categoryId, String categoryName) {
-        List<com.finance.finance.modules.budget.entity.BudgetItem> items =
-                budgetItemRepository.findByUserIdAndCategoryId(userId, categoryId);
-
-        if (items == null || items.isEmpty()) return;
-
-        LocalDate today = LocalDate.now();
-        for (com.finance.finance.modules.budget.entity.BudgetItem item : items) {
-            com.finance.finance.modules.budget.entity.Budget budget = item.getBudget();
-            if (budget == null || budget.getDeletedAt() != null) continue;
-            if (today.isBefore(budget.getStartDate()) || today.isAfter(budget.getEndDate())) continue;
-
-            BigDecimal totalSpent = transactionRepository.sumSpentByUserIdAndCategoryAndDateRange(
-                    userId, categoryId, budget.getStartDate(), budget.getEndDate()
-            );
-            if (totalSpent == null) totalSpent = BigDecimal.ZERO;
-
-            if (item.getAmount() != null && item.getAmount().compareTo(BigDecimal.ZERO) > 0) {
-                double pct = totalSpent.divide(item.getAmount(), 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue();
-                double threshold = item.getAlertThresholdPercentage() != null ? item.getAlertThresholdPercentage() : 80.0;
-
-                if (pct >= 100.0) {
-                    notificationService.createNotification(
-                            userId,
-                            com.finance.finance.common.enums.NotificationType.BUDGET_EXCEEDED,
-                            com.finance.finance.common.enums.NotificationPriority.HIGH,
-                            "⚠️ Vượt ngân sách: " + categoryName,
-                            String.format("Bạn đã chi %,.0f VNĐ, vượt quá 100%% hạn mức ngân sách '%s' (%,.0f VNĐ). Hãy kiểm tra lại chi tiêu!",
-                                    totalSpent.doubleValue(), categoryName, item.getAmount().doubleValue()),
-                            "/budget",
-                            "Xem ngân sách"
-                    );
-                } else if (pct >= threshold) {
-                    notificationService.createNotification(
-                            userId,
-                            com.finance.finance.common.enums.NotificationType.BUDGET_ALERT,
-                            com.finance.finance.common.enums.NotificationPriority.HIGH,
-                            "Cảnh báo ngân sách: " + categoryName,
-                            String.format("Bạn đã sử dụng %.0f%% ngân sách cho '%s' (%,.0f / %,.0f VNĐ). Hãy chú ý các khoản chi sắp tới!",
-                                    pct, categoryName, totalSpent.doubleValue(), item.getAmount().doubleValue()),
-                            "/budget",
-                            "Xem ngân sách"
-                    );
-                }
-            }
-        }
+    private UUID expenseCategory(Transaction transaction) {
+        return transaction.getType() == TransactionType.EXPENSE ? transaction.getCategoryId() : null;
     }
 
     /**

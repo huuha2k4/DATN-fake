@@ -48,15 +48,50 @@ class GroupMessageAttachmentAccessTest {
     @InjectMocks GroupMessageService service;
 
     @Test
+    void typingDoesNotReadGroupStateForAnOutsider() {
+        UUID group = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
+        assertThrows(ResourceNotFoundException.class, () -> service.getTypingUsers(group, outsider));
+        verify(groupRepository, never()).findByIdAndNotDeleted(group);
+    }
+
+    @Test
+    void checksAllReceiptIdsBeforeWritingAny() {
+        UUID group = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        var ids = java.util.List.of(UUID.randomUUID(), UUID.randomUUID());
+        when(groupMemberRepository.existsByGroup_IdAndUser_Id(group, member)).thenReturn(true);
+        when(groupRepository.findByIdForUpdate(group)).thenReturn(Optional.of(
+                com.finance.finance.modules.group.entity.Group.builder().id(group).build()));
+        when(messageRepository.countByGroupIdAndDeletedAtIsNullAndIdIn(group, ids)).thenReturn(1L);
+
+        assertThrows(ResourceNotFoundException.class, () -> service.markAsRead(group,
+                new com.finance.finance.modules.group.dto.request.MarkMessagesReadRequest(ids), member));
+        verify(readRepository, never()).insertReads(group, member, ids);
+    }
+
+    @Test
     void rejectsMissingOrInvalidSignatureBeforeDatabaseLookup() {
         UUID groupId = UUID.randomUUID();
         UUID attachmentId = UUID.randomUUID();
-        when(attachmentUrlSigner.isValid(groupId, attachmentId, 1L, "bad")).thenReturn(false);
+        when(attachmentUrlSigner.isValid(groupId, attachmentId, null, 1L, "bad")).thenReturn(false);
 
         assertThrows(ResourceNotFoundException.class,
-                () -> service.getAttachmentResource(groupId, attachmentId, 1L, "bad"));
+                () -> service.getAttachmentResource(groupId, attachmentId, null, null, 1L, "bad"));
 
         verify(attachmentRepository, never()).findById(attachmentId);
+    }
+
+    @Test
+    void rejectsSignedViewerAfterRemovalBeforeLoadingTheAttachment() {
+        UUID group = UUID.randomUUID();
+        UUID attachment = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        when(attachmentUrlSigner.isValid(group, attachment, viewer, 999L, "valid")).thenReturn(true);
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.getAttachmentResource(group, attachment, viewer, null, 999L, "valid"));
+        verify(attachmentRepository, never()).findById(attachment);
     }
 
     @Test
@@ -65,13 +100,17 @@ class GroupMessageAttachmentAccessTest {
         UUID actualGroupId = UUID.randomUUID();
         UUID attachmentId = UUID.randomUUID();
         UUID messageId = UUID.randomUUID();
-        when(attachmentUrlSigner.isValid(requestedGroupId, attachmentId, 999L, "valid")).thenReturn(true);
+        UUID viewer = UUID.randomUUID();
+        when(groupMemberRepository.existsByGroup_IdAndUser_Id(requestedGroupId, viewer)).thenReturn(true);
+        when(groupRepository.findByIdAndNotDeleted(requestedGroupId)).thenReturn(Optional.of(
+                com.finance.finance.modules.group.entity.Group.builder().id(requestedGroupId).build()));
+        when(attachmentUrlSigner.isValid(requestedGroupId, attachmentId, viewer, 999L, "valid")).thenReturn(true);
         when(attachmentRepository.findById(attachmentId)).thenReturn(Optional.of(
                 GroupMessageAttachment.builder().id(attachmentId).messageId(messageId).fileKey("secret.jpg").build()));
         when(messageRepository.findByIdAndNotDeleted(messageId)).thenReturn(Optional.of(
                 GroupMessage.builder().id(messageId).groupId(actualGroupId).build()));
 
         assertThrows(ResourceNotFoundException.class,
-                () -> service.getAttachmentResource(requestedGroupId, attachmentId, 999L, "valid"));
+                () -> service.getAttachmentResource(requestedGroupId, attachmentId, viewer, null, 999L, "valid"));
     }
 }

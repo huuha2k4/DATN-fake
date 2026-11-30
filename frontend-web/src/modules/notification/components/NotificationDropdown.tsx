@@ -1,3 +1,5 @@
+import { getStoredUser } from '../../auth/api/authApi';
+import { refreshResource, usePolledResource } from '../../core/utils/restPolling';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FinanceIcon, type IconName } from '../../core/components/FinanceIcon';
@@ -185,49 +187,19 @@ export function NotificationDropdown({ onNotify }: NotificationDropdownProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
-  // Load real notifications from backend
-  const fetchNotifications = async () => {
-    try {
-      setLoading(true);
-      const res = await notificationApi.getNotifications({ page_size: 30 });
-      setNotifications(res.notifications || []);
-      setUnreadCount(res.unread_count ?? (res.notifications || []).filter((n) => !n.is_read).length);
-    } catch {
-      setNotifications([]);
-      setUnreadCount(0);
-    } finally {
-      setLoading(false);
-    }
+  const userId = getStoredUser()?.id;
+  const inboxKey = userId ? `inbox:${userId}` : undefined;
+  const badgeKey = userId ? `notification-badge:${userId}` : undefined;
+  useEffect(() => { setNotifications([]); setUnreadCount(0); }, [userId]);
+  usePolledResource(badgeKey, 30000, notificationApi.getBadge, setUnreadCount);
+  usePolledResource(isOpen ? inboxKey : undefined, 30000, notificationApi.getInboxHead, (items) => {
+    setNotifications(items.slice(0, 30));
+    setLoading(false);
+  }, () => setLoading(false));
+  const fetchNotifications = () => {
+    if (inboxKey) { setLoading(true); refreshResource(inboxKey); }
+    if (badgeKey) refreshResource(badgeKey);
   };
-
-  useEffect(() => {
-    fetchNotifications();
-
-    const poll = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      try {
-        const res = await notificationApi.getNotifications({ page_size: 30 });
-        if (res.notifications) {
-          setNotifications(res.notifications);
-          setUnreadCount(res.unread_count ?? res.notifications.filter((n) => !n.is_read).length);
-        }
-      } catch {
-        // Silently ignore background polling failure
-      }
-    };
-
-    const handleVisibility = () => {
-      if (!document.hidden) poll();
-    };
-
-    const interval = setInterval(poll, 30000);
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
 
   // Close dropdown on outside click
   useEffect(() => {

@@ -396,7 +396,7 @@ export function KeyDistributionDonut({
           })}
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-base font-extrabold tabular-nums text-[var(--admin-ink)]">{formatNum(totalRequests)}</span>
+          <span className="text-base font-semibold tabular-nums text-[var(--admin-ink)]">{formatNum(totalRequests)}</span>
           <span className="text-[11px] text-[var(--admin-ink-muted)]">request</span>
         </div>
       </div>

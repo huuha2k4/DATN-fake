@@ -1,4 +1,5 @@
-import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
+import { refreshResource } from '../../group/api/restPolling';
+import { API_BASE_URL, authStorage, authFetch } from '../../auth/api/authApi';
 
 export interface AppNotification {
   id: string;
@@ -23,59 +24,60 @@ export interface NotificationFilterParams {
   pageSize?: number;
 }
 
+function refreshNotificationResources() {
+  const user = authStorage.getUser()?.id;
+  if (!user) return;
+  refreshResource(`inbox:${user}`);
+  refreshResource(`notification-badge:${user}`);
+}
+
 export const notificationApi = {
+  async getBadge(refresh?: { signal?: AbortSignal }): Promise<number> {
+    const res = await authFetch(API_BASE_URL + '/notifications/badge', { signal: refresh?.signal });
+    if (!res.ok) throw new Error(`Notification badge HTTP ${res.status}`);
+    const payload = await res.json();
+    return payload.data.unread_count;
+  },
+
   /**
    * Lấy danh sách thông báo của người dùng
    */
-  async getNotifications(params?: NotificationFilterParams): Promise<AppNotification[]> {
-    try {
-      const token = await authStorage.getToken();
-      if (!token) return [];
+  async getNotifications(params?: NotificationFilterParams, signal?: AbortSignal): Promise<AppNotification[]> {
+    const queryParams = new URLSearchParams();
+    if (params?.isRead !== undefined) queryParams.append('is_read', String(params.isRead));
+    if (params?.type) queryParams.append('type', params.type);
+    if (params?.priority) queryParams.append('priority', params.priority);
+    if (params?.page) queryParams.append('page', String(params.page));
+    if (params?.pageSize) queryParams.append('page_size', String(params.pageSize));
 
-      const queryParams = new URLSearchParams();
-      if (params?.isRead !== undefined) queryParams.append('is_read', String(params.isRead));
-      if (params?.type) queryParams.append('type', params.type);
-      if (params?.priority) queryParams.append('priority', params.priority);
-      if (params?.page) queryParams.append('page', String(params.page));
-      if (params?.pageSize) queryParams.append('page_size', String(params.pageSize));
+    const path = params?.page ? '/notifications' : '/notifications/history';
+    const url = `${API_BASE_URL}${path}?${queryParams}`;
+    const res = await authFetch(url, { signal });
 
-      const url = `${API_BASE_URL}/notifications${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
-      const res = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-        },
-      });
+    if (!res.ok) throw new Error(`Notifications HTTP ${res.status}`);
 
-      if (!res.ok) {
-        return [];
-      }
-
-      const json = await res.json();
-      const list = json?.data?.notifications || json?.data || [];
-      if (!Array.isArray(list) || list.length === 0) {
-        return [];
-      }
-
-      const mapped: AppNotification[] = list.map((item: any) => ({
-        id: item.id || String(Math.random()),
-        type: item.type || 'SYSTEM',
-        priority: item.priority || 'MEDIUM',
-        title: item.title || 'Thông báo',
-        body: item.body || item.message || '',
-        iconUrl: item.iconUrl || item.icon_url,
-        actionUrl: item.actionUrl || item.action_url,
-        actionText: item.actionText || item.action_text,
-        data: item.data,
-        isRead: Boolean(item.isRead ?? item.is_read ?? false),
-        createdAt: item.createdAt || item.created_at || new Date().toISOString(),
-        readAt: item.readAt || item.read_at,
-      }));
-
-      return mapped;
-    } catch (e) {
+    const json = await res.json();
+    const list = json?.data?.items ?? json?.data?.notifications ?? [];
+    if (!Array.isArray(list) || list.length === 0) {
       return [];
     }
+
+    const mapped: AppNotification[] = list.map((item: any) => ({
+      id: item.id || String(Math.random()),
+      type: item.type || 'SYSTEM',
+      priority: item.priority || 'MEDIUM',
+      title: item.title || 'Thông báo',
+      body: item.body || item.message || '',
+      iconUrl: item.iconUrl || item.icon_url,
+      actionUrl: item.actionUrl || item.action_url,
+      actionText: item.actionText || item.action_text,
+      data: item.data,
+      isRead: Boolean(item.isRead ?? item.is_read ?? false),
+      createdAt: item.createdAt || item.created_at || new Date().toISOString(),
+      readAt: item.readAt || item.read_at,
+    }));
+
+    return mapped;
   },
 
   /**
@@ -117,6 +119,7 @@ export const notificationApi = {
           'Accept': 'application/json',
         },
       });
+      if (res.ok) refreshNotificationResources();
       return res.ok;
     } catch (e) {
       return false;
@@ -138,6 +141,7 @@ export const notificationApi = {
           'Accept': 'application/json',
         },
       });
+      if (res.ok) refreshNotificationResources();
       return res.ok;
     } catch (e) {
       return false;
@@ -159,6 +163,7 @@ export const notificationApi = {
           'Accept': 'application/json',
         },
       });
+      if (res.ok) refreshNotificationResources();
       return res.ok;
     } catch (e) {
       return false;
@@ -180,6 +185,7 @@ export const notificationApi = {
           'Accept': 'application/json',
         },
       });
+      if (res.ok) refreshNotificationResources();
       return res.ok;
     } catch (e) {
       return false;

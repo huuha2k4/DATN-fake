@@ -38,7 +38,7 @@ export function FinAIBanner({ onPress }: Props) {
           <Text
             style={[
               styles.headingTitle,
-              { color: isDark ? '#6EE7B7' : '#073B2E' },
+              { color: isDark ? '#6EE7B7' : '#065F46' },
             ]}
           >
             Trợ lý FinAI
@@ -47,17 +47,17 @@ export function FinAIBanner({ onPress }: Props) {
         <Text
           style={[
             styles.descriptionText,
-            { color: isDark ? '#A7F3D0' : '#285848' },
+            { color: themeColors.textSecondary },
           ]}
           numberOfLines={2}
         >
-          Phân tích chi tiêu, gợi ý tiết kiệm và xây dựng kế hoạch tài chính.
+          Phân tích chi tiêu, gợi ý tiết kiệm và hỗ trợ quản lý tài chính thông minh.
         </Text>
       </View>
 
-      {/* Nút tròn mũi tên xanh lá đặc trưng */}
-      <View style={styles.arrowCircle}>
-        <ChevronRight size={18} color="#FFFFFF" strokeWidth={2.5} />
+      {/* Nút tròn mũi tên xanh thương hiệu */}
+      <View style={[styles.arrowCircle, { backgroundColor: themeColors.primary }]}>
+        <ChevronRight size={18} color="#FFFFFF" strokeWidth={2.2} />
       </View>
     </Pressable>
   );
@@ -66,35 +66,35 @@ export function FinAIBanner({ onPress }: Props) {
 const styles = StyleSheet.create({
   bannerCard: {
     marginHorizontal: themeTokens.spacing.lg,
-    marginTop: themeTokens.spacing.lg + 10,
-    backgroundColor: '#E8F8F0',
-    borderRadius: 24,
-    height: 104, // Khóa cứng chiều cao đúng 104px bằng chằn chặn với banner dưới
+    marginTop: themeTokens.spacing.lg,
+    backgroundColor: '#E5F5EE',
+    borderRadius: 22,
+    height: 104,
     paddingTop: 12,
     paddingBottom: 12,
-    paddingLeft: 8,
-    paddingRight: 14,
+    paddingLeft: 10,
+    paddingRight: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#C2EBD6',
-    shadowColor: '#07543F',
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#CDE9DA',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   mascotContainer: {
-    width: 90,
+    width: 86,
     height: 80,
-    marginLeft: -4,
-    marginRight: 6,
+    marginLeft: -2,
+    marginRight: 8,
     justifyContent: 'center',
     alignItems: 'center',
   },
   mascotImage: {
-    width: 108,
-    height: 98,
+    width: 98,
+    height: 92,
   },
   contentWrap: {
     flex: 1,
@@ -105,29 +105,24 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   headingTitle: {
-    fontSize: 16.5,
-    fontWeight: '900',
-    color: '#073B2E',
-    letterSpacing: -0.3,
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#065F46',
+    letterSpacing: -0.2,
   },
   descriptionText: {
-    fontSize: 12,
-    color: '#285848',
-    lineHeight: 16.5,
-    fontWeight: '500',
+    fontSize: 12.5,
+    color: '#64748B',
+    lineHeight: 17,
+    fontWeight: '400',
   },
   arrowCircle: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#00A86B',
+    backgroundColor: '#059669',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#00A86B',
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
   },
   pressed: {
     opacity: 0.88,

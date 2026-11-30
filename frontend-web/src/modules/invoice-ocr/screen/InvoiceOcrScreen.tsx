@@ -1157,7 +1157,7 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <span className="font-black text-xs text-[#007F53] dark:text-emerald-400">
+                            <span className="font-bold text-xs text-[#007F53] dark:text-emerald-400">
                               {r.totalAmount != null ? `-${Number(r.totalAmount).toLocaleString('vi-VN')} ₫` : '—'}
                             </span>
 

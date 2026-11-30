@@ -1,3 +1,5 @@
+import { getStoredUser } from '../../auth/api/authApi';
+import { refreshResource } from '../../core/utils/restPolling';
 import { api } from '../../core/api/api';
 
 export type NotificationType =
@@ -61,7 +63,24 @@ export interface NotificationFilterParams {
   page_size?: number;
 }
 
+function refreshNotificationResources() {
+  const user = getStoredUser()?.id;
+  if (!user) return;
+  refreshResource(`inbox:${user}`);
+  refreshResource(`notification-badge:${user}`);
+}
+
 export const notificationApi = {
+  async getInboxHead(refresh?: { signal?: AbortSignal }): Promise<NotificationItem[]> {
+    const { data } = await api.get('/notifications/history', { params: { page_size: 50 }, signal: refresh?.signal });
+    return data.data.items;
+  },
+
+  async getBadge(refresh?: { signal?: AbortSignal }): Promise<number> {
+    const { data } = await api.get('/notifications/badge', { signal: refresh?.signal });
+    return data.data.unread_count;
+  },
+
   // Lấy danh sách thông báo
   async getNotifications(params?: NotificationFilterParams): Promise<NotificationListResponse> {
     try {
@@ -87,6 +106,7 @@ export const notificationApi = {
   async markAsRead(id: string): Promise<boolean> {
     try {
       const res = await api.put(`/notifications/${id}/read`);
+      refreshNotificationResources();
       return res.data?.success ?? true;
     } catch {
       return false;
@@ -97,6 +117,7 @@ export const notificationApi = {
   async markAllAsRead(): Promise<number> {
     try {
       const res = await api.put('/notifications/read-all');
+      refreshNotificationResources();
       return res.data?.data?.marked_count ?? 0;
     } catch {
       return 0;
@@ -107,6 +128,7 @@ export const notificationApi = {
   async deleteNotification(id: string): Promise<boolean> {
     try {
       const res = await api.delete(`/notifications/${id}`);
+      refreshNotificationResources();
       return res.data?.success ?? true;
     } catch {
       return false;

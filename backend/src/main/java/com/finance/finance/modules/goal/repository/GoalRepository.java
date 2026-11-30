@@ -20,6 +20,10 @@ public interface GoalRepository extends JpaRepository<Goal, UUID> {
     @Query("SELECT g FROM Goal g WHERE g.id = :id AND g.userId = :userId AND g.deletedAt IS NULL")
     Optional<Goal> findByIdAndUserId(@Param("id") UUID id, @Param("userId") UUID userId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM Goal g WHERE g.id = :id AND g.userId = :userId AND g.deletedAt IS NULL")
+    Optional<Goal> findOwnedForUpdate(@Param("id") UUID id, @Param("userId") UUID userId);
+
     @Query("SELECT g FROM Goal g WHERE g.userId = :userId AND g.deletedAt IS NULL " +
            "ORDER BY g.createdAt DESC")
     List<Goal> findAllByUserId(@Param("userId") UUID userId);

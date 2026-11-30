@@ -49,10 +49,10 @@
 
 .privacy-hero-title {
   font-size: 2.2rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary, #0f172a);
   margin: 0;
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
   line-height: 1.25;
 }
 
@@ -264,7 +264,7 @@
   border-radius: 10px;
   background: rgba(16, 185, 129, 0.12);
   color: #10b981;
-  font-weight: 800;
+  font-weight: 600;
   font-size: 0.95rem;
   display: flex;
   align-items: center;
@@ -280,10 +280,10 @@
 
 .section-header-row h2 {
   font-size: 1.35rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary, #0f172a);
   margin: 0;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
 }
 
 :root[data-theme='dark'] .section-header-row h2,
@@ -459,7 +459,7 @@
 .sec-badge-card strong {
   font-size: 0.95rem;
   color: #007F53;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 :root[data-theme='dark'] .sec-badge-card strong,

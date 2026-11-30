@@ -1,3 +1,4 @@
+import { announceWebSession, getWebSessionEpoch } from './sessionSignal';
 import axios, { type AxiosInstance } from 'axios';
 import { clearQueryCache } from '../utils/queryCache';
 
@@ -14,31 +15,55 @@ const apiClient: AxiosInstance = axios.create({
 
 // Refresh tokens are rotated by the server. Multiple expired requests must share
 // one refresh call; otherwise the later calls look like token reuse and revoke the session.
-let refreshInFlight: Promise<string> | null = null;
+let refreshInFlight: { epoch: number; result: Promise<string> } | undefined;
 
-const refreshAccessToken = (): Promise<string> => {
-  if (refreshInFlight) return refreshInFlight;
-
-  refreshInFlight = (async () => {
-    const refreshToken = localStorage.getItem('refresh_token');
-    if (!refreshToken) throw new Error('Không có refresh token');
-
-    const response = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken });
-    const data = response.data?.data;
-    const accessToken = data?.access_token || data?.tokens?.access_token;
-    if (!accessToken) throw new Error('Không nhận được access token mới');
-
-    localStorage.setItem('access_token', accessToken);
-    if (data?.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
-    return accessToken;
-  })();
-
-  return refreshInFlight.finally(() => { refreshInFlight = null; });
-};
+export function refreshAccessToken(): Promise<string> {
+  const epoch = getWebSessionEpoch();
+  if (refreshInFlight?.epoch === epoch) return refreshInFlight.result;
+  const previous = localStorage.getItem('refresh_token');
+  const storedUser = localStorage.getItem('user');
+  const stillCurrent = () => getWebSessionEpoch() === epoch && localStorage.getItem('refresh_token') === previous
+    && localStorage.getItem('user') === storedUser;
+  const endSession = () => {
+    if (!stillCurrent()) return;
+    clearQueryCache();
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user');
+    announceWebSession(true);
+    window.dispatchEvent(new Event('auth:logout'));
+  };
+  const rotate = async () => {
+    if (getWebSessionEpoch() !== epoch || localStorage.getItem('user') !== storedUser) throw new Error('Session changed');
+    const latest = localStorage.getItem('access_token');
+    if (latest && previous !== localStorage.getItem('refresh_token')) return latest;
+    if (!previous) { endSession(); throw new Error('Missing refresh token'); }
+    try {
+      const response = await axios.post(API_BASE_URL + '/auth/refresh', { refreshToken: previous }, { timeout: 10000 });
+      if (!stillCurrent()) throw new Error('Session changed');
+      const data = response.data?.data;
+      const token = data?.access_token || data?.tokens?.access_token;
+      if (!token) { endSession(); throw new Error('Missing access token'); }
+      localStorage.setItem('access_token', token);
+      const rotated = data?.refresh_token || data?.tokens?.refresh_token;
+      if (rotated) localStorage.setItem('refresh_token', rotated);
+      announceWebSession();
+      return token;
+    } catch (error) {
+      if (axios.isAxiosError(error) && [400, 401, 403].includes(error.response?.status ?? 0)) endSession();
+      throw error;
+    }
+  };
+  const result = (navigator.locks ? navigator.locks.request('finora-auth-refresh', rotate) : rotate())
+    .finally(() => { if (refreshInFlight?.result === result) refreshInFlight = undefined; });
+  refreshInFlight = { epoch, result };
+  return result;
+}
 
 // Request interceptor - add token to all requests
 apiClient.interceptors.request.use(
   (config) => {
+    Object.assign(config, { finoraSession: getWebSessionEpoch() });
     const token = localStorage.getItem('access_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -59,20 +84,18 @@ apiClient.interceptors.response.use(
     // Only 401 Unauthorized indicates an expired/invalid access token.
     // 403 Forbidden (permission/RBAC denial) must not trigger token refresh or force logout.
     const isRefreshRequest = originalRequest?.url?.includes('/auth/refresh');
-    if (error.response?.status === 401 && !originalRequest._retry && !isRefreshRequest) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !isRefreshRequest
+        && originalRequest.finoraSession === getWebSessionEpoch() && !originalRequest.signal?.aborted) {
       originalRequest._retry = true;
 
       try {
-        const accessToken = await refreshAccessToken();
+        const latest = localStorage.getItem('access_token');
+        const accessToken = latest && originalRequest.headers.Authorization !== 'Bearer ' + latest
+          ? latest : await refreshAccessToken();
+        if (originalRequest.finoraSession !== getWebSessionEpoch() || originalRequest.signal?.aborted) throw error;
         originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return apiClient(originalRequest);
       } catch (refreshError) {
-        // Refresh failed - chỉ xóa thông tin xác thực phiên làm việc, giữ nguyên theme và cài đặt thiết bị
-        clearQueryCache();
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        localStorage.removeItem('user');
-        window.location.href = '/';
         return Promise.reject(originalRequest?.url?.startsWith('/finai/') ? error : refreshError);
       }
     }

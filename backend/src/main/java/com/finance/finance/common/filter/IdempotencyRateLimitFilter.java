@@ -3,6 +3,9 @@ package com.finance.finance.common.filter;
 import com.finance.finance.common.repository.IdempotencyKeyRepository;
 import com.finance.finance.modules.user.entity.User;
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -13,7 +16,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.regex.Pattern;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,6 +39,11 @@ public class IdempotencyRateLimitFilter extends OncePerRequestFilter {
     private final IdempotencyKeyRepository idempotencyKeyRepository;
 
     // Rate limit thresholds
+    private static final Pattern CHAT_PATH = Pattern.compile("/api/v1/groups/[^/]+/messages(?:/.*)?");
+    private static final Pattern CHAT_JSON = Pattern.compile("/api/v1/groups/[^/]+/messages(?:/mark-read)?");
+    private static final int CHAT_BODY_LIMIT = 64 * 1024;
+    private final ConcurrentHashMap<UUID, RateLimitBucket> chatUserBuckets = new ConcurrentHashMap<>();
+
     private static final int PER_USER_LIMIT = 100; // requests per minute
     private static final int PER_IP_LIMIT = 200;   // requests per minute
     private static final int GLOBAL_LIMIT = 1000;  // requests per minute
@@ -49,6 +59,14 @@ public class IdempotencyRateLimitFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
+
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        String method = request.getMethod();
+        if (CHAT_PATH.matcher(path).matches()
+                && ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method))) {
+            filterChatMutation(request, response, filterChain, path, method);
+            return;
+        }
 
         // Only apply rate limiting if Idempotency-Key header is present
         String idempotencyKey = request.getHeader("Idempotency-Key");
@@ -115,6 +133,53 @@ public class IdempotencyRateLimitFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    private void filterChatMutation(HttpServletRequest request, HttpServletResponse response, FilterChain chain,
+                                    String path, String method) throws ServletException, IOException {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!(auth != null && auth.getPrincipal() instanceof User user)) {
+            chain.doFilter(request, response);
+            return;
+        }
+        if (Math.random() < 0.01) {
+            cleanupExpiredBuckets();
+        }
+        if (!chatUserBuckets.computeIfAbsent(user.getId(), id -> new RateLimitBucket(PER_USER_LIMIT)).tryConsume()) {
+            response.setHeader("Retry-After", "60");
+            sendRateLimitError(response, "Too many chat writes. Please slow down.");
+            return;
+        }
+        if (!"PUT".equals(method) && !("POST".equals(method) && CHAT_JSON.matcher(path).matches())) {
+            chain.doFilter(request, response);
+            return;
+        }
+        if (request.getContentLengthLong() > CHAT_BODY_LIMIT) {
+            response.sendError(413, "Chat payload is too large");
+            return;
+        }
+        byte[] body = request.getInputStream().readNBytes(CHAT_BODY_LIMIT + 1);
+        if (body.length > CHAT_BODY_LIMIT) {
+            response.sendError(413, "Chat payload is too large");
+            return;
+        }
+        chain.doFilter(new HttpServletRequestWrapper(request) {
+            @Override
+            public ServletInputStream getInputStream() {
+                var input = new ByteArrayInputStream(body);
+                return new ServletInputStream() {
+                    @Override public int read() { return input.read(); }
+                    @Override public int read(byte[] bytes, int offset, int length) {
+                        return input.read(bytes, offset, length);
+                    }
+                    @Override public boolean isFinished() { return input.available() == 0; }
+                    @Override public boolean isReady() { return true; }
+                    @Override public void setReadListener(ReadListener listener) {
+                        throw new UnsupportedOperationException("Chat JSON uses blocking reads");
+                    }
+                };
+            }
+        }, response);
+    }
+
     /**
      * Send 429 Too Many Requests error
      */
@@ -160,6 +225,7 @@ public class IdempotencyRateLimitFilter extends OncePerRequestFilter {
         userBuckets.entrySet().removeIf(entry -> 
                 entry.getValue().getLastRefill().isBefore(threshold)
         );
+        chatUserBuckets.entrySet().removeIf(entry -> entry.getValue().getLastRefill().isBefore(threshold));
         
         log.debug("Cleaned up expired rate limit buckets");
     }

@@ -167,9 +167,9 @@ export function ChildChoresScreen({ onNotify }: Props) {
     .reduce((sum, c) => sum + (c.rewardAmount || 0), 0)
 
   return (
-    <main className="mx-auto w-full max-w-6xl p-4 sm:p-6 space-y-5">
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6 lg:h-[calc(100vh-64px)] lg:overflow-hidden">
       {/* 1. Top KPI Summary */}
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid shrink-0 gap-4 sm:grid-cols-3">
         <article className="rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs flex items-center justify-between min-h-[96px]">
           <div className="flex items-center gap-4 min-w-0">
             <div className="size-13 shrink-0 rounded-2xl bg-amber-50 dark:bg-amber-950/60 p-2.5 border border-amber-200/60 dark:border-amber-800/50 shadow-2xs grid place-items-center text-amber-600 dark:text-amber-400">
@@ -177,7 +177,7 @@ export function ChildChoresScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Nhiệm vụ cần làm</p>
-              <p className="mt-1 text-2xl sm:text-3xl font-black text-amber-600 dark:text-amber-400">{assignedCount}</p>
+              <p className="mt-1 text-2xl sm:text-3xl font-bold text-amber-600 dark:text-amber-400">{assignedCount}</p>
             </div>
           </div>
         </article>
@@ -189,7 +189,7 @@ export function ChildChoresScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Chờ bố mẹ duyệt</p>
-              <p className="mt-1 text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400">{submittedCount}</p>
+              <p className="mt-1 text-2xl sm:text-3xl font-bold text-purple-600 dark:text-purple-400">{submittedCount}</p>
             </div>
           </div>
         </article>
@@ -201,7 +201,7 @@ export function ChildChoresScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Tổng thưởng đã nhận</p>
-              <p className="mt-1 text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400">
+              <p className="mt-1 text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                 +{money(approvedTotalReward)}
               </p>
             </div>
@@ -357,7 +357,7 @@ export function ChildChoresScreen({ onNotify }: Props) {
       </section>
 
       {/* 3. Bảng Danh sách Nhiệm vụ */}
-      <section className="rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+      <section className="flex flex-1 min-h-0 flex-col rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
         {loading ? (
           <div className="flex min-h-[220px] items-center justify-center p-8 text-center text-xs text-gray-400 dark:text-slate-500">
             <FinanceIcon name="refresh" size={20} className="animate-spin text-emerald-600 mr-2" />
@@ -374,9 +374,9 @@ export function ChildChoresScreen({ onNotify }: Props) {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto">
             <table className="w-full min-w-[760px] table-fixed text-left">
-              <thead className="bg-[#f8fafc] dark:bg-slate-800/80 text-[11px] font-bold tracking-wider text-[#64748b] dark:text-slate-400 border-b border-[#e2e8f0] dark:border-slate-800">
+              <thead className="sticky top-0 z-10 bg-[#f8fafc] dark:bg-slate-800 text-[11px] font-bold tracking-wider text-[#64748b] dark:text-slate-400 border-b border-[#e2e8f0] dark:border-slate-800">
                 <tr>
                   <th className="w-[36%] px-4 py-3.5">NHIỆM VỤ &amp; CHI TIẾT</th>
                   <th className="w-[18%] px-3 py-3.5">HẠN HOÀN THÀNH</th>
@@ -451,8 +451,8 @@ export function ChildChoresScreen({ onNotify }: Props) {
                       </td>
 
                       {/* Cột 4 */}
-                      <td className="px-4 py-3.5 text-right font-black text-sm">
-                        <span className="text-[14px] font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400">
+                      <td className="px-4 py-3.5 text-right font-bold text-sm">
+                        <span className="text-[14px] font-semibold tracking-normal text-emerald-600 dark:text-emerald-400">
                           +{money(chore.rewardAmount)}
                         </span>
                         <p className="text-[10px] font-medium text-gray-400 dark:text-slate-500 mt-0.5">
@@ -566,7 +566,7 @@ export function ChildChoresScreen({ onNotify }: Props) {
               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
                 Tiền thưởng nhận được
               </span>
-              <div className="mt-1 text-3xl font-black text-emerald-600 dark:text-emerald-400">
+              <div className="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                 +{money(selectedChore.rewardAmount)}
               </div>
               <div className="mt-2 flex items-center justify-center gap-2">

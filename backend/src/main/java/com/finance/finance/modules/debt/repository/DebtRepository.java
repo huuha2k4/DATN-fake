@@ -200,11 +200,13 @@ public interface DebtRepository extends JpaRepository<Debt, UUID> {
     /**
      * Tìm tất cả debts ACTIVE đang có dueDate hoặc nextPaymentDate trong khoảng ngày
      */
-    @Query("SELECT d FROM Debt d WHERE d.status = 'ACTIVE' AND d.deletedAt IS NULL " +
-           "AND ((d.dueDate IS NOT NULL AND d.dueDate BETWEEN :fromDate AND :toDate) OR " +
-           "     (d.nextPaymentDate IS NOT NULL AND d.nextPaymentDate BETWEEN :fromDate AND :toDate))")
-    List<Debt> findAllActiveDebtsDueBetween(
-            @Param("fromDate") LocalDate fromDate,
-            @Param("toDate") LocalDate toDate
-    );
+    @Query(value = """
+            SELECT d.* FROM core.debts d
+            LEFT JOIN core.user_notification_settings s ON s.user_id=d.user_id
+            WHERE d.status='ACTIVE' AND d.deleted_at IS NULL AND d.id>:after
+              AND coalesce(s.reminders_enabled,true) AND coalesce(s.debt_due_reminder,true)
+              AND coalesce(d.due_date,d.next_payment_date) BETWEEN :fromDate AND :toDate
+            ORDER BY d.id LIMIT 200
+            """, nativeQuery = true)
+    List<Debt> findDebtReminderBatch(LocalDate fromDate, LocalDate toDate, UUID after);
 }

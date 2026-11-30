@@ -75,12 +75,12 @@ export function ChildWalletScreen({ onNotify }: Props) {
                 <span className="text-[11px] font-bold text-emerald-200 dark:text-emerald-300 tracking-wider uppercase block">
                   Ví tiền của em
                 </span>
-                <h1 className="text-lg font-black text-white m-0 leading-tight">
+                <h1 className="text-lg font-bold text-white m-0 leading-tight">
                   {wallet?.childName || user?.fullName || 'Bé'}
                 </h1>
               </div>
             </div>
-            <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-white/20 dark:bg-white/15 backdrop-blur-md border border-white/25 text-emerald-100 shadow-sm flex items-center gap-1.5">
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-white/20 dark:bg-white/15 backdrop-blur-md border border-white/25 text-emerald-100 shadow-sm flex items-center gap-1.5">
               <span>Finora Kids</span>
               <FinanceIcon name="spark" size={13} className="text-amber-300" />
             </span>
@@ -88,7 +88,7 @@ export function ChildWalletScreen({ onNotify }: Props) {
 
           <div className="relative my-4">
             <span className="text-xs text-emerald-200/90 dark:text-emerald-300/90 font-medium block">Số dư khả dụng</span>
-            <strong className="text-3xl sm:text-4xl font-black tracking-tight block mt-1 text-white">
+            <strong className="text-3xl sm:text-4xl font-bold tracking-normal block mt-1 text-white">
               {loading ? '---' : money(wallet?.balance || 0)}
             </strong>
           </div>
@@ -285,7 +285,7 @@ export function ChildWalletScreen({ onNotify }: Props) {
                     </div>
                   </div>
 
-                  <strong className={`text-sm font-extrabold shrink-0 ${isInc ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  <strong className={`text-sm font-semibold shrink-0 ${isInc ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                     {isInc ? '+' : '-'}{money(item.amount)}
                   </strong>
                 </div>

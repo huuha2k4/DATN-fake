@@ -8,6 +8,7 @@ import { reportApi } from '../../financial-reports/api/reportApi';
 import { budgetApi, type BudgetResponse } from '../../budget-management/api/budgetApi';
 import { debtApi, type DebtListSummary } from '../../debt-management/api/debtApi';
 import { groupApi } from '../../group/api/groupApi';
+import { childWalletTransactions } from '../../group/utils/childWalletTransactions';
 import { getStoredUser } from '../../auth/api/authApi';
 import './DashboardScreen.css';
 
@@ -108,39 +109,15 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           byType: [],
           byCurrency: [],
         });
-        const childTransactions = ledger.filter((item) => item.status === 'APPROVED').map((item) => {
-          const isDeposit = item.description?.startsWith('[INCOME_DEPOSIT] ');
-          const isChoreReward = item.description?.startsWith('[INCOME_CHORE] ');
-          const isMoneyReq = item.description?.startsWith('[MONEY_REQUEST] ');
-          const income = isDeposit || isChoreReward || isMoneyReq;
-
-          let displayDesc = item.description || 'Giao dịch';
-          if (isDeposit) {
-            displayDesc = `Bố/mẹ nạp ví: ${item.description.replace('[INCOME_DEPOSIT] ', '')}`;
-          } else if (isChoreReward) {
-            displayDesc = `Thưởng nhiệm vụ: ${item.description.replace('[INCOME_CHORE] ', '')}`;
-          } else if (isMoneyReq) {
-            displayDesc = `Bố/mẹ cấp tiền: ${item.description.replace('[MONEY_REQUEST] ', '')}`;
+        const childTransactions = childWalletTransactions(ledger, {
+          id: childAccount.id,
+          name: childAccount.name,
+          currencyCode: childAccount.currencyCode,
+        }).map((item) => {
+          if (item.transactionType === 'INCOME' && (!item.category || item.category.name === 'Lương')) {
+            return { ...item, category: { id: 'family_sys', code: 'FAMILY', name: 'Gia đình & Con cái', icon: 'users', color: '#10b981' } };
           }
-
-          const categoryItem = income
-            ? (item.category && item.category.name !== 'Lương'
-                ? item.category
-                : { id: 'family_sys', name: 'Gia đình & Con cái', icon: 'users', color: '#10b981' })
-            : item.category;
-
-          return {
-            id: item.id,
-            transactionType: income ? 'INCOME' : 'EXPENSE',
-            accountId: wallet.id,
-            accountName: `Ví của ${wallet.childName}`,
-            amount: item.amount,
-            currencyCode: wallet.currency,
-            description: displayDesc,
-            transactionDate: item.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
-            createdAt: item.createdAt,
-            category: categoryItem,
-          } as TransactionItem;
+          return item;
         });
         // Giao dịch thuộc tháng hiện tại (currentMonthKey)
         const currentMonthTxs = childTransactions.filter((item) => item.transactionDate.startsWith(currentMonthKey));
@@ -379,11 +356,11 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           </div>
 
           <div className="my-2">
-            <div className="text-2xl sm:text-[34px] font-black text-white tracking-tight flex items-baseline gap-1 flex-wrap">
+            <div className="text-2xl sm:text-[34px] font-bold text-white tracking-normal flex items-baseline gap-1 flex-wrap">
               {isBalanceHidden ? '••••••••' : isLoading ? '...' : (
                 <>
                   <span>{Math.round(totalAssets).toLocaleString('vi-VN')}</span>
-                  <span className="text-[#34d399] font-extrabold text-xl sm:text-[28px]">₫</span>
+                  <span className="text-[#34d399] font-semibold text-xl sm:text-[28px]">₫</span>
                 </>
               )}
             </div>
@@ -423,11 +400,11 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           </div>
 
           <div className="my-2">
-            <div className="text-3xl sm:text-[34px] font-black text-[#0F172A] tracking-tight text-headline flex items-baseline gap-1">
+            <div className="text-3xl sm:text-[34px] font-bold text-[#0F172A] tracking-normal text-headline flex items-baseline gap-1">
               {isLoading ? '...' : (
                 <>
                   <span>{Math.round(monthSummary.totalIncome).toLocaleString('vi-VN')}</span>
-                  <span className="text-[#007F53] dark:text-emerald-400 font-extrabold text-2xl sm:text-[28px]">₫</span>
+                  <span className="text-[#007F53] dark:text-emerald-400 font-semibold text-2xl sm:text-[28px]">₫</span>
                 </>
               )}
             </div>
@@ -456,11 +433,11 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
           </div>
 
           <div className="my-2">
-            <div className="text-3xl sm:text-[34px] font-black text-[#0F172A] tracking-tight text-headline flex items-baseline gap-1">
+            <div className="text-3xl sm:text-[34px] font-bold text-[#0F172A] tracking-normal text-headline flex items-baseline gap-1">
               {isLoading ? '...' : (
                 <>
                   <span>{Math.round(monthSummary.totalExpense).toLocaleString('vi-VN')}</span>
-                  <span className="text-[#ef4444] dark:text-rose-400 font-extrabold text-2xl sm:text-[28px]">₫</span>
+                  <span className="text-[#ef4444] dark:text-rose-400 font-semibold text-2xl sm:text-[28px]">₫</span>
                 </>
               )}
             </div>
@@ -552,7 +529,7 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
               <FinanceIcon name="trend" size={16} className="text-[#007F53] dark:text-emerald-400 shrink-0" />
               <span className="leading-snug">Dòng tiền thuần tích lũy:</span>
             </span>
-            <strong className={`text-sm font-black shrink-0 whitespace-nowrap ${monthSummary.netCashFlow >= 0 ? 'text-[#007F53] dark:text-emerald-400' : 'text-[#dc2626] dark:text-rose-400'}`}>
+            <strong className={`text-sm font-bold shrink-0 whitespace-nowrap ${monthSummary.netCashFlow >= 0 ? 'text-[#007F53] dark:text-emerald-400' : 'text-[#dc2626] dark:text-rose-400'}`}>
               {monthSummary.netCashFlow >= 0 ? '+' : ''}{Math.round(monthSummary.netCashFlow).toLocaleString('vi-VN')} ₫
             </strong>
           </div>
@@ -605,7 +582,7 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <strong className={`font-black text-[13px] sm:text-sm block whitespace-nowrap ${isIncome ? 'tx-amount-income' : 'tx-amount-expense'}`}>
+                        <strong className={`font-bold text-[13px] sm:text-sm block whitespace-nowrap ${isIncome ? 'tx-amount-income' : 'tx-amount-expense'}`}>
                           {isIncome ? '+' : '-'}{formatVND(tx.amount)}
                         </strong>
                         <span className="text-[10px] sm:text-[11px] text-[#64748B] text-sub block truncate max-w-[90px] sm:max-w-none ml-auto">{tx.accountName || 'Ví'}</span>
@@ -669,9 +646,9 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
                   </div>
 
                   <div className="my-2">
-                    <strong className="text-2xl sm:text-[28px] font-black text-[#0F172A] text-headline tracking-tight flex items-baseline gap-1">
+                    <strong className="text-2xl sm:text-[28px] font-bold text-[#0F172A] text-headline tracking-normal flex items-baseline gap-1">
                       <span>{Math.round(acc.balance).toLocaleString('vi-VN')}</span>
-                      <span className="text-[#007F53] dark:text-emerald-400 text-xl font-extrabold">₫</span>
+                      <span className="text-[#007F53] dark:text-emerald-400 text-xl font-semibold">₫</span>
                     </strong>
                     <p className="text-xs text-[#64748B] text-sub mt-1">
                       {acc.description || (isCredit ? 'Hạn mức linh hoạt hàng ngày' : 'Tài khoản thanh toán chính')}

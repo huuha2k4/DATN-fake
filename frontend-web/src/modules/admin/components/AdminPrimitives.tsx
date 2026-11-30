@@ -150,7 +150,7 @@ export function AdminStatStrip({
               )}
               <div className="min-w-0 flex-1">
                 <dt className="text-xs font-semibold text-[var(--admin-ink-secondary)]">{item.label}</dt>
-                <dd className="mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums text-[var(--admin-ink)] leading-none">
+                <dd className="mt-1.5 text-2xl font-semibold tracking-normal tabular-nums text-[var(--admin-ink)] leading-none">
                   {item.value}
                 </dd>
                 {item.meta && (

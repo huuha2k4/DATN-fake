@@ -154,9 +154,9 @@
 
 .modal-header-title {
   font-size: 24px;
-  font-weight: 800;
+  font-weight: 600;
   color: #0d231d;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   margin: 0 0 6px 0;
   line-height: 1.25;
 }
@@ -527,7 +527,7 @@ html.dark .btn-text-emerald:hover {
 
 .btn-google-custom .google-text {
   font-family: inherit;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 /* Dark mode tinh tế cho nút Google (xám đậm xanh thanh lịch, không dùng nền đen kịt) */

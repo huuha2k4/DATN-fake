@@ -58,11 +58,16 @@ public interface ChildWalletRepository extends JpaRepository<ChildWallet, UUID> 
            "WHERE cw.groupId = :groupId AND cw.deletedAt IS NULL")
     long countByGroupId(@Param("groupId") UUID groupId);
     
-    @Query("SELECT cw FROM ChildWallet cw " +
-           "WHERE cw.weeklyAllowance IS NOT NULL " +
-           "AND cw.weeklyAllowance > 0 " +
-           "AND (cw.nextAllowanceDate IS NULL OR cw.nextAllowanceDate <= CURRENT_DATE) " +
-           "AND cw.deletedAt IS NULL " +
-           "ORDER BY cw.nextAllowanceDate ASC")
-    List<ChildWallet> findWalletsDueForAllowance();
+    @Query("""
+            SELECT cw.id FROM ChildWallet cw
+            WHERE cw.weeklyAllowance > 0 AND cw.deletedAt IS NULL AND cw.id > :after
+              AND (cw.nextAllowanceDate IS NULL OR cw.nextAllowanceDate <= :today)
+            ORDER BY cw.id
+            """)
+    List<UUID> findAllowanceCandidates(UUID after, java.time.LocalDate today,
+                                      org.springframework.data.domain.Pageable batch);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT cw FROM ChildWallet cw WHERE cw.id=:id AND cw.deletedAt IS NULL")
+    Optional<ChildWallet> findActiveForUpdate(UUID id);
 }

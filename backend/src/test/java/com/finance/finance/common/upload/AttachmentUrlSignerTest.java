@@ -19,11 +19,13 @@ class AttachmentUrlSignerTest {
         AttachmentUrlSigner signer = new AttachmentUrlSigner("test-secret-with-at-least-32-characters", 300);
         UUID groupId = UUID.randomUUID();
         UUID attachmentId = UUID.randomUUID();
-        Map<String, String> query = query(signer.createUrl(groupId, attachmentId));
+        UUID viewer = UUID.randomUUID();
+        Map<String, String> query = query(signer.createUrl(groupId, attachmentId, viewer));
         long expires = Long.parseLong(query.get("expires"));
 
-        assertTrue(signer.isValid(groupId, attachmentId, expires, query.get("signature")));
-        assertFalse(signer.isValid(UUID.randomUUID(), attachmentId, expires, query.get("signature")));
+        assertTrue(signer.isValid(groupId, attachmentId, viewer, expires, query.get("signature")));
+        assertFalse(signer.isValid(groupId, attachmentId, UUID.randomUUID(), expires, query.get("signature")));
+        assertFalse(signer.isValid(UUID.randomUUID(), attachmentId, viewer, expires, query.get("signature")));
     }
 
     @Test
@@ -32,7 +34,7 @@ class AttachmentUrlSignerTest {
         UUID groupId = UUID.randomUUID();
         UUID attachmentId = UUID.randomUUID();
 
-        assertFalse(signer.isValid(groupId, attachmentId,
+        assertFalse(signer.isValid(groupId, attachmentId, UUID.randomUUID(),
                 Instant.now().minusSeconds(1).getEpochSecond(), "irrelevant"));
     }
 

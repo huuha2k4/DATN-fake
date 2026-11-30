@@ -187,9 +187,9 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
   const totalRequestsCount = monthRequests.length
 
   return (
-    <main className="mx-auto w-full max-w-6xl p-4 sm:p-6 space-y-5">
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6 lg:h-[calc(100vh-64px)] lg:overflow-hidden">
       {/* 1. Top KPI Summary */}
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid shrink-0 gap-4 sm:grid-cols-3">
         <article className="rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs flex items-center justify-between min-h-[96px]">
           <div className="flex items-center gap-4 min-w-0">
             <div className="size-13 shrink-0 rounded-2xl bg-[#FFEDD5] dark:bg-amber-950/60 p-2.5 border border-amber-200/60 dark:border-amber-800/50 shadow-2xs grid place-items-center text-[#EA580C] dark:text-amber-400">
@@ -197,7 +197,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Chờ duyệt</p>
-              <p className="mt-1 text-2xl sm:text-3xl font-black text-[#EA580C] dark:text-amber-400">{pendingCount}</p>
+              <p className="mt-1 text-2xl sm:text-3xl font-bold text-[#EA580C] dark:text-amber-400">{pendingCount}</p>
             </div>
           </div>
         </article>
@@ -209,7 +209,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Đã được cấp</p>
-              <p className="mt-1 text-xl sm:text-2xl font-black text-[#16A34A] dark:text-emerald-400">
+              <p className="mt-1 text-xl sm:text-2xl font-bold text-[#16A34A] dark:text-emerald-400">
                 +{money(approvedTotal)}
               </p>
             </div>
@@ -223,7 +223,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-gray-500 dark:text-slate-400">Tổng lượt yêu cầu</p>
-              <p className="mt-1 text-2xl sm:text-3xl font-black text-gray-900 dark:text-slate-100">{totalRequestsCount}</p>
+              <p className="mt-1 text-2xl sm:text-3xl font-bold text-gray-900 dark:text-slate-100">{totalRequestsCount}</p>
             </div>
           </div>
         </article>
@@ -375,7 +375,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
       </section>
 
       {/* 3. Bảng Lịch sử Xin tiền */}
-      <section className="rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+      <section className="flex flex-1 min-h-0 flex-col rounded-2xl border border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
         {loading ? (
           <div className="flex min-h-[220px] items-center justify-center p-8 text-center text-xs text-gray-400 dark:text-slate-500">
             <FinanceIcon name="refresh" size={20} className="animate-spin text-emerald-600 mr-2" />
@@ -400,9 +400,9 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto">
             <table className="w-full min-w-[760px] table-fixed text-left">
-              <thead className="bg-[#f8fafc] dark:bg-slate-800/80 text-[11px] font-bold tracking-wider text-[#64748b] dark:text-slate-400 border-b border-[#e2e8f0] dark:border-slate-800">
+              <thead className="sticky top-0 z-10 bg-[#f8fafc] dark:bg-slate-800 text-[11px] font-bold tracking-wider text-[#64748b] dark:text-slate-400 border-b border-[#e2e8f0] dark:border-slate-800">
                 <tr>
                   <th className="w-[40%] px-4 py-3.5">MỤC ĐÍCH XIN TIỀN</th>
                   <th className="w-[18%] px-3 py-3.5">THỜI GIAN GỬI</th>
@@ -487,8 +487,8 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
                       </td>
 
                       {/* Cột 4 */}
-                      <td className="px-4 py-3.5 text-right font-black text-sm">
-                        <span className="text-[14px] font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400">
+                      <td className="px-4 py-3.5 text-right font-bold text-sm">
+                        <span className="text-[14px] font-semibold tracking-normal text-emerald-600 dark:text-emerald-400">
                           +{money(item.amount)}
                         </span>
                         <p className="text-[10px] font-medium text-gray-400 dark:text-slate-500 mt-0.5">
@@ -565,7 +565,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
                 Số tiền xin cấp
               </span>
-              <div className="mt-1 text-3xl font-black text-emerald-600 dark:text-emerald-400">
+              <div className="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                 +{money(selectedRequest.amount)}
               </div>
               <div className="mt-2 flex items-center justify-center gap-2">
@@ -687,7 +687,7 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
                       setAmount(raw)
                     }}
                     placeholder="0"
-                    className="w-full h-11 px-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50/50 dark:bg-slate-800/80 text-base font-black text-emerald-600 dark:text-emerald-400 placeholder:text-gray-300 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#007F53] dark:focus:ring-emerald-500"
+                    className="w-full h-11 px-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50/50 dark:bg-slate-800/80 text-base font-bold text-emerald-600 dark:text-emerald-400 placeholder:text-gray-300 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#007F53] dark:focus:ring-emerald-500"
                     required
                     autoFocus
                   />

@@ -236,7 +236,7 @@ html.dark .ocr-amount-card::before {
 .ocr-amount-title {
   display: block;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: #007F53;
@@ -259,7 +259,7 @@ html.dark .ocr-amount-title {
   background: transparent;
   text-align: center;
   font-size: clamp(26px, 7vw, 34px);
-  font-weight: 900;
+  font-weight: 700;
   color: #007F53;
   border: none;
   outline: none;
@@ -267,7 +267,7 @@ html.dark .ocr-amount-title {
   margin: 0;
   min-width: 1ch;
   max-width: calc(100% - 28px);
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   transition: color 0.2s ease;
 }
 
@@ -285,7 +285,7 @@ html.dark .ocr-amount-input::placeholder {
 
 .ocr-amount-currency {
   font-size: 26px;
-  font-weight: 900;
+  font-weight: 700;
   color: #10b981;
   user-select: none;
 }
@@ -517,7 +517,7 @@ html.dark .ocr-btn-reset:hover {
   padding: 0 24px;
   border-radius: 13px;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
   background: linear-gradient(135deg, #007F53 0%, #0b6a50 100%);
   border: 1px solid rgba(255, 255, 255, 0.15);
   color: #ffffff;

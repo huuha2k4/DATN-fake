@@ -74,7 +74,7 @@
 
 .action-card-main-title {
   font-size: 17px;
-  font-weight: 800;
+  font-weight: 600;
   color: #0f172a;
   margin: 0;
   line-height: 1.25;
@@ -149,8 +149,8 @@
 
 .amount-number {
   font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.2px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .amount-number.expense {

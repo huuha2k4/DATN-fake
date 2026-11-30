@@ -40,7 +40,7 @@ export function RecentTransactions({ transactions, onViewAll }: Props) {
           <FinanceIcon
             name="chevron-right"
             size={14}
-            color={isDark ? '#34D399' : themeTokens.colors.primary}
+            color={isDark ? '#34D399' : '#059669'}
           />
         </Pressable>
       </View>
@@ -51,7 +51,7 @@ export function RecentTransactions({ transactions, onViewAll }: Props) {
           styles.listCard,
           {
             backgroundColor: themeColors.surface,
-            borderColor: isDark ? themeColors.cardBorder : '#EDF2EE',
+            borderColor: themeColors.cardBorder,
           },
         ]}
       >
@@ -93,10 +93,10 @@ export function RecentTransactions({ transactions, onViewAll }: Props) {
                         isIncome
                           ? isDark
                             ? '#34D399'
-                            : '#00A86B'
+                            : '#047857'
                           : isDark
                           ? '#F87171'
-                          : '#E53E3E'
+                          : '#DC2626'
                       }
                     />
                   </View>
@@ -203,38 +203,39 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#14261E',
-    letterSpacing: -0.3,
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111827',
+    letterSpacing: -0.2,
   },
   sectionSubtitle: {
-    fontSize: 11,
-    color: '#718078',
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#64748B',
     marginTop: 2,
   },
   viewAllText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#00A86B',
+    fontWeight: '600',
+    color: '#059669',
   },
   listCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 22,
     paddingHorizontal: 16,
     paddingVertical: 4,
     borderWidth: 1,
-    borderColor: '#EDF2EE',
-    shadowColor: '#000',
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
     shadowOpacity: 0.04,
     shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
+    shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 13,
   },
   iconBox: {
     width: 44,
@@ -245,7 +246,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   incomeIconBox: {
-    backgroundColor: '#E8F8F0',
+    backgroundColor: '#E5F5EE',
   },
   expenseIconBox: {
     backgroundColor: '#FEE2E2',
@@ -257,8 +258,8 @@ const styles = StyleSheet.create({
   },
   txName: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#14261E',
+    fontWeight: '600',
+    color: '#111827',
     marginBottom: 4,
   },
   subInfoRow: {
@@ -267,48 +268,50 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   categoryBadge: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
   },
   categoryBadgeIncome: {
-    backgroundColor: '#E6F4EA',
+    backgroundColor: '#E5F5EE',
   },
   categoryBadgeExpense: {
-    backgroundColor: '#FCE8E6',
+    backgroundColor: '#FEE2E2',
   },
   categoryBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   categoryBadgeTextIncome: {
-    color: '#137333',
+    color: '#047857',
   },
   categoryBadgeTextExpense: {
-    color: '#C5221F',
+    color: '#DC2626',
   },
   txSubtitle: {
-    fontSize: 11,
-    color: '#718078',
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#64748B',
     flexShrink: 1,
   },
   amountCol: {
     alignItems: 'flex-end',
   },
   txAmount: {
-    fontSize: 14.5,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
     letterSpacing: -0.2,
   },
   incomeAmount: {
-    color: '#00A86B',
+    color: '#047857',
   },
   expenseAmount: {
-    color: '#E53E3E',
+    color: '#DC2626',
   },
   divider: {
     height: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#E2E8F0',
     marginLeft: 56,
   },
   emptyContainer: {

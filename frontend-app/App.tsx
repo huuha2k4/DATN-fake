@@ -1,3 +1,4 @@
+import { mountRealtime } from './src/modules/core/realtime/client';
 import React, { useState } from 'react';
 import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -38,6 +39,7 @@ import { ThemeProvider, useAppTheme } from './src/context/ThemeContext';
 import { DialogProvider } from './src/context/DialogContext';
 
 export default function App() {
+  React.useEffect(mountRealtime, []);
   return (
     <SafeAreaProvider>
       <ThemeProvider>
@@ -639,7 +641,7 @@ function AppContent() {
     goals: <GoalsScreen onBack={() => setActiveTab('home')} />,
   }[activeTab];
 
-  const isDarkStatusBar = isDark ? false : ((activeTab === 'group') || activeTab === 'budget' || activeTab === 'goals');
+  const isDarkStatusBar = isDark ? false : (activeTab === 'home' || activeTab === 'group' || activeTab === 'budget' || activeTab === 'goals');
 
   const user = authStorage.getUser();
   const isChildAccount = Boolean(user?.childAccount && user?.childWalletGroupId);

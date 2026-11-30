@@ -49,15 +49,11 @@ public class NotificationController {
                 user.getId(), isRead, type, priority, page, pageSize
         );
 
-        // Calculate pagination info
-        int totalItems = response.getNotifications().size();
-        int totalPages = (int) Math.ceil((double) totalItems / pageSize);
-
         Map<String, Object> paginationMap = new HashMap<>();
         paginationMap.put("page", page);
         paginationMap.put("page_size", pageSize);
-        paginationMap.put("total_items", totalItems);
-        paginationMap.put("total_pages", totalPages);
+        paginationMap.put("total_items", response.getTotalItems());
+        paginationMap.put("total_pages", response.getTotalPages());
 
         Map<String, Object> responseBody = new HashMap<>();
         responseBody.put("success", true);
@@ -70,6 +66,21 @@ public class NotificationController {
     /**
      * GET /api/v1/notifications/unread-count - Get unread count
      */
+    @GetMapping("/badge")
+    public Map<String, Object> getBadge(@AuthenticationPrincipal User user) {
+        return Map.of("success", true, "data", Map.of("unread_count", notificationService.getBadge(user.getId())));
+    }
+
+    @GetMapping("/history")
+    public Map<String, Object> getHistory(@AuthenticationPrincipal User user,
+            @RequestParam(name = "is_read", required = false) Boolean isRead,
+            @RequestParam(required = false) NotificationType type,
+            @RequestParam(required = false) NotificationPriority priority,
+            @RequestParam(name = "page_size", defaultValue = "30") int size,
+            @RequestParam(required = false) String cursor) {
+        return Map.of("success", true, "data", notificationService.getHistory(user.getId(), isRead, type, priority, size, cursor));
+    }
+
     @GetMapping("/unread-count")
     public ResponseEntity<Map<String, Object>> getUnreadCount(
             @AuthenticationPrincipal User user
@@ -162,46 +173,6 @@ public class NotificationController {
         responseBody.put("success", true);
         responseBody.put("data", response);
         responseBody.put("message", message);
-
-        return ResponseEntity.ok(responseBody);
-    }
-
-    /**
-     * POST /api/v1/notifications/register-device - Register device for push notifications
-     */
-    @PostMapping("/register-device")
-    public ResponseEntity<Map<String, Object>> registerDevice(
-            @AuthenticationPrincipal User user,
-            @Valid @RequestBody RegisterDeviceRequest request
-    ) {
-        log.info("POST /api/v1/notifications/register-device - user: {}, deviceType: {}", 
-                user.getId(), request.getDeviceType());
-
-        DeviceRegistrationResponse response = deviceService.registerDevice(user.getId(), request);
-
-        Map<String, Object> responseBody = new HashMap<>();
-        responseBody.put("success", true);
-        responseBody.put("data", response);
-        responseBody.put("message", "Thiết bị đã được đăng ký nhận thông báo");
-
-        return ResponseEntity.ok(responseBody);
-    }
-
-    /**
-     * DELETE /api/v1/notifications/unregister-device - Unregister device
-     */
-    @DeleteMapping("/unregister-device")
-    public ResponseEntity<Map<String, Object>> unregisterDevice(
-            @AuthenticationPrincipal User user,
-            @Valid @RequestBody UnregisterDeviceRequest request
-    ) {
-        log.info("DELETE /api/v1/notifications/unregister-device - user: {}", user.getId());
-
-        deviceService.unregisterDevice(user.getId(), request);
-
-        Map<String, Object> responseBody = new HashMap<>();
-        responseBody.put("success", true);
-        responseBody.put("message", "Thiết bị đã được hủy đăng ký");
 
         return ResponseEntity.ok(responseBody);
     }

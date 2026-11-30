@@ -541,6 +541,7 @@ export function BudgetScreen({
   const totalBudgeted = budgetOverview?.totalBudgeted || 0;
   const totalSpent = budgetOverview?.totalSpent || 0;
   const totalRemaining = budgetOverview?.totalRemaining || 0;
+  const overallPercent = totalBudgeted > 0 ? Math.round((totalSpent / totalBudgeted) * 100) : 0;
   const progressRatio = totalBudgeted > 0 ? Math.min(1, totalSpent / totalBudgeted) : 0;
 
   const items = budgetOverview?.items || [];
@@ -629,7 +630,7 @@ export function BudgetScreen({
                       styles.progressBarFill,
                       {
                         width: `${Math.min(100, Math.max(1, progressRatio * 100))}%`,
-                        backgroundColor: progressRatio >= 1 ? '#EF4444' : progressRatio >= 0.8 ? '#F59E0B' : '#4ADE80',
+                        backgroundColor: overallPercent > 100 ? '#EF4444' : overallPercent >= 80 ? '#F59E0B' : '#4ADE80',
                       },
                     ]}
                   />
@@ -755,12 +756,17 @@ export function BudgetScreen({
           ) : (
             <View style={[styles.categoryCardList, isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder }]}>
               {items.map((item) => {
-              const itemPercent = item.percentageUsed;
-              const isHigh = itemPercent >= 80;
-              const percentColor = isHigh ? '#EF4444' : itemPercent >= 70 ? '#8B5CF6' : itemPercent >= 50 ? '#0EA5E9' : '#10B981';
+              const itemPercent = Math.round(item.percentageUsed || 0);
+              const isOver = itemPercent > 100;
+              const isWarn = itemPercent >= 80 && itemPercent <= 100;
+              const percentColor = isOver
+                ? (isDark ? '#F87171' : '#DC2626')
+                : isWarn
+                  ? (isDark ? '#FBBF24' : '#F59E0B')
+                  : (isDark ? '#34D399' : '#059669');
               const percentBg = isDark
-                ? (isHigh ? 'rgba(239, 68, 68, 0.16)' : itemPercent >= 70 ? 'rgba(139, 92, 246, 0.16)' : itemPercent >= 50 ? 'rgba(14, 165, 233, 0.16)' : 'rgba(16, 185, 129, 0.16)')
-                : (isHigh ? '#FEE2E2' : itemPercent >= 70 ? '#F3E8FF' : itemPercent >= 50 ? '#E0F2FE' : '#ECFDF5');
+                ? (isOver ? 'rgba(239, 68, 68, 0.16)' : isWarn ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.16)')
+                : (isOver ? '#FEE2E2' : isWarn ? '#FEF3C7' : '#ECFDF5');
 
               // Icon & màu sắc danh mục chuẩn đồng bộ 100% với Web
               const rawName = item.categoryName || item.name || '';

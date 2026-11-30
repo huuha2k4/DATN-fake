@@ -554,7 +554,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
             </span>
           </div>
           <div>
-            <div className="text-3xl font-black tracking-tight text-[#007F53] sm:text-4xl">
+            <div className="text-3xl font-bold tracking-normal text-[#007F53] sm:text-4xl">
               {formatVND(totalAssets)}
             </div>
             <div className="mt-2.5 flex items-center justify-between border-t border-[#ebf3ed] pt-2.5 text-[11px] text-[#6b7f73]">
@@ -581,7 +581,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
             </span>
           </div>
           <div>
-            <div className="text-3xl font-black tracking-tight text-[#e11d48] sm:text-4xl">
+            <div className="text-3xl font-bold tracking-normal text-[#e11d48] sm:text-4xl">
               {formatVND(totalLiabilities)}
             </div>
             <div className="mt-2.5 flex items-center justify-between border-t border-[#fcebec] pt-2.5 text-[11px] text-[#8c6769]">
@@ -604,7 +604,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
             </span>
           </div>
           <div>
-            <div className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            <div className="text-3xl font-semibold tracking-normal text-white sm:text-4xl">
               {formatVND(netWorth)}
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-[#cbf4df]">
@@ -762,7 +762,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
                           {account.name}
                         </h3>
                         {!isCredit && !isDebitCard && (
-                          <div className="text-[11px] text-white/75 tracking-tight flex items-center gap-1.5">
+                          <div className="text-[11px] text-white/75 tracking-normal flex items-center gap-1.5">
                             {account.accountNumberMasked ? (
                               <span className="card-number-emboss font-medium text-white/90">
                                 STK: {account.accountNumberMasked}
@@ -863,7 +863,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
                     </div>
 
                     <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-[27px] font-black tracking-tight leading-none text-white drop-shadow-sm">
+                      <span className="text-[27px] font-bold tracking-normal leading-none text-white drop-shadow-sm">
                         {formatVND(account.balance)}
                       </span>
                     </div>
@@ -1166,7 +1166,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
                     </span>
                     <div className="min-w-0">
                       <span className="font-medium text-gray-600 dark:text-slate-400 text-xs">Tên ví mặc định: </span>
-                      <strong className="text-xs font-extrabold text-[#007F53] dark:text-emerald-300">Tiền mặt</strong>
+                      <strong className="text-xs font-semibold text-[#007F53] dark:text-emerald-300">Tiền mặt</strong>
                     </div>
                   </div>
                 </div>
@@ -1198,7 +1198,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
                       placeholder="0"
                       value={initialBalanceInput}
                       onChange={(e) => setInitialBalanceInput(formatNumberWithDots(e.target.value))}
-                      className="h-10 w-full rounded-xl border border-[#CBD5E1] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] px-3.5 pr-8 text-sm font-extrabold text-[#007F53] dark:text-emerald-400 placeholder:text-gray-400 dark:placeholder:text-slate-600 outline-none focus:border-[#007F53] dark:focus:border-emerald-500 focus:ring-2 focus:ring-[#007F53]/15 transition"
+                      className="h-10 w-full rounded-xl border border-[#CBD5E1] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] px-3.5 pr-8 text-sm font-semibold text-[#007F53] dark:text-emerald-400 placeholder:text-gray-400 dark:placeholder:text-slate-600 outline-none focus:border-[#007F53] dark:focus:border-emerald-500 focus:ring-2 focus:ring-[#007F53]/15 transition"
                     />
                     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 dark:text-slate-500">
                       ₫
@@ -1426,7 +1426,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
                     inputMode="numeric"
                     value={editBalanceInput}
                     onChange={(e) => setEditBalanceInput(formatNumberWithDots(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-[#CBD5E1] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] px-3.5 pr-8 text-sm font-extrabold text-[#007F53] dark:text-emerald-400 outline-none focus:border-[#007F53] dark:focus:border-emerald-500 focus:ring-2 focus:ring-[#007F53]/15 transition"
+                    className="h-10 w-full rounded-xl border border-[#CBD5E1] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] px-3.5 pr-8 text-sm font-semibold text-[#007F53] dark:text-emerald-400 outline-none focus:border-[#007F53] dark:focus:border-emerald-500 focus:ring-2 focus:ring-[#007F53]/15 transition"
                     placeholder="0"
                   />
                   <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 dark:text-slate-500">
@@ -1667,7 +1667,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
               <div className="mt-4 rounded-xl bg-[#F8FAFC] dark:bg-[#111827] p-4 border border-[#E2E8F0] dark:border-[#1E293B] space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[#64748B] dark:text-slate-400 font-medium">{isCredit ? 'Dư nợ hiện tại:' : 'Số dư khả dụng:'}</span>
-                  <span className={`text-base font-black ${isCredit ? 'text-[#e11d48] dark:text-rose-400' : 'text-[#007F53] dark:text-emerald-400'}`}>
+                  <span className={`text-base font-bold ${isCredit ? 'text-[#e11d48] dark:text-rose-400' : 'text-[#007F53] dark:text-emerald-400'}`}>
                     {formatVND(selectedAccountDetail.balance)}
                   </span>
                 </div>

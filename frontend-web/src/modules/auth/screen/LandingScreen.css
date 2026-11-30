@@ -221,9 +221,9 @@ html.dark .brand-subtext {
 
 .hero-modern-h1 {
   font-size: 46px;
-  font-weight: 850;
-  line-height: 1.18;
-  letter-spacing: -0.03em;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: 0.2px;
   color: var(--color-text-main);
   margin-bottom: 18px;
 }

@@ -125,7 +125,7 @@ html:not(.dark) .debt-filter-bar button.text-rose-700 {
 .debt-type-label {
   display: inline-block;
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -176,7 +176,7 @@ html:not(.dark) .debt-filter-bar button.text-rose-700 {
 
 /* Số tiền nợ nổi bật */
 .debt-amount-highlight {
-  font-weight: 800;
+  font-weight: 600;
   font-size: 13px;
 }
 

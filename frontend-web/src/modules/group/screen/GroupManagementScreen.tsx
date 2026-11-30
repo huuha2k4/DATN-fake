@@ -1,3 +1,10 @@
+import { compareMessages } from '../../core/realtime/history';
+import { useGroupRevocation, useTypingReporter } from '../../core/realtime/hooks';
+import { realtime } from '../../core/realtime/client';
+import { useLayoutEffect } from 'react';
+import { useChatHistory } from '../api/useChatHistory';
+import { refreshResource, usePolledResource } from '../../core/utils/restPolling';
+import type { ChatSummary } from '../api/groupApi';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
@@ -28,7 +35,7 @@ import {
   type GroupFinanceConfigResponse,
   type FundReimbursementResponse,
 } from '../api/groupApi';
-import { getStoredUser } from '../../auth/api/authApi';
+import { getStoredUser, getWebSessionEpoch } from '../../auth/api/authApi';
 import { userApi } from '../../user/api/userApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
 import { CHORE_ICONS, resolveChoreIconUrl } from '../../child-wallet/components/choreIcons';
@@ -166,7 +173,6 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   const [selectedMessageTimeId, setSelectedMessageTimeId] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [typingMemberNames, setTypingMemberNames] = useState<string[]>([]);
-  const typingTimeoutRef = useRef<any>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const firstUnreadMessageRef = useRef<HTMLDivElement | null>(null);
@@ -584,9 +590,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
 
   // Load groups list
   const loadGroups = async () => {
+    const session = getWebSessionEpoch();
     try {
       setLoading(true);
-      const data = await groupApi.getGroups();
+      const rows = await groupApi.getGroups();
+      if (session !== getWebSessionEpoch()) return;
+      const data = rows.filter(group => !realtime.isRevoked(group.id));
       setGroups(data);
       if (data.length > 0) {
         const queryGroupId = searchParams.get('groupId');
@@ -609,32 +618,17 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     if (selectedGroup?.id) localStorage.setItem(LAST_SELECTED_GROUP_KEY, selectedGroup.id);
   }, [selectedGroup?.id]);
 
-  // Helper sort messages from oldest to newest (chronological order)
-  const sortMessagesChronologically = (list: GroupMessageResponse[]) => {
-    return [...list].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  };
-
-  // Fetch only messages (used for real-time polling)
-  const refreshMessages = async (groupId: string) => {
-    try {
-      const messagesData = await groupApi.getMessages(groupId);
-      setMessages(sortMessagesChronologically(messagesData));
-    } catch {
-      // silently ignore polling failure
-    }
-  };
-
   // Load selected group data
   const loadGroupDetails = async (group: GroupResponse) => {
+    const session = getWebSessionEpoch();
     try {
       setLoadingDetails(true);
-      const [membersData, expensesData, balancesData, settlementsData, walletsData, messagesData, fundData, contributionsData, sentInvitesData, configData, periodData, reimbursementsData] = await Promise.all([
+      const [membersData, expensesData, balancesData, settlementsData, walletsData, fundData, contributionsData, sentInvitesData, configData, periodData, reimbursementsData] = await Promise.all([
         groupApi.getMembers(group.id),
         groupApi.getExpenses(group.id),
         groupApi.getBalances(group.id),
         groupApi.getSettlements(group.id),
         group.groupType === 'FAMILY' ? groupApi.getChildWallets(group.id) : Promise.resolve([]),
-        groupApi.getMessages(group.id),
         groupApi.getFund(group.id),
         groupApi.getFundContributions(group.id),
         groupApi.getSentPendingInvitations(group.id).catch(() => []),
@@ -642,13 +636,13 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
         groupApi.getActiveContributionPeriod(group.id).catch(() => null),
         groupApi.getFundReimbursements(group.id).catch(() => []),
       ]);
+      if (session !== getWebSessionEpoch() || realtime.isRevoked(group.id)) return;
       setMembers(membersData);
       setSentPendingInvitations(sentInvitesData || []);
       setExpenses(expensesData);
       setBalances(balancesData);
       setSettlements(settlementsData);
       setChildWallets(walletsData);
-      setMessages(sortMessagesChronologically(messagesData));
       setGroupFund(fundData);
       setFundContributions(contributionsData);
       setFinanceConfig(configData);
@@ -698,30 +692,43 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
 
+  const attachmentDraftRef = useRef(selectedAttachment);
+  attachmentDraftRef.current = selectedAttachment;
+  const draftSendRef = useRef<{
+    group: string; text: string; file: File | null; key: string;
+    attachments?: Awaited<ReturnType<typeof groupApi.uploadMessageAttachment>>[];
+  } | null>(null);
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGroup) return;
+    if (!selectedGroup || isSendingMessage) return;
     const hasText = newMessageText.trim().length > 0;
     const hasFile = selectedAttachment !== null;
     if (!hasText && !hasFile) return;
 
+    const group = selectedGroup.id;
+    const text = newMessageText.trim();
+    const file = selectedAttachment;
+    let draft = draftSendRef.current;
+    if (!draft || draft.group !== group || draft.text !== text || draft.file !== file) {
+      draft = { group, text, file, key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      draftSendRef.current = draft;
+    }
+    const sendEpoch = realtime.generation;
     try {
       setIsSendingMessage(true);
-      let attachmentsList = undefined;
-
-      if (selectedAttachment) {
+      if (file && !draft.attachments) {
         setIsUploadingAttachment(true);
-        const uploaded = await groupApi.uploadMessageAttachment(selectedGroup.id, selectedAttachment);
-        attachmentsList = [uploaded];
+        draft.attachments = [await groupApi.uploadMessageAttachment(group, file)];
       }
 
-      const text = newMessageText.trim();
-      setNewMessageText('');
-      handleClearAttachment();
-      groupApi.reportTyping(selectedGroup.id, false);
-
-      const sent = await groupApi.sendMessage(selectedGroup.id, text, undefined, attachmentsList);
-      setMessages((prev) => [...prev, sent]);
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      const sent = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
+      if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      draftSendRef.current = null;
+      setNewMessageText((current) => current.trim() === text ? '' : current);
+      if (attachmentDraftRef.current === file) handleClearAttachment();
+      setMessages((prev) => prev.some((message) => message.id === sent.id) ? prev : [...prev, sent].sort(compareMessages));
       setTimeout(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 50);
@@ -786,32 +793,41 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     }
   }, [searchParams, childWallets, selectedGroup?.groupType]);
 
-  // Real-time polling for messages and typing status when viewing CHAT tab
-  useEffect(() => {
-    // Only poll when currently inside the CHAT tab
-    if (!selectedGroup || activeTab !== 'CHAT') return;
-
-    const interval = setInterval(async () => {
-      // Refresh messages
-      refreshMessages(selectedGroup.id);
-
-      // Check typing status
-      try {
-        const userIds = await groupApi.getTypingUsers(selectedGroup.id);
-        const names = userIds
-          .filter((id) => id !== currentUser?.id)
-          .map((id) => {
-            const mem = members.find((m) => m.userId === id);
-            return mem?.user?.fullName || mem?.user?.displayName || 'Ai đó';
-          });
-        setTypingMemberNames(names);
-      } catch {
-        // Ignore typing polling error
-      }
-    }, 2500);
-
-    return () => clearInterval(interval);
-  }, [selectedGroup?.id, activeTab, currentUser?.id, members]);
+  const roomId = activeTab === 'CHAT' ? selectedGroup?.id : undefined;
+  useTypingReporter(roomId, newMessageText, groupApi.reportTyping);
+  useGroupRevocation((group) => {
+    setGroups(rows => rows.filter(item => item.id !== group));
+    if (selectedGroup?.id === group) {
+      setSelectedGroup(null);
+      setMessages([]);
+      setNewMessageText('');
+      setTypingMemberNames([]);
+      draftSendRef.current = null;
+    }
+  }, () => { setGroups([]); setSelectedGroup(null); setMessages([]); });
+  const loadOlderMessages = useChatHistory(currentUser?.id, roomId, 2500, setMessages);
+  const [chatSummary, setChatSummary] = useState<ChatSummary[]>([]);
+  const summaryKey = currentUser?.id ? `chat-summary:${currentUser.id}` : undefined;
+  useEffect(() => { setChatSummary([]); }, [summaryKey]);
+  usePolledResource(summaryKey, roomId ? 10000 : 15000, groupApi.getChatSummary, (rows) => {
+    setChatSummary(rows);
+    const descriptions = new Map(rows.map(row => [row.groupId, row]));
+    const apply = (group: GroupResponse) => {
+      const summary = descriptions.get(group.id);
+      return summary && (group.name !== summary.groupName || (group.avatarKey ?? null) !== summary.groupAvatar)
+        ? { ...group, name: summary.groupName, avatarKey: summary.groupAvatar ?? undefined } : group;
+    };
+    setGroups(current => current.map(apply));
+    setSelectedGroup(current => current ? apply(current) : current);
+    if (!loading && rows.some(row => !groups.some(group => group.id === row.groupId))) void loadGroups();
+  });
+  usePolledResource(currentUser?.id && roomId ? `typing:${currentUser.id}:${roomId}` : undefined, 2500,
+    () => groupApi.getTypingUsers(roomId!), (ids) => {
+      setTypingMemberNames(ids.filter((id) => id !== currentUser?.id).map((id) => {
+        const member = members.find((m) => m.userId === id);
+        return member?.user?.fullName || member?.user?.displayName || 'Ai đó';
+      }));
+    });
 
   // Calculate unread messages in selected group for current user
   const unreadMessagesList = messages.filter((m) => {
@@ -820,7 +836,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     const readList = (m.readByUserIds || []).map((id) => String(id).toLowerCase());
     return !readList.includes(String(currentUser.id).toLowerCase());
   });
-  const unreadCount = unreadMessagesList.length;
+  const unreadCount = chatSummary.find((item) => item.groupId === selectedGroup?.id)?.unreadCount
+    ?? selectedGroup?.unreadMessageCount ?? 0;
   const firstUnreadMessageId = unreadMessagesList.length > 0 ? unreadMessagesList[0].id : null;
 
   // Auto-scroll chat: when entering CHAT tab, scroll to first unread message if available; otherwise scroll to bottom
@@ -839,36 +856,78 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
         }, 150);
       }
 
-      // Mark unread messages as read
-      if (selectedGroup && messages.length > 0 && currentUser?.id) {
-        const unreadIds = unreadMessagesList.map((m) => m.id);
-        if (unreadIds.length > 0) {
-          groupApi.markMessagesAsRead(selectedGroup.id, unreadIds).then(() => {
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (unreadIds.includes(m.id)) {
-                  const currentReads = m.readByUserIds || [];
-                  return { ...m, readByUserIds: [...currentReads, currentUser.id] };
-                }
-                return m;
-              })
-            );
-          }).catch(() => { });
-        }
-      }
     } else {
       hasScrolledOnEnterChatRef.current = false;
     }
   }, [activeTab, selectedGroup?.id, currentUser?.id, messages.length]);
 
+  useEffect(() => {
+    const groupId = selectedGroup?.id;
+    const userId = currentUser?.id;
+    if (activeTab !== 'CHAT' || !groupId || !userId) return;
+    const rows = new Map(unreadMessagesList.filter((message) => message.groupId === groupId)
+      .map((message) => [message.id, message]));
+    if (!rows.size) return;
+
+    let observer: IntersectionObserver | undefined;
+    let stopped = false;
+    const observe = () => {
+      observer?.disconnect();
+      if (document.hidden) return;
+      observer = new IntersectionObserver((entries) => {
+        if (document.hidden || stopped) return;
+        const ids = entries.flatMap((entry) => {
+          const id = (entry.target as HTMLElement).dataset.chatMessageId;
+          if (!entry.isIntersecting || entry.intersectionRatio <= 0 || !id || !rows.has(id)) return [];
+          observer?.unobserve(entry.target);
+          return [id];
+        });
+        if (!ids.length) return;
+        groupApi.markMessagesAsRead(groupId, ids).then(() => {
+          if (summaryKey) refreshResource(summaryKey);
+          if (stopped) return;
+          setMessages((previous) => previous.map((message) =>
+            ids.includes(message.id) && !message.readByUserIds?.includes(userId)
+              ? { ...message, readByUserIds: [...(message.readByUserIds || []), userId] }
+              : message));
+        }).catch(() => {});
+      });
+      document.querySelectorAll<HTMLElement>('[data-chat-message-id]').forEach((node) => {
+        if (rows.has(node.dataset.chatMessageId || '')) observer?.observe(node);
+      });
+    };
+    observe();
+    document.addEventListener('visibilitychange', observe);
+    return () => {
+      stopped = true;
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', observe);
+    };
+  }, [activeTab, selectedGroup?.id, currentUser?.id, messages]);
+
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
+
+  const prependAnchor = useRef<{ element: HTMLDivElement; top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    if (!anchor) return;
+    prependAnchor.current = null;
+    if (anchor.element === chatContainerRef.current) {
+      anchor.element.scrollTop = anchor.top + anchor.element.scrollHeight - anchor.height;
+    }
+  }, [messages]);
 
   const handleChatScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const target = e.currentTarget;
     const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 70;
     setShowScrollBottomBtn(!isAtBottom);
+    if (target.scrollTop < 100 && !isAtBottom) {
+      void loadOlderMessages(() => {
+        prependAnchor.current = { element: target, top: target.scrollTop, height: target.scrollHeight };
+      });
+    }
   };
 
   // Handle Create Group
@@ -1208,7 +1267,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     try {
       const text = `[[BALANCE]]Đề xuất bù trừ: ${memberName(fromUserId)} cần bù ${amount.toLocaleString('vi-VN')} đ cho ${memberName(toUserId)}.`;
       const message = await groupApi.sendMessage(selectedGroup.id, text);
-      setMessages((previous) => [...previous, message]);
+      setMessages((previous) => previous.some(item => item.id === message.id) ? previous : [...previous, message].sort(compareMessages));
       setActiveTab('CHAT');
       onNotify('Đã gửi đề xuất bù trừ vào trò chuyện nhóm');
     } catch {
@@ -1302,7 +1361,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   const handleSendTransactionToChat = async (label: string, amount: number, ledgerType?: 'EXPENSE' | 'FUND_CONTRIBUTION', ledgerId?: string, detail?: string) => {
     if (!selectedGroup) return;
     const reference = ledgerType && ledgerId ? `[[LEDGER|${ledgerType}|${ledgerId}]]` : '[[TRANSACTION]]';
-    try { const message = await groupApi.sendMessage(selectedGroup.id, `${reference}${label}: ${amount.toLocaleString('vi-VN')} đ${detail ? `\n${detail}` : ''}`); setMessages((previous) => [...previous, message]); setActiveTab('CHAT'); onNotify('Đã gửi khoản thu/chi vào trò chuyện nhóm'); } catch { onNotify('Không thể gửi vào trò chuyện'); }
+    try { const message = await groupApi.sendMessage(selectedGroup.id, `${reference}${label}: ${amount.toLocaleString('vi-VN')} đ${detail ? `\n${detail}` : ''}`); setMessages((previous) => previous.some(item => item.id === message.id) ? previous : [...previous, message].sort(compareMessages)); setActiveTab('CHAT'); onNotify('Đã gửi khoản thu/chi vào trò chuyện nhóm'); } catch { onNotify('Không thể gửi vào trò chuyện'); }
   };
 
   // Handle Settle Up
@@ -2326,7 +2385,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                   <FinanceIcon name="message-square" size={15} />
                   <span>Trò chuyện</span>
                   {unreadCount > 0 && (
-                    <span className="px-1.5 py-0.2 min-w-[18px] text-[10px] font-extrabold bg-red-500 text-white rounded-full grid place-items-center animate-pulse shadow-xs">
+                    <span className="px-1.5 py-0.2 min-w-[18px] text-[10px] font-semibold bg-red-500 text-white rounded-full grid place-items-center animate-pulse shadow-xs">
                       {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
@@ -2906,10 +2965,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
 
                                     {/* Tâm biểu đồ tròn: Tổng chi */}
                                     <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-2">
-                                      <span className="text-[10px] font-semibold text-[#64748b] dark:text-slate-400 uppercase tracking-tight">
+                                      <span className="text-[10px] font-semibold text-[#64748b] dark:text-slate-400 uppercase tracking-normal">
                                         Tổng chi
                                       </span>
-                                      <strong className="text-sm font-extrabold text-[#0f172a] dark:text-slate-100 truncate max-w-[105px] block mt-0.5">
+                                      <strong className="text-sm font-semibold text-[#0f172a] dark:text-slate-100 truncate max-w-[105px] block mt-0.5">
                                         {categoryChartData.totalExp.toLocaleString('vi-VN')}
                                       </strong>
                                       <span className="text-[9px] font-bold text-[#94a3b8] dark:text-slate-400">
@@ -3056,6 +3115,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                         <div
                           ref={chatContainerRef}
                           onScroll={handleChatScroll}
+                          style={{ overflowAnchor: 'none' }}
                           className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-1 relative group-pane-scroll"
                         >
                           {messages.length === 0 ? (
@@ -3182,6 +3242,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
 
                                     {/* Message Row */}
                                     <div
+                                      data-chat-message-id={msg.id}
                                       className={`flex items-end gap-2 max-w-[85%] ${isMe ? 'self-end flex-row-reverse' : 'self-start'
                                         }`}
                                     >
@@ -3713,13 +3774,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                 e.target.style.height = 'auto';
                                 e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
 
-                                if (selectedGroup) {
-                                  groupApi.reportTyping(selectedGroup.id, val.trim().length > 0);
-                                  if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-                                  typingTimeoutRef.current = setTimeout(() => {
-                                    groupApi.reportTyping(selectedGroup.id, false);
-                                  }, 3000);
-                                }
+
                               }
                             }}
                             onKeyDown={(e) => {
@@ -4113,9 +4168,9 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                         </td>
 
                                         {/* 5. SỐ TIỀN */}
-                                        <td className="px-3 py-3 text-right font-black text-xs whitespace-nowrap">
+                                        <td className="px-3 py-3 text-right font-bold text-xs whitespace-nowrap">
                                           <span
-                                            className={`text-[13px] font-extrabold tracking-tight ${isIncome ? 'text-[#16a34a] dark:text-emerald-400' : 'text-[#dc2626] dark:text-rose-400'
+                                            className={`text-[13px] font-semibold tracking-normal ${isIncome ? 'text-[#16a34a] dark:text-emerald-400' : 'text-[#dc2626] dark:text-rose-400'
                                               }`}
                                           >
                                             {isIncome ? '+' : '-'}{tx.amount.toLocaleString('vi-VN')} đ
@@ -4292,7 +4347,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                   </div>
 
                                   <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-                                    <strong className="text-base font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+                                    <strong className="text-base font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
                                       {debt.amount.toLocaleString('vi-VN')} đ
                                     </strong>
                                     <div className="flex flex-wrap items-center gap-1.5">
@@ -4419,7 +4474,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                       {st.settlementDate}
                                     </span>
                                   </div>
-                                  <strong className="text-sm font-extrabold tabular-nums text-[#007F53] dark:text-emerald-400">
+                                  <strong className="text-sm font-semibold tabular-nums text-[#007F53] dark:text-emerald-400">
                                     {st.amount.toLocaleString('vi-VN')} đ
                                   </strong>
                                 </div>
@@ -5195,7 +5250,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                     }}
                     placeholder="0"
                     required
-                    className="h-12 w-full rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] pl-4 pr-10 text-lg font-extrabold tabular-nums text-[#007F53] focus:border-[#007F53] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400"
+                    className="h-12 w-full rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] pl-4 pr-10 text-lg font-semibold tabular-nums text-[#007F53] focus:border-[#007F53] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400"
                   />
                   <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm font-bold text-[#64748B]">
                     đ
@@ -5424,7 +5479,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                       setExpenseAmount(raw);
                     }}
                     placeholder="0"
-                    className="h-12 w-full rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] pl-4 pr-10 text-lg font-extrabold tabular-nums text-rose-600 focus:border-[#007F53] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-rose-400"
+                    className="h-12 w-full rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] pl-4 pr-10 text-lg font-semibold tabular-nums text-rose-600 focus:border-[#007F53] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-rose-400"
                     required
                   />
                   <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm font-bold text-[#64748B]">
@@ -7894,7 +7949,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                     </div>
                     <div className="min-w-0 flex-1">
                       <h4 className="text-sm font-bold text-[#0F172A] dark:text-slate-100 truncate m-0" title={exp.description}>{exp.description}</h4>
-                      <strong className="text-base font-extrabold text-[#C5221F] dark:text-rose-400 mt-0.5 block">
+                      <strong className="text-base font-semibold text-[#C5221F] dark:text-rose-400 mt-0.5 block">
                         -{exp.amount.toLocaleString('vi-VN')} đ
                       </strong>
                     </div>
@@ -8181,7 +8236,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                     </div>
                     <div className="min-w-0 flex-1">
                       <h4 className="text-sm font-bold text-[#0F172A] dark:text-slate-100 truncate m-0">Nộp quỹ chung</h4>
-                      <strong className="text-base font-extrabold text-[#137333] dark:text-emerald-400 mt-0.5 block">
+                      <strong className="text-base font-semibold text-[#137333] dark:text-emerald-400 mt-0.5 block">
                         +{c.amount.toLocaleString('vi-VN')} đ
                       </strong>
                     </div>

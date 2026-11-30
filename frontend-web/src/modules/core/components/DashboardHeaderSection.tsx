@@ -80,7 +80,7 @@ export function DashboardHeaderSection({ onNotify, onOpenProfile, onOpenChangePa
 
         <div className="flex flex-col justify-center min-w-0 flex-1">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <h1 className="header-page-title text-[15px] sm:text-[19px] font-bold tracking-tight leading-tight m-0 truncate">
+            <h1 className="header-page-title text-[15px] sm:text-[19px] font-bold tracking-normal leading-tight m-0 truncate">
               {currentInfo.title}
             </h1>
             {isWalletPage && (

@@ -81,8 +81,11 @@ public class SecurityConfig {
                         .requestMatchers("/api/internal/v1/finai/**").permitAll()
                         .requestMatchers("/api/v1/test/**").permitAll()  // Test endpoints
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        // The upgrade is anonymous; the STOMP CONNECT interceptor authenticates the session.
+                        .requestMatchers(HttpMethod.GET, "/ws/realtime").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/accounts/types").permitAll()
                         .requestMatchers("/actuator/health/**").permitAll()  // Docker healthcheck
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/error").permitAll()  // Error page
                         .requestMatchers("/uploads/avatars/**", "/uploads/receipts/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/groups/*/messages/attachments/*").permitAll()
@@ -94,8 +97,8 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())
-                .addFilterBefore(idempotencyRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(idempotencyRateLimitFilter, JwtAuthenticationFilter.class);
         
         return http.build();
     }

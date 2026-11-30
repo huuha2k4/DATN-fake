@@ -3,9 +3,11 @@ package com.finance.finance.modules.schedule.repository;
 import com.finance.finance.common.enums.ScheduleStatus;
 import com.finance.finance.common.enums.ScheduleType;
 import com.finance.finance.modules.schedule.entity.Schedule;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -26,6 +28,14 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
      */
     @Query("SELECT s FROM Schedule s WHERE s.id = :id AND s.user.id = :userId AND s.deletedAt IS NULL")
     Optional<Schedule> findByIdAndUserId(@Param("id") Long id, @Param("userId") UUID userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Schedule s WHERE s.id = :id AND s.deletedAt IS NULL")
+    Optional<Schedule> findActiveRecordForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Schedule s WHERE s.id = :id AND s.user.id = :userId AND s.deletedAt IS NULL")
+    Optional<Schedule> findOwnedRecordForUpdate(@Param("id") Long id, @Param("userId") UUID userId);
 
     /**
      * Lấy tất cả schedule của user (soft delete aware)
@@ -114,9 +124,9 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
             @Param("date") LocalDate date
     );
 
-    @Query("SELECT s FROM Schedule s WHERE s.status = :status " +
-            "AND s.nextOccurrenceDate <= :date AND s.deletedAt IS NULL")
-    List<Schedule> findSchedulesDueOnOrBefore(
+    @Query("SELECT s.id FROM Schedule s WHERE s.status = :status " +
+            "AND s.nextOccurrenceDate <= :date AND s.deletedAt IS NULL ORDER BY s.id")
+    List<Long> findScheduleIdsDueOnOrBefore(
             @Param("status") ScheduleStatus status,
             @Param("date") LocalDate date
     );
@@ -124,11 +134,11 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
     /**
      * Tìm schedule có notification trước ngày thực hiện
      */
-    @Query("SELECT s FROM Schedule s WHERE s.status = :status " +
+    @Query("SELECT s.id FROM Schedule s WHERE s.status = :status " +
             "AND s.notificationEnabled = true " +
             "AND s.nextOccurrenceDate BETWEEN :startDate AND :endDate " +
-            "AND s.deletedAt IS NULL")
-    List<Schedule> findSchedulesForNotification(
+            "AND s.deletedAt IS NULL ORDER BY s.id")
+    List<Long> findScheduleIdsForNotification(
             @Param("status") ScheduleStatus status,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate

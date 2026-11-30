@@ -97,15 +97,33 @@ let onSessionExpiredCallback: (() => void) | null = null;
 // Quản lý refresh token tự động
 let refreshInFlight: Promise<string | null> | null = null;
 
+let sessionEpoch = 0;
+const authListeners = new Set<() => void>();
+export function subscribeMobileAuth(listener: () => void) {
+  authListeners.add(listener);
+  return () => { authListeners.delete(listener); };
+}
+const announce = () => authListeners.forEach(listener => listener());
+let persistedSessionWork = Promise.resolve();
+function writeSession(operation: () => Promise<void>) {
+  persistedSessionWork = persistedSessionWork.then(operation).catch(() => {});
+  return persistedSessionWork;
+}
+
+
 export const authStorage = {
-  setAuth(user: User, tokens: AuthTokens) {
-    if (currentUser?.id && currentUser.id !== user?.id) {
+  sessionEpoch: () => sessionEpoch,
+  setAuth(user: User, tokens: AuthTokens, rotated = false) {
+    if (!rotated) {
+      sessionEpoch++;
+      refreshInFlight = null;
       clearMobileQueryCache();
     }
     currentUser = user;
     currentAccessToken = tokens.access_token;
     currentRefreshToken = tokens.refresh_token;
     setMobileCacheScopeResolver(() => (currentUser?.id ? String(currentUser.id) : 'anon'));
+    announce();
 
     // Lưu phiên bền vững vào file hệ thống để giữ đăng nhập
     try {
@@ -116,7 +134,7 @@ export const authStorage = {
           tokens,
           lastActiveTime: Date.now(),
         };
-        FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)).catch(() => {});
+        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
       }
     } catch {}
   },
@@ -164,7 +182,7 @@ export const authStorage = {
           },
           lastActiveTime: Date.now(),
         };
-        FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)).catch(() => {});
+        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
       }
     } catch {}
   },
@@ -175,16 +193,20 @@ export const authStorage = {
   async refreshAccessToken(): Promise<string | null> {
     if (refreshInFlight) return refreshInFlight;
 
-    refreshInFlight = (async () => {
+    const epoch = sessionEpoch;
+    const promise = (async () => {
       const rfToken = currentRefreshToken;
       if (!rfToken) {
         this.triggerSessionExpired();
         return null;
       }
 
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), 10000);
       try {
         const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
@@ -192,13 +214,15 @@ export const authStorage = {
           body: JSON.stringify({ refreshToken: rfToken }),
         });
 
+        if (sessionEpoch !== epoch || rfToken !== currentRefreshToken) return null;
         if (!res.ok) {
           // Refresh token cũng hết hạn -> Bắt buộc chuyển về màn hình đăng nhập
-          this.triggerSessionExpired();
+          if ([400, 401, 403].includes(res.status)) this.triggerSessionExpired();
           return null;
         }
 
         const json = await res.json();
+        if (sessionEpoch !== epoch || rfToken !== currentRefreshToken) return null;
         const data = json?.data;
         const newAccessToken = data?.access_token || data?.tokens?.access_token;
         const newRefreshToken = data?.refresh_token || data?.tokens?.refresh_token || rfToken;
@@ -209,21 +233,20 @@ export const authStorage = {
             refresh_token: newRefreshToken,
             token_type: 'Bearer',
             expires_in: 900,
-          });
+          }, true);
           return newAccessToken;
         }
 
         this.triggerSessionExpired();
         return null;
-      } catch (e) {
-        console.warn('Lỗi khi tự động refresh token:', e);
+      } catch {
         return null;
+      } finally {
+        clearTimeout(deadline);
       }
     })();
-
-    return refreshInFlight.finally(() => {
-      refreshInFlight = null;
-    });
+    refreshInFlight = promise;
+    return promise.finally(() => { if (refreshInFlight === promise) refreshInFlight = null; });
   },
 
   touchActivity() {
@@ -240,16 +263,18 @@ export const authStorage = {
           },
           lastActiveTime: Date.now(),
         };
-        FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)).catch(() => {});
+        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
       }
     } catch {}
   },
 
   async loadPersistedSession(): Promise<{ user: User; tokens: AuthTokens } | null> {
+    const epoch = sessionEpoch;
     try {
       const dir = FileSystem.documentDirectory;
       if (!dir) return null;
       const path = `${dir}${AUTH_FILE_NAME}`;
+      await persistedSessionWork;
       const info = await FileSystem.getInfoAsync(path);
       if (!info.exists) return null;
 
@@ -262,17 +287,12 @@ export const authStorage = {
 
       // Nếu trong vòng 3 ngày không vào app -> Hết hạn phiên, thu hồi
       if (now - lastActive > INACTIVITY_LIMIT_MS) {
-        await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
+        if (epoch === sessionEpoch) await writeSession(() => FileSystem.deleteAsync(path, { idempotent: true }));
         return null;
       }
 
-      // Cập nhật lại thời gian hoạt động mới nhất (vì người dùng vừa mở app)
-      session.lastActiveTime = now;
-      await FileSystem.writeAsStringAsync(path, JSON.stringify(session)).catch(() => {});
-
-      currentUser = session.user;
-      currentAccessToken = session.tokens.access_token;
-      currentRefreshToken = session.tokens.refresh_token;
+      if (epoch !== sessionEpoch) return null;
+      this.setAuth(session.user, session.tokens);
 
       return session;
     } catch {
@@ -281,14 +301,17 @@ export const authStorage = {
   },
 
   clear() {
+    sessionEpoch++;
+    refreshInFlight = null;
     clearMobileQueryCache();
     currentUser = null;
     currentAccessToken = null;
     currentRefreshToken = null;
+    announce();
     try {
       const dir = FileSystem.documentDirectory;
       if (dir) {
-        FileSystem.deleteAsync(`${dir}${AUTH_FILE_NAME}`, { idempotent: true }).catch(() => {});
+        void writeSession(() => FileSystem.deleteAsync(`${dir}${AUTH_FILE_NAME}`, { idempotent: true }));
       }
     } catch {}
   },
@@ -298,6 +321,7 @@ export const authStorage = {
  * Hàm gọi API an toàn tích hợp tự động Refresh Token khi gặp lỗi 401
  */
 export async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const epoch = sessionEpoch;
   const token = authStorage.getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -312,9 +336,10 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
   let response = await fetch(url, { ...options, headers });
 
   // Chỉ tự động refresh token khi nhận 401 Unauthorized; 403 Forbidden là từ chối quyền.
-  if (response.status === 401 && !options.signal?.aborted) {
+  if (response.status === 401 && epoch === sessionEpoch && !options.signal?.aborted) {
     const signal = options.signal;
-    const refresh = authStorage.refreshAccessToken();
+    const latest = authStorage.getToken();
+    const refresh = latest && latest !== token ? Promise.resolve(latest) : authStorage.refreshAccessToken();
     let newToken: string | null;
     if (signal) {
       let stopWaiting: () => void = () => {};

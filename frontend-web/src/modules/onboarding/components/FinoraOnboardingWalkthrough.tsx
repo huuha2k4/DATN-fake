@@ -364,7 +364,7 @@ export function FinoraOnboardingWalkthroughWeb({ isOpen, onClose }: Props) {
             /* FORM THIẾT LẬP VÍ Ở BƯỚC 7 */
             <div className="walkthrough-text-body" style={{ width: '100%', maxWidth: '480px' }}>
               <span className="walkthrough-step-badge">07 / 07</span>
-              <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 14px', color: '#0F172A' }}>
+              <h3 style={{ fontSize: '20px', fontWeight: '600', margin: '0 0 14px', color: '#0F172A' }}>
                 Chọn loại nguồn tiền của bạn
               </h3>
 
@@ -469,7 +469,7 @@ export function FinoraOnboardingWalkthroughWeb({ isOpen, onClose }: Props) {
                                 height: '100%',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                fontWeight: 800,
+                                fontWeight: '600',
                                 fontSize: '11px',
                                 backgroundColor: selectedPreset.bgColor,
                                 color: selectedPreset.textColor,
@@ -481,7 +481,7 @@ export function FinoraOnboardingWalkthroughWeb({ isOpen, onClose }: Props) {
                         </span>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <strong style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>
+                            <strong style={{ fontSize: '13px', fontWeight: '600', color: '#0F172A' }}>
                               {selectedPreset.shortName}
                             </strong>
                             <span
@@ -490,7 +490,7 @@ export function FinoraOnboardingWalkthroughWeb({ isOpen, onClose }: Props) {
                                 backgroundColor: '#D1FAE5',
                                 padding: '2px 6px',
                                 fontSize: '10px',
-                                fontWeight: 800,
+                                fontWeight: '600',
                                 color: '#007B58',
                               }}
                             >
@@ -679,7 +679,7 @@ export function FinoraOnboardingWalkthroughWeb({ isOpen, onClose }: Props) {
                                         <span
                                           style={{
                                             fontSize: '9px',
-                                            fontWeight: 800,
+                                            fontWeight: '600',
                                             backgroundColor: item.bgColor,
                                             color: item.textColor,
                                             width: '100%',

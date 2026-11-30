@@ -56,7 +56,8 @@ public class GroupExpenseService {
     private final GroupFundContributionRepository groupFundContributionRepository;
     private final com.finance.finance.modules.category.repository.CategoryRepository categoryRepository;
     private final com.finance.finance.modules.user.repository.UserRepository userRepository;
-    private final com.finance.finance.modules.notification.service.NotificationService notificationService;
+    private final com.finance.finance.modules.notification.engine.NotificationOutbox notificationOutbox;
+    private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final GroupFinanceConfigRepository groupFinanceConfigRepository;
     private final FundReimbursementRepository fundReimbursementRepository;
@@ -185,29 +186,8 @@ public class GroupExpenseService {
                 "Added expense: " + expense.getDescription(),
                 Map.of("expenseId", expense.getId().toString(), "amount", expense.getAmount().toString()));
 
-        // Notify other group members
-        try {
-            String groupName = groupRepository.findById(groupId).map(com.finance.finance.modules.group.entity.Group::getName).orElse("nhóm");
-            String creatorName = userRepository.findById(currentUserId)
-                    .map(u -> u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername())
-                    .orElse("Một thành viên");
-            List<GroupMember> members = groupMemberRepository.findByGroupId(groupId);
-            for (GroupMember member : members) {
-                if (!member.getUserId().equals(currentUserId) && Boolean.TRUE.equals(member.getNotificationEnabled())) {
-                    notificationService.createNotification(
-                            member.getUserId(),
-                            com.finance.finance.common.enums.NotificationType.GROUP_EXPENSE,
-                            com.finance.finance.common.enums.NotificationPriority.NORMAL,
-                            "Giao dịch mới trong nhóm " + groupName,
-                            creatorName + " vừa thêm khoản chi \"" + expense.getDescription() + "\" với số tiền " + String.format("%,d", expense.getAmount().longValue()) + "đ trong nhóm " + groupName + ".",
-                            "/groups?groupId=" + groupId + "&tab=EXPENSES",
-                            "Xem chi tiêu"
-                    );
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Failed to send group expense notification: {}", e.getMessage());
-        }
+        evaluateSplitBudgets(expense,splits);
+        notificationOutbox.enqueueGroupExpense(expense.getId(), groupId, currentUserId);
 
         return buildExpenseResponse(expense, splits);
     }
@@ -319,6 +299,7 @@ public class GroupExpenseService {
                 Map.of("expenseId", expenseId.toString()));
 
         List<ExpenseSplit> splits = expenseSplitRepository.findByExpenseId(expenseId);
+        evaluateSplitBudgets(expense,splits);
         return buildExpenseResponse(expense, splits);
     }
 
@@ -358,10 +339,17 @@ public class GroupExpenseService {
             transactionService.deleteGroupExpenseTransaction(expense.getPaidByUserId(), expense.getPersonalTransactionId());
         }
 
+        evaluateSplitBudgets(expense,expenseSplitRepository.findByExpenseId(expenseId));
+
         // Log activity
         logActivity(groupId, currentUserId, ActivityType.EXPENSE_DELETED,
                 "Deleted expense: " + expense.getDescription(),
                 Map.of("expenseId", expenseId.toString()));
+    }
+
+    private void evaluateSplitBudgets(GroupExpense expense, List<ExpenseSplit> splits) {
+        if (expense.getFinancialPurpose() != GroupExpensePurpose.MEMBER_SPLIT || expense.getCategoryId() == null) return;
+        for (var split : splits) budgetAlerts.evaluate(split.getUserId(),expense.getCategoryId());
     }
 
     @Transactional(readOnly = true)

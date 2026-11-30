@@ -248,22 +248,6 @@ public class GroupController {
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/{groupId}/archive")
-    public ResponseEntity<GroupResponse> archiveGroup(
-            @PathVariable UUID groupId,
-            @AuthenticationPrincipal User currentUser) {
-        GroupResponse response = groupService.archiveGroup(groupId, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/{groupId}/unarchive")
-    public ResponseEntity<GroupResponse> unarchiveGroup(
-            @PathVariable UUID groupId,
-            @AuthenticationPrincipal User currentUser) {
-        GroupResponse response = groupService.unarchiveGroup(groupId, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
     @DeleteMapping("/{groupId}")
     public ResponseEntity<Void> deleteGroup(
             @PathVariable UUID groupId,
@@ -509,15 +493,6 @@ public class GroupController {
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/{groupId}/comments/{commentId}/thread")
-    public ResponseEntity<List<CommentResponse>> getCommentThread(
-            @PathVariable UUID groupId,
-            @PathVariable UUID commentId,
-            @AuthenticationPrincipal User currentUser) {
-        List<CommentResponse> response = commentService.getCommentThread(groupId, commentId, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
     @PutMapping("/{groupId}/comments/{commentId}")
     public ResponseEntity<CommentResponse> updateComment(
             @PathVariable UUID groupId,
@@ -545,8 +520,9 @@ public class GroupController {
     public ResponseEntity<MessageResponse> sendMessage(
             @PathVariable UUID groupId,
             @Valid @RequestBody SendMessageRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal User currentUser) {
-        MessageResponse response = messageService.sendMessage(groupId, request, currentUser.getId());
+        MessageResponse response = messageService.sendMessage(groupId, request, currentUser.getId(), idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -571,9 +547,12 @@ public class GroupController {
             @PathVariable UUID groupId,
             @PathVariable UUID attachmentId,
             @RequestParam long expires,
-            @RequestParam String signature) {
+            @RequestParam String signature,
+            @RequestParam(name = "viewer", required = false) UUID viewer,
+            @AuthenticationPrincipal User currentUser) {
         GroupMessageService.AttachmentDownload download =
-                messageService.getAttachmentResource(groupId, attachmentId, expires, signature);
+                messageService.getAttachmentResource(groupId, attachmentId, viewer,
+                        currentUser == null ? null : currentUser.getId(), expires, signature);
         String downloadName = download.fileName() == null ? "finora_attachment" : download.fileName();
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(download.contentType()))
@@ -594,6 +573,20 @@ public class GroupController {
             @AuthenticationPrincipal User currentUser) {
         Page<MessageResponse> response = messageService.getMessages(groupId, pageable, currentUser.getId());
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/chat-summary")
+    public java.util.List<GroupMessageService.ChatSummary> getChatSummary(@AuthenticationPrincipal User currentUser) {
+        return messageService.getChatSummary(currentUser.getId());
+    }
+
+    @GetMapping("/{groupId}/messages/history")
+    public com.finance.finance.common.pagination.HistoryCursor.Page<MessageResponse> getMessageHistory(
+            @PathVariable UUID groupId,
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String cursor,
+            @AuthenticationPrincipal User currentUser) {
+        return messageService.getMessageHistory(groupId, currentUser.getId(), size, cursor);
     }
 
     @GetMapping("/{groupId}/messages/{messageId}")
@@ -756,39 +749,6 @@ public class GroupController {
         return ResponseEntity.ok().build();
     }
 
-    @PostMapping("/{groupId}/members/{memberId}/link-child-wallet")
-    public ResponseEntity<ChildWalletResponse> linkChildWallet(
-            @PathVariable UUID groupId,
-            @PathVariable UUID memberId,
-            @Valid @RequestBody LinkChildWalletRequest request,
-            @AuthenticationPrincipal User currentUser) {
-        ChildWalletResponse response = childWalletService.linkChildWallet(groupId, memberId, request, currentUser.getId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
-    }
-
-    @PostMapping("/{groupId}/child-wallets/{walletId}/request-data-sharing")
-    public ResponseEntity<DataSharingRequestResponse> requestDataSharing(
-            @PathVariable UUID groupId,
-            @PathVariable UUID walletId,
-            @Valid @RequestBody RequestDataSharingRequest request,
-            @AuthenticationPrincipal User currentUser) {
-        DataSharingRequestResponse response = childDataSharingService.requestDataSharing(
-                groupId, walletId, request, currentUser.getId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
-    }
-
-    @GetMapping("/{groupId}/child-wallets/{walletId}/transactions/summary")
-    public ResponseEntity<ChildTransactionSummaryResponse> getChildTransactionSummary(
-            @PathVariable UUID groupId,
-            @PathVariable UUID walletId,
-            @RequestParam(required = false) LocalDate startDate,
-            @RequestParam(required = false) LocalDate endDate,
-            @AuthenticationPrincipal User currentUser) {
-        ChildTransactionSummaryResponse response = childDataSharingService.getTransactionSummary(
-                groupId, walletId, startDate, endDate, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
     /**
      * Rút tiền từ ví con (child wallet)
      * POST /api/v1/groups/{groupId}/child-wallets/{walletId}/withdraw
@@ -944,40 +904,5 @@ public class GroupController {
             @AuthenticationPrincipal User currentUser) {
         childManagementService.deleteChore(groupId, walletId, choreId, currentUser.getId());
         return ResponseEntity.noContent().build();
-    }
-
-    // ============================================================
-    // 9. ACTIVITIES & STATISTICS (3 endpoints)
-    // ============================================================
-
-    @GetMapping("/{groupId}/activities")
-    public ResponseEntity<Page<ActivityResponse>> getActivities(
-            @PathVariable UUID groupId,
-            @RequestParam(required = false) ActivityType activityType,
-            @RequestParam(required = false) UUID userId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate,
-            Pageable pageable,
-            @AuthenticationPrincipal User currentUser) {
-        Page<ActivityResponse> response = activityService.getActivities(
-                groupId, activityType, userId, startDate, endDate, pageable, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
-    @GetMapping("/{groupId}/activities/{activityId}")
-    public ResponseEntity<ActivityResponse> getActivity(
-            @PathVariable UUID groupId,
-            @PathVariable UUID activityId,
-            @AuthenticationPrincipal User currentUser) {
-        ActivityResponse response = activityService.getActivity(groupId, activityId, currentUser.getId());
-        return ResponseEntity.ok(response);
-    }
-
-    @GetMapping("/{groupId}/statistics")
-    public ResponseEntity<Map<String, Object>> getStatistics(
-            @PathVariable UUID groupId,
-            @AuthenticationPrincipal User currentUser) {
-        Map<String, Object> response = activityService.getStatistics(groupId, currentUser.getId());
-        return ResponseEntity.ok(response);
     }
 }

@@ -120,7 +120,7 @@
 
 .onboarding-title {
   font-size: 24px;
-  font-weight: 800;
+  font-weight: 600;
   color: #0f172a;
   margin: 0 0 8px;
 }
@@ -227,7 +227,7 @@
   align-items: center;
   justify-content: center;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .wallet-type-grid {
@@ -478,7 +478,7 @@
   border: none;
   outline: none;
   font-size: 32px;
-  font-weight: 900;
+  font-weight: 700;
   color: #059669;
   text-align: center;
   width: 100%;

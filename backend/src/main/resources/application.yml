@@ -1,4 +1,8 @@
 spring:
+  task:
+    execution:
+      # Keep the application @Async executor when STOMP registers channel executors.
+      mode: force
   application:
     name: finance-management
   
@@ -107,6 +111,10 @@ management:
 
 logging:
   level:
+    org.springframework.web.SimpLogging: INFO
+    org.springframework.web.socket: INFO
+    org.springframework.web.socket.messaging.StompSubProtocolHandler: "OFF"
+    org.springframework.messaging.simp: INFO
     root: INFO
     com.finance.finance: DEBUG
     org.springframework.security: INFO
@@ -186,3 +194,6 @@ app:
       ios-client-id: ${GOOGLE_IOS_CLIENT_ID:}
       android-client-id: ${GOOGLE_ANDROID_CLIENT_ID:}
       client-secret: ${GOOGLE_CLIENT_SECRET:}
+
+springdoc:
+  paths-to-match: /api/v1/**

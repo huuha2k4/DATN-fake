@@ -196,13 +196,39 @@ class ActionAgentSchemaTests(unittest.TestCase):
         reply = run_action_chat(prompt, "context", self.temporal.model_dump(), child_wallet_account=True)
         self.assertIn("chi tiêu 40.000đ", reply["message"])
         self.assertIn("góp vào mục tiêu 20.000đ", reply["message"])
-        self.assertIn("tổng tiền ra khỏi ví 60.000đ", reply["message"])
+        self.assertIn("chi ra tổng cộng 60.000đ", reply["message"])
         self.assertIn("Bút thước", reply["message"])
         self.assertIn("Ăn trưa", reply["message"])
         self.assertEqual([], reply["proposals"])
         self.assertEqual(("get_financial_overview", {
             "fromDate": "2026-11-01", "toDate": "2026-11-19", "timezone": "Asia/Ho_Chi_Minh",
         }), backend.return_value.execute_read.call_args.args[:2])
+        model.assert_not_called()
+
+    @patch("action_agent._model")
+    @patch("action_agent.BackendToolClient")
+    def test_child_wallet_spending_list_includes_goal_deposits(self, backend, model):
+        backend.return_value.execute_read.return_value = {
+            "status": "SUCCESS", "tool": "get_financial_overview", "data": {
+                "period": {"fromDate": "2026-11-01", "toDate": "2026-11-19"},
+                "cashflow": {
+                    "source": "CHILD_WALLET", "summary": {
+                        "totalExpense": 0, "expenseCount": 0, "totalGoalDeposits": 20000,
+                        "totalOtherDeposits": 0, "totalWalletOutflow": 20000, "walletOutflowCount": 1,
+                    },
+                    "recentExpenses": [],
+                    "recentWalletOutflows": [{
+                        "description": "Góp mục tiêu Xe đạp", "amount": 20000, "type": "TRANSFER",
+                        "transferKind": "GOAL_DEPOSIT", "occurredDate": "2026-11-16",
+                    }],
+                },
+            },
+        }
+        reply = run_action_chat("Liệt kê các khoản chi tháng này", "context", self.temporal.model_dump(),
+                                child_wallet_account=True)
+        self.assertEqual("get_financial_overview", backend.return_value.execute_read.call_args.args[0])
+        self.assertIn("chi ra tổng cộng 20.000đ", reply["message"])
+        self.assertIn("Góp mục tiêu Xe đạp (−20.000đ)", reply["message"])
         model.assert_not_called()
 
     def test_child_wallet_routes_depend_on_authenticated_scope(self):

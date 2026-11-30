@@ -1,7 +1,6 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Eye, EyeOff, ArrowDown, ArrowUp, Layers } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import { formatCurrency } from '../api/mockData';
 import { useAppTheme } from '../../../context/ThemeContext';
@@ -40,32 +39,26 @@ export function AssetSummaryCard({
         styles.card,
         {
           backgroundColor: themeColors.surface,
-          borderColor: isDark ? themeColors.cardBorder : 'rgba(255, 255, 255, 0.95)',
+          borderColor: themeColors.cardBorder,
         },
       ]}
     >
-      {/* Vầng sáng xanh mint nhẹ ở góc phải trên của Card (phía sau Ví 3D & Biểu đồ) */}
+      {/* Vầng xanh mint rất nhẹ ở góc phải trên (phía sau Ví 3D) */}
       <View style={styles.cardTopRightMintAura} pointerEvents="none">
-        <Svg width={180} height={145} viewBox="0 0 180 145" fill="none">
+        <Svg width={170} height={135} viewBox="0 0 180 145" fill="none">
           <Path
-            d="M 45,0 L 180,0 L 180,135 C 142,142 98,128 66,95 C 38,66 28,28 45,0 Z"
-            fill={isDark ? '#143828' : '#E3F7EC'}
-            fillOpacity={isDark ? 0.45 : 0.75}
-          />
-          <Path
-            d="M 85,10 C 122,4 162,25 180,62 L 180,135 L 72,135 C 58,95 62,32 85,10 Z"
-            fill={isDark ? '#1B4D36' : '#C7F0D8'}
-            fillOpacity={isDark ? 0.35 : 0.55}
+            d="M 55,0 L 180,0 L 180,130 C 142,135 102,120 74,88 C 48,60 40,26 55,0 Z"
+            fill={isDark ? '#143828' : '#E5F5EE'}
+            fillOpacity={isDark ? 0.35 : 0.7}
           />
         </Svg>
       </View>
 
-      {/* Phần trên: Cột trái (Tiêu đề + Tổng tài sản + Huy hiệu tăng trưởng) & Cột phải (Ví 3D + Biểu đồ) */}
+      {/* Phần trên: Cột trái (Tiêu đề + Tổng tài sản + Huy hiệu tăng trưởng) & Cột phải (Ví 3D) */}
       <View style={styles.topSection}>
         <View style={styles.leftContent}>
-          {/* Dòng tiêu đề: Icon Layers xanh + Tổng tài sản + Con mắt */}
           <View style={styles.titleRow}>
-            <Layers size={21} color={isDark ? '#34D399' : '#006A46'} strokeWidth={2.5} />
+            <Layers size={19} color={themeColors.primaryDark} strokeWidth={2.2} />
             <Text style={[styles.titleLabel, { color: themeColors.textPrimary }]}>
               {customTitle || 'Tổng tài sản'}
             </Text>
@@ -76,18 +69,17 @@ export function AssetSummaryCard({
               accessibilityLabel="Ẩn hiện số dư"
             >
               {showBalance ? (
-                <Eye size={19} color={isDark ? '#E2E8F0' : '#0F172A'} strokeWidth={2.1} />
+                <Eye size={18} color={themeColors.textPrimary} strokeWidth={2} />
               ) : (
-                <EyeOff size={19} color={isDark ? '#94A3B8' : '#64748B'} strokeWidth={2.1} />
+                <EyeOff size={18} color={themeColors.textSecondary} strokeWidth={2} />
               )}
             </Pressable>
           </View>
 
-          {/* Số dư Tổng tài sản */}
           <Text
             style={[
               styles.balanceValueText,
-              { color: isDark ? '#34D399' : '#004D3B' },
+              { color: isDark ? '#34D399' : '#065F46' },
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -96,18 +88,21 @@ export function AssetSummaryCard({
             {showBalance ? formatCurrency(totalBalance) : '••••••••••••'}
           </Text>
 
-          {/* Cụm huy hiệu tăng trưởng kép: Viên thuốc xanh tươi + Nền pill */}
           <View
             style={[
               styles.growthCompositePill,
-              { backgroundColor: isDark ? 'rgba(52, 211, 153, 0.12)' : '#E6F5EC' },
+              { backgroundColor: isDark ? 'rgba(52, 211, 153, 0.12)' : '#E5F5EE' },
             ]}
           >
-            <LinearGradient
-              colors={isPositiveGrowth ? ['#00B86B', '#009255'] : ['#EF4444', '#DC2626']}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={styles.growthHighlightBadge}
+            <View
+              style={[
+                styles.growthHighlightBadge,
+                {
+                  backgroundColor: isPositiveGrowth
+                    ? (isDark ? '#10B981' : '#059669')
+                    : '#DC2626',
+                },
+              ]}
             >
               <Text style={styles.growthHighlightText}>
                 {growthRate !== null
@@ -116,19 +111,13 @@ export function AssetSummaryCard({
                     : `↓ ${growthRate}%`
                   : '0%'}
               </Text>
-            </LinearGradient>
-            <Text
-              style={[
-                styles.growthSubNote,
-                { color: isDark ? '#CBD5E1' : '#1E293B' },
-              ]}
-            >
+            </View>
+            <Text style={[styles.growthSubNote, { color: themeColors.textSecondary }]}>
               so với tháng trước
             </Text>
           </View>
         </View>
 
-        {/* Ảnh Ví tiền 3D Mascot Bé Ôm Ví Cực Đáng Yêu Bên Phải */}
         <Image
           source={isChildAccount ? kidHeroWalletMascot3DIcon : walletChart3DIcon}
           style={isChildAccount ? styles.kidHeroWalletImageRight : styles.walletImageRight}
@@ -140,7 +129,7 @@ export function AssetSummaryCard({
       <View
         style={[
           styles.horizontalDivider,
-          { backgroundColor: isDark ? themeColors.divider : '#F1F5F3' },
+          { backgroundColor: themeColors.divider },
         ]}
       />
 
@@ -154,24 +143,17 @@ export function AssetSummaryCard({
               isDark && { backgroundColor: 'rgba(52, 211, 153, 0.16)' },
             ]}
           >
-            <ArrowDown size={19} color={isDark ? '#34D399' : '#007F53'} strokeWidth={2.5} />
+            <ArrowDown size={18} color={themeColors.income} strokeWidth={2.3} />
           </View>
           <View style={styles.metricTextWrap}>
-            <Text
-              style={[
-                styles.metricLabel,
-                { color: isDark ? '#94A3B8' : '#1E293B' },
-              ]}
-            >
+            <Text style={[styles.metricLabel, { color: themeColors.textSecondary }]}>
               Thu nhập
             </Text>
             <Text
-              style={[
-                styles.incomeValue,
-                { color: isDark ? '#34D399' : '#005A3C' },
-              ]}
+              style={[styles.incomeValue, { color: themeColors.income }]}
               numberOfLines={1}
               adjustsFontSizeToFit
+              minimumFontScale={0.75}
             >
               {showBalance ? `+${formatCurrency(monthlyIncome)}` : '••••••'}
             </Text>
@@ -179,12 +161,7 @@ export function AssetSummaryCard({
         </View>
 
         {/* Vạch chia dọc giữa 2 cột */}
-        <View
-          style={[
-            styles.verticalDivider,
-            { backgroundColor: isDark ? themeColors.divider : '#E2E8F0' },
-          ]}
-        />
+        <View style={[styles.verticalDivider, { backgroundColor: themeColors.divider }]} />
 
         {/* Cột 2: Chi tiêu */}
         <View style={styles.metricColumn}>
@@ -194,24 +171,17 @@ export function AssetSummaryCard({
               isDark && { backgroundColor: 'rgba(239, 68, 68, 0.16)' },
             ]}
           >
-            <ArrowUp size={19} color={isDark ? '#F87171' : '#DC2626'} strokeWidth={2.5} />
+            <ArrowUp size={18} color={themeColors.expense} strokeWidth={2.3} />
           </View>
           <View style={styles.metricTextWrap}>
-            <Text
-              style={[
-                styles.metricLabel,
-                { color: isDark ? '#94A3B8' : '#1E293B' },
-              ]}
-            >
+            <Text style={[styles.metricLabel, { color: themeColors.textSecondary }]}>
               Chi tiêu
             </Text>
             <Text
-              style={[
-                styles.expenseValue,
-                { color: isDark ? '#F87171' : '#DC2626' },
-              ]}
+              style={[styles.expenseValue, { color: themeColors.expense }]}
               numberOfLines={1}
               adjustsFontSizeToFit
+              minimumFontScale={0.75}
             >
               {showBalance ? `-${formatCurrency(Math.abs(monthlyExpense))}` : '••••••'}
             </Text>
@@ -225,7 +195,7 @@ export function AssetSummaryCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 26,
+    borderRadius: 22,
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 16,
@@ -233,30 +203,30 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    shadowColor: '#004D3B',
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   cardTopRightMintAura: {
     position: 'absolute',
     top: 0,
     right: 0,
-    width: 180,
-    height: 145,
+    width: 170,
+    height: 135,
   },
   topSection: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     position: 'relative',
-    minHeight: 108,
+    minHeight: 104,
   },
   leftContent: {
     flex: 1,
-    paddingRight: 118,
+    paddingRight: 112,
     zIndex: 2,
   },
   titleRow: {
@@ -266,9 +236,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   titleLabel: {
-    fontSize: 14.5,
-    color: '#0F172A',
-    fontWeight: '700',
+    fontSize: 15,
+    color: '#111827',
+    fontWeight: '600',
     letterSpacing: -0.1,
   },
   eyeBtn: {
@@ -278,55 +248,57 @@ const styles = StyleSheet.create({
   },
   balanceValueText: {
     fontSize: 31,
-    fontWeight: '900',
-    color: '#004D3B',
-    letterSpacing: -0.8,
+    fontWeight: '700',
+    color: '#065F46',
+    letterSpacing: -0.6,
     marginVertical: 4,
+    fontVariant: ['tabular-nums'],
   },
   growthCompositePill: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    backgroundColor: '#E6F5EC',
+    backgroundColor: '#E5F5EE',
     borderRadius: 999,
     paddingRight: 11,
-    marginTop: 5,
+    marginTop: 4,
     gap: 7,
   },
   growthHighlightBadge: {
     paddingHorizontal: 10,
-    paddingVertical: 4.5,
+    paddingVertical: 4,
     borderRadius: 999,
   },
   growthHighlightText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
   },
   growthSubNote: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#1E293B',
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#64748B',
   },
   walletImageRight: {
     position: 'absolute',
-    right: -10,
-    top: -12,
-    width: 144,
-    height: 132,
+    right: -6,
+    top: -6,
+    width: 124,
+    height: 114,
     zIndex: 3,
   },
   kidHeroWalletImageRight: {
     position: 'absolute',
     right: -4,
-    top: -8,
-    width: 132,
-    height: 120,
+    top: -6,
+    width: 120,
+    height: 110,
     zIndex: 3,
   },
   horizontalDivider: {
     height: 1,
-    backgroundColor: '#F1F5F3',
+    backgroundColor: '#E2E8F0',
     marginTop: 14,
     marginBottom: 12,
   },
@@ -345,13 +317,13 @@ const styles = StyleSheet.create({
     width: 1,
     height: 36,
     backgroundColor: '#E2E8F0',
-    marginHorizontal: 12,
+    marginHorizontal: 10,
   },
   incomeIconBox: {
     width: 38,
     height: 38,
     borderRadius: 11,
-    backgroundColor: '#DDF7E8',
+    backgroundColor: '#E5F5EE',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -368,21 +340,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   metricLabel: {
-    fontSize: 12,
-    color: '#1E293B',
-    fontWeight: '700',
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '500',
     marginBottom: 2,
   },
   incomeValue: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#005A3C',
-    letterSpacing: -0.3,
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#047857',
+    letterSpacing: -0.2,
+    fontVariant: ['tabular-nums'],
   },
   expenseValue: {
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 16,
+    fontWeight: '600',
     color: '#DC2626',
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
+    fontVariant: ['tabular-nums'],
   },
 });

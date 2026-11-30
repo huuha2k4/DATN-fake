@@ -50,7 +50,7 @@ function ResourceCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold text-[var(--admin-ink-secondary)]">{label}</div>
-          <div className="mt-0.5 text-xl font-extrabold tabular-nums text-[var(--admin-ink)]">
+          <div className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--admin-ink)]">
             {percent == null ? 'N/A' : metric(percent, '%')}
           </div>
           {sub && <div className="mt-0.5 text-[11px] text-[var(--admin-ink-muted)] tabular-nums">{sub}</div>}

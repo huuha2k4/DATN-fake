@@ -109,27 +109,4 @@ public class CategoryController {
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/search")
-    public ResponseEntity<Map<String, Object>> searchCategories(
-            @AuthenticationPrincipal User user,
-            @RequestParam String keyword,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        log.info("Search categories with keyword: {}", keyword);
-
-        Pageable pageable = PageRequest.of(page, size);
-        Page<CategoryResponse> categoryPage = categoryService.searchCategories(user.getId(), keyword, pageable);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("success", true);
-        response.put("data", Map.of(
-                "categories", categoryPage.getContent(),
-                "page", page,
-                "size", size,
-                "totalElements", categoryPage.getTotalElements(),
-                "totalPages", categoryPage.getTotalPages()
-        ));
-
-        return ResponseEntity.ok(response);
-    }
 }
