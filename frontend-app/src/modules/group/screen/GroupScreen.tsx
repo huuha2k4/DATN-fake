@@ -2794,7 +2794,7 @@ export function GroupScreen({
 
                   {(financeConfig?.useContributionPeriods || activeContributionPeriod) && (
                     <ContributionPeriods
-                      key={selectedGroup.id}
+                      key={`contribution-${selectedGroup.id}`}
                       groupId={selectedGroup.id}
                       members={members}
                       active={activeContributionPeriod}
@@ -2957,7 +2957,7 @@ export function GroupScreen({
 
                   {(financeConfig?.allowFundReimbursements || fundReimbursements.length > 0 || fundContributions.some((c) => c.status === 'PENDING')) && (
                     <FundOperations
-                      key={selectedGroup.id}
+                      key={`fund-ops-${selectedGroup.id}`}
                       groupId={selectedGroup.id}
                       userId={currentUser?.id}
                       canManage={!!isAdmin}
@@ -3877,7 +3877,7 @@ export function GroupScreen({
                 financeSettingsSection={
                   financeConfig ? (
                     <FinanceSettings
-                      key={selectedGroup.id}
+                      key={`finance-settings-${selectedGroup.id}`}
                       config={financeConfig}
                       canManage={!!isAdmin}
                       onSaved={setFinanceConfig}
