@@ -133,9 +133,11 @@ app:
   frontend:
     url: ${FRONTEND_URL:http://localhost:5713}
   
+  auth:
+    web-cookie-secure: ${WEB_AUTH_COOKIE_SECURE:false}
   jwt:
     secret: ${JWT_SECRET:your-256-bit-secret-key-change-this-in-production-environment-must-be-at-least-256-bits}
-    access-token-expiration: 86400000       # 24 hours (in ms) để trải nghiệm app và dev mượt mà không bị hết hạn liên tục
+    access-token-expiration: ${JWT_EXPIRATION:900000} # 15 minutes
     refresh-token-expiration: 2592000000   # 30 days (in ms)
     issuer: finance-app
   

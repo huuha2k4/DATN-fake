@@ -76,14 +76,16 @@ export interface AuthResponse {
 }
 
 import * as FileSystem from 'expo-file-system/legacy';
+import * as SecureStore from 'expo-secure-store';
 import { clearMobileQueryCache, setMobileCacheScopeResolver } from '../../core/utils/mobileQueryCache';
 
 const AUTH_FILE_NAME = 'finora_auth_session.json';
+const CREDENTIALS_KEY = 'finora.auth.credentials';
+const SECURE_OPTIONS = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const INACTIVITY_LIMIT_MS = 3 * 24 * 60 * 60 * 1000; // 3 ngày không vào app mới thu hồi
 
-export interface StoredSession {
+interface StoredSession {
   user: User;
-  tokens: AuthTokens;
   lastActiveTime: number; // Timestamp ms
 }
 
@@ -111,6 +113,24 @@ function writeSession(operation: () => Promise<void>) {
 }
 
 
+async function saveSessionMetadata(user: User) {
+  const dir = FileSystem.documentDirectory;
+  if (dir) {
+    const session: StoredSession = { user, lastActiveTime: Date.now() };
+    await FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session));
+  }
+}
+
+async function deletePersistedSession() {
+  const dir = FileSystem.documentDirectory;
+  try {
+    await SecureStore.deleteItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
+  } finally {
+    if (dir) await FileSystem.deleteAsync(`${dir}${AUTH_FILE_NAME}`, { idempotent: true });
+  }
+}
+
+
 export const authStorage = {
   sessionEpoch: () => sessionEpoch,
   setAuth(user: User, tokens: AuthTokens, rotated = false) {
@@ -125,18 +145,10 @@ export const authStorage = {
     setMobileCacheScopeResolver(() => (currentUser?.id ? String(currentUser.id) : 'anon'));
     announce();
 
-    // Lưu phiên bền vững vào file hệ thống để giữ đăng nhập
-    try {
-      const dir = FileSystem.documentDirectory;
-      if (dir) {
-        const session: StoredSession = {
-          user,
-          tokens,
-          lastActiveTime: Date.now(),
-        };
-        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
-      }
-    } catch {}
+    void writeSession(async () => {
+      await SecureStore.setItemAsync(CREDENTIALS_KEY, JSON.stringify({ userId: user.id, tokens }), SECURE_OPTIONS);
+      await saveSessionMetadata(user);
+    });
   },
 
   setOnSessionExpired(cb: () => void) {
@@ -169,22 +181,8 @@ export const authStorage = {
   updateUser(partial: Partial<User>) {
     if (!currentUser) return;
     currentUser = { ...currentUser, ...partial };
-    try {
-      const dir = FileSystem.documentDirectory;
-      if (dir && currentAccessToken) {
-        const session: StoredSession = {
-          user: currentUser,
-          tokens: {
-            access_token: currentAccessToken,
-            refresh_token: currentRefreshToken || '',
-            token_type: 'Bearer',
-            expires_in: 3600,
-          },
-          lastActiveTime: Date.now(),
-        };
-        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
-      }
-    } catch {}
+    const user = currentUser;
+    if (currentAccessToken) void writeSession(() => saveSessionMetadata(user));
   },
 
   /**
@@ -250,22 +248,8 @@ export const authStorage = {
   },
 
   touchActivity() {
-    try {
-      const dir = FileSystem.documentDirectory;
-      if (dir && currentUser && currentAccessToken) {
-        const session: StoredSession = {
-          user: currentUser,
-          tokens: {
-            access_token: currentAccessToken,
-            refresh_token: currentRefreshToken || '',
-            token_type: 'Bearer',
-            expires_in: 3600,
-          },
-          lastActiveTime: Date.now(),
-        };
-        void writeSession(() => FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session)));
-      }
-    } catch {}
+    const user = currentUser;
+    if (user && currentAccessToken) void writeSession(() => saveSessionMetadata(user));
   },
 
   async loadPersistedSession(): Promise<{ user: User; tokens: AuthTokens } | null> {
@@ -281,20 +265,24 @@ export const authStorage = {
       const content = await FileSystem.readAsStringAsync(path);
       if (!content) return null;
 
-      const session: StoredSession = JSON.parse(content);
-      const now = Date.now();
-      const lastActive = session.lastActiveTime || 0;
-
-      // Nếu trong vòng 3 ngày không vào app -> Hết hạn phiên, thu hồi
-      if (now - lastActive > INACTIVITY_LIMIT_MS) {
-        if (epoch === sessionEpoch) await writeSession(() => FileSystem.deleteAsync(path, { idempotent: true }));
+      const session: StoredSession & { tokens?: unknown } = JSON.parse(content);
+      if (epoch !== sessionEpoch) return null;
+      // Sessions from older app versions contain plaintext tokens. Remove them and require sign-in.
+      if (session.tokens || !session.user?.id || Date.now() - (session.lastActiveTime || 0) > INACTIVITY_LIMIT_MS) {
+        await writeSession(deletePersistedSession);
         return null;
       }
 
+      const stored = await SecureStore.getItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
       if (epoch !== sessionEpoch) return null;
-      this.setAuth(session.user, session.tokens);
-
-      return session;
+      if (!stored) return null;
+      const credentials: { userId: string; tokens: AuthTokens } = JSON.parse(stored);
+      if (credentials.userId !== session.user.id || !credentials.tokens?.access_token || !credentials.tokens.refresh_token) {
+        await writeSession(deletePersistedSession);
+        return null;
+      }
+      this.setAuth(session.user, credentials.tokens);
+      return { user: session.user, tokens: credentials.tokens };
     } catch {
       return null;
     }
@@ -308,12 +296,7 @@ export const authStorage = {
     currentAccessToken = null;
     currentRefreshToken = null;
     announce();
-    try {
-      const dir = FileSystem.documentDirectory;
-      if (dir) {
-        void writeSession(() => FileSystem.deleteAsync(`${dir}${AUTH_FILE_NAME}`, { idempotent: true }));
-      }
-    } catch {}
+    void writeSession(deletePersistedSession);
   },
 };
 
@@ -663,22 +646,23 @@ export const authApi = {
   /**
    * Đăng xuất khỏi hệ thống (/api/v1/auth/logout)
    */
-  async logout(): Promise<void> {
+  async logout(allDevices = false): Promise<void> {
+    const epoch = authStorage.sessionEpoch();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const token = authStorage.getToken();
-      if (token) {
-        await fetch(`${API_BASE_URL}/auth/logout`, {
+      if (authStorage.getToken()) {
+        await authFetch(`${API_BASE_URL}/auth/logout`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          body: JSON.stringify({ all_devices: allDevices }),
+          signal: controller.signal,
         });
       }
-    } catch (e) {
-      // Bỏ qua lỗi mạng khi logout để luôn xóa token local
+    } catch {
+      // A network failure should still sign out on this device.
     } finally {
-      authStorage.clear();
+      clearTimeout(timeout);
+      if (authStorage.sessionEpoch() === epoch) authStorage.clear();
     }
   },
 };

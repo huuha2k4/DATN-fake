@@ -1,5 +1,7 @@
 package com.finance.finance;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.test.context.TestPropertySource;
@@ -13,7 +15,7 @@ import java.util.*;
 @TestPropertySource(properties = "logging.level.root=WARN")
 class MessagingPhaseTwoPostgresTest extends MessagingPhaseOnePostgresTest {
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request(String uri) {
-        return get(uri).header("Authorization", "Bearer " + jwt.generateAccessToken(reader));
+        return get(uri).header("Authorization", "Bearer " + issue(jwt, testSessions, reader));
     }
 
     @Test
@@ -78,7 +80,7 @@ class MessagingPhaseTwoPostgresTest extends MessagingPhaseOnePostgresTest {
             assertThat(result.get("data").get("unread_count").asInt()).isEqualTo(2);
         }
         String first = a.get("items").get(0).get("id").asText();
-        String token = "Bearer " + jwt.generateAccessToken(reader);
+        String token = "Bearer " + issue(jwt, testSessions, reader);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(3);
         try {
             var one = pool.submit(() -> mvc.perform(put("/api/v1/notifications/" + first + "/read")

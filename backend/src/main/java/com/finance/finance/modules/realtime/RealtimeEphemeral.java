@@ -58,6 +58,7 @@ final class RealtimeEphemeral {
         try {
             var credential=sessions.access(session);
             if (credential==null || !credential.expiresAt().isAfter(java.time.Instant.now())
+                    || !access.activeSessions(List.of(credential.sessionId())).contains(credential.sessionId())
                     || !Objects.equals(access.groupVersions(group,List.of(user),null,true).get(user),
                                        credential.sessionVersion())) {
                 dispatcher.count("finora.realtime.rejected","typing_membership",1);

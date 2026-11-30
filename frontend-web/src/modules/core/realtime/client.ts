@@ -1,11 +1,12 @@
 import { Client } from '@stomp/stompjs';
 import { Realtime, websocketUrl, type OpenWire } from './transport';
+import { getWebAccessToken } from '../api/sessionSignal';
 import { refreshAccessToken } from '../api/api';
 import { getStoredUser, getWebSessionEpoch } from '../../auth/api/authApi';
 
 function credentials() {
   const userId = getStoredUser()?.id;
-  const token = localStorage.getItem('access_token');
+  const token = getWebAccessToken();
   return userId && token ? { userId, token, session: userId + ':' + getWebSessionEpoch() } : undefined;
 }
 const refresh = refreshAccessToken;
@@ -14,7 +15,7 @@ function attach() {
   const focus = () => realtime.sync(!document.hidden && navigator.onLine, true);
   update();
   const handlers = [
-    [window, 'finora:session', update], [window, 'storage', update],
+    [window, 'finora:session', update],
     [window, 'online', focus], [window, 'offline', update], [window, 'focus', focus],
     [document, 'visibilitychange', focus],
   ] as const;

@@ -7,7 +7,7 @@ import { LandingScreen } from '../../auth/screen/LandingScreen'
 import { ChangePasswordModal } from '../../profile/components/ChangePasswordModal'
 import { AdminGuard } from '../../admin/components/AdminGuard'
 import { AdminLayout } from '../../admin/components/AdminLayout'
-import { isAuthenticated, clearAuthData, getStoredUser } from '../../auth/api/authApi'
+import { isAuthenticated, authApi, getStoredUser } from '../../auth/api/authApi'
 import { accountApi } from '../../account-management/api/accountApi'
 import { FinoraOnboardingWalkthroughWeb } from '../../onboarding/components/FinoraOnboardingWalkthrough'
 import { CompleteProfileModalWeb } from '../../onboarding/components/CompleteProfileModal'
@@ -178,8 +178,8 @@ export default function AppScreen() {
     }
   }
 
-  const handleLogout = () => {
-    clearAuthData()
+  const handleLogout = async () => {
+    await authApi.logout().catch(() => {})
     setIsLoggedIn(false)
     navigate('/')
   }

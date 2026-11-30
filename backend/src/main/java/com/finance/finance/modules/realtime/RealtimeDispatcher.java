@@ -70,7 +70,8 @@ final class RealtimeDispatcher {
         var targets=signals.stream().map(s -> s.event.scopeId()).collect(Collectors.toSet());
         var connections=sessions.subscribed().stream().filter(s -> targets.contains(s.access().userId())).toList();
         var versions=access.versions(candidateIds(connections));
-        var grouped=connections.stream().filter(c -> valid(c,versions))
+        var active = activeSessions(connections);
+        var grouped=connections.stream().filter(c -> valid(c,versions,active))
                 .collect(Collectors.groupingBy(c -> c.access().userId()));
         var pending=signals.stream().collect(Collectors.groupingBy(s -> s.event.scopeId()));
         pending.forEach((target,items) -> {
@@ -101,7 +102,8 @@ final class RealtimeDispatcher {
             boolean ephemeral=signal.payload!=null;
             versions=access.groupVersions(event.scopeId(),ids,actor,ephemeral);
         }
-        var audience=connections.stream().filter(c->valid(c,versions)).toList();
+        var active = activeSessions(connections);
+        var audience=connections.stream().filter(c->valid(c,versions,active)).toList();
         send(signal,true,audience);
         switch (event.eventType()) {
             case MESSAGE_CREATED, MESSAGE_UPDATED, MESSAGE_RECALLED, MESSAGE_DELETED, CHAT_READ_UPDATED,
@@ -115,9 +117,13 @@ final class RealtimeDispatcher {
         return connections.stream().map(c->c.access().userId()).collect(Collectors.toSet());
     }
 
-    private boolean valid(RealtimeSessions.Connection c,Map<UUID,Long> versions) {
+    private Set<UUID> activeSessions(List<RealtimeSessions.Connection> connections) {
+        return access.activeSessions(connections.stream().map(c -> c.access().sessionId()).collect(Collectors.toSet()));
+    }
+
+    private boolean valid(RealtimeSessions.Connection c,Map<UUID,Long> versions,Set<UUID> active) {
         var id=c.access();
-        return Objects.equals(versions.get(id.userId()),id.sessionVersion())
+        return active.contains(id.sessionId()) && Objects.equals(versions.get(id.userId()),id.sessionVersion())
                 && id.expiresAt().isAfter(Instant.now()) && id.equals(sessions.access(c.id()));
     }
 

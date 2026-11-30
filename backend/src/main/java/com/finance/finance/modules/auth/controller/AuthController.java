@@ -4,6 +4,13 @@ import com.finance.finance.modules.auth.dto.request.*;
 import com.finance.finance.modules.auth.dto.response.AuthResponse;
 import com.finance.finance.modules.auth.dto.response.MessageResponse;
 import com.finance.finance.modules.auth.service.AuthService;
+import com.finance.finance.common.exception.BusinessException;
+import com.finance.finance.common.security.JwtAuthenticationFilter;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
+import java.time.Duration;
 import com.finance.finance.modules.user.entity.User;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Controller for authentication endpoints
@@ -29,7 +37,10 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AuthController {
 
+    private static final String REFRESH_COOKIE = "finora_refresh";
     private final AuthService authService;
+    @Value("${app.auth.web-cookie-secure:false}") private boolean secureWebCookie;
+    @Value("${app.jwt.refresh-token-expiration}") private long refreshTokenExpiration;
 
     /**
      * Send OTP for email verification before registration
@@ -85,14 +96,17 @@ public class AuthController {
      * POST /api/v1/auth/register
      */
     @PostMapping("/register")
-    public ResponseEntity<Map<String, Object>> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<Map<String, Object>> register(@Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        boolean web = isWebSession(httpRequest);
         log.info("Register request received for email: {}", request.getEmail());
         
         AuthResponse authResponse = authService.register(request);
         
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("data", buildAuthData(authResponse));
+        storeWebRefresh(httpResponse, authResponse, web);
+        response.put("data", buildAuthData(authResponse, web));
         response.put("message", authResponse.getMessage());
         
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -105,14 +119,16 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<Map<String, Object>> login(
             @Valid @RequestBody LoginRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        boolean web = isWebSession(httpRequest);
         log.info("Login request received for: {}", request.getLogin());
         
         AuthResponse authResponse = authService.login(request, httpRequest);
         
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("data", buildAuthData(authResponse));
+        storeWebRefresh(httpResponse, authResponse, web);
+        response.put("data", buildAuthData(authResponse, web));
         
         return ResponseEntity.ok(response);
     }
@@ -124,14 +140,16 @@ public class AuthController {
     @PostMapping("/google")
     public ResponseEntity<Map<String, Object>> loginWithGoogle(
             @Valid @RequestBody com.finance.finance.modules.auth.dto.request.GoogleAuthRequest request,
-            HttpServletRequest httpRequest) {
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        boolean web = isWebSession(httpRequest);
         log.info("Google login request received");
 
         AuthResponse authResponse = authService.authenticateWithGoogle(request, httpRequest);
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("data", buildAuthData(authResponse));
+        storeWebRefresh(httpResponse, authResponse, web);
+        response.put("data", buildAuthData(authResponse, web));
         response.put("message", authResponse.getMessage());
 
         return ResponseEntity.ok(response);
@@ -144,11 +162,15 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Map<String, Object>> logout(
             @AuthenticationPrincipal User user,
-            @RequestBody(required = false) Map<String, Boolean> body) {
+            @RequestAttribute(JwtAuthenticationFilter.AUTH_SESSION_ID) UUID sessionId,
+            @RequestBody(required = false) Map<String, Boolean> body,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        boolean web = isWebSession(httpRequest);
         log.info("Logout request received for user: {}", user.getId());
         
-        boolean allDevices = body != null && body.getOrDefault("all_devices", false);
-        MessageResponse messageResponse = authService.logout(user, allDevices);
+        boolean allDevices = body != null && Boolean.TRUE.equals(body.get("all_devices"));
+        MessageResponse messageResponse = authService.logout(user, sessionId, allDevices);
+        if (web) setRefreshCookie(httpResponse, "", Duration.ZERO);
         
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -177,15 +199,28 @@ public class AuthController {
      */
     @PostMapping("/refresh")
     public ResponseEntity<Map<String, Object>> refresh(
-            @Valid @RequestBody RefreshTokenRequest request,
-            HttpServletRequest httpRequest) {
+            @RequestBody(required = false) RefreshTokenRequest request,
+            @CookieValue(name = REFRESH_COOKIE, required = false) String cookie,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        boolean web = isWebSession(httpRequest);
+        if (web) {
+            request = new RefreshTokenRequest();
+            request.setRefreshToken(cookie);
+        }
+        if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+            throw new BusinessException("Refresh token is required", "INVALID_TOKEN",
+                    web ? HttpStatus.UNAUTHORIZED : HttpStatus.BAD_REQUEST);
+        }
         log.info("Refresh token request received");
         
-        AuthResponse authResponse = authService.refreshToken(request, httpRequest);
+        AuthResponse authResponse = web ? authService.refreshToken(request, httpRequest, true) : authService.refreshToken(request, httpRequest);
         
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("data", buildTokenData(authResponse));
+        storeWebRefresh(httpResponse, authResponse, web);
+        Map<String, Object> data = buildTokenMap(authResponse, web);
+        if (web) data.put("user", authResponse.getUser());
+        response.put("data", data);
         
         return ResponseEntity.ok(response);
     }
@@ -292,30 +327,46 @@ public class AuthController {
     /**
      * Build auth response data with user and tokens
      */
-    private Map<String, Object> buildAuthData(AuthResponse authResponse) {
+    private Map<String, Object> buildAuthData(AuthResponse authResponse, boolean web) {
         Map<String, Object> data = new HashMap<>();
         data.put("user", authResponse.getUser());
-        data.put("tokens", buildTokenMap(authResponse));
+        data.put("tokens", buildTokenMap(authResponse, web));
         if (authResponse.getIsNewUser() != null) {
             data.put("isNewUser", authResponse.getIsNewUser());
         }
         return data;
     }
 
-    /**
-     * Build token data for refresh response
-     */
-    private Map<String, Object> buildTokenData(AuthResponse authResponse) {
-        return buildTokenMap(authResponse);
+    private boolean isWebSession(HttpServletRequest request) {
+        if (!"web".equals(request.getHeader("X-Finora-Session"))) return false;
+        String fetchSite = request.getHeader("Sec-Fetch-Site");
+        if (fetchSite != null && !"same-origin".equals(fetchSite)) {
+            throw new BusinessException("Web authentication requires a same-origin request",
+                    "INVALID_WEB_SESSION_ORIGIN", HttpStatus.FORBIDDEN);
+        }
+        return true;
+    }
+
+    private void storeWebRefresh(HttpServletResponse response, AuthResponse auth, boolean web) {
+        if (web && auth.getRefreshToken() != null) {
+            setRefreshCookie(response, auth.getRefreshToken(), Duration.ofMillis(refreshTokenExpiration));
+        }
+    }
+
+    private void setRefreshCookie(HttpServletResponse response, String value, Duration maxAge) {
+        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(REFRESH_COOKIE, value)
+                .httpOnly(true).secure(secureWebCookie).sameSite("Strict")
+                .path("/api/v1/auth").maxAge(maxAge).build().toString());
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
     }
 
     /**
      * Build tokens map
      */
-    private Map<String, Object> buildTokenMap(AuthResponse authResponse) {
+    private Map<String, Object> buildTokenMap(AuthResponse authResponse, boolean web) {
         Map<String, Object> tokens = new HashMap<>();
         tokens.put("access_token", authResponse.getAccessToken());
-        tokens.put("refresh_token", authResponse.getRefreshToken());
+        if (!web) tokens.put("refresh_token", authResponse.getRefreshToken());
         tokens.put("token_type", authResponse.getTokenType());
         tokens.put("expires_in", authResponse.getExpiresIn());
         return tokens;

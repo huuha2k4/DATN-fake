@@ -1,8 +1,11 @@
 package com.finance.finance.modules.auth.service;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.finance.finance.common.enums.SystemRole;
 import com.finance.finance.common.enums.UserStatus;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.admin.service.AdminService;
 import com.finance.finance.modules.audit.context.RequestContextFilter;
 import com.finance.finance.modules.auth.dto.request.GoogleAuthRequest;
@@ -15,6 +18,8 @@ import com.finance.finance.modules.category.repository.CategoryRepository;
 import com.finance.finance.modules.user.entity.User;
 import com.finance.finance.modules.user.repository.UserRepository;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import jakarta.servlet.http.Cookie;
+import org.springframework.http.HttpHeaders;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +55,7 @@ class AdminPhaseOneIntegrationTest {
     @Autowired CategoryRepository categories;
     @Autowired PasswordEncoder encoder;
     @Autowired JwtTokenProvider jwt;
+    @Autowired TokenService testSessions;
     @Autowired AdminService admin;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
@@ -248,6 +254,120 @@ class AdminPhaseOneIntegrationTest {
                 .passwordHash(encoder.encode("phase1-password")).emailVerified(true).build());
     }
 
+    @Test
+    void webRefreshRotatesHttpOnlyCookieAndLogoutClearsIt() throws Exception {
+        User member = newUser();
+        String loginJson = String.format("""
+                {"login":"%s","password":"phase1-password"}
+                """, member.getEmail());
+        var login = mvc.perform(post("/api/v1/auth/login").header("X-Finora-Session", "web")
+                        .header("Sec-Fetch-Site", "same-origin")
+                        .contentType(MediaType.APPLICATION_JSON).content(loginJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tokens.access_token").isString())
+                .andExpect(jsonPath("$.data.tokens.refresh_token").doesNotExist())
+                .andReturn().getResponse();
+        String setCookie = login.getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie).contains("HttpOnly", "SameSite=Strict", "Path=/api/v1/auth");
+        String first = setCookie.split(";", 2)[0].split("=", 2)[1];
+
+        mvc.perform(post("/api/v1/auth/refresh").header("X-Finora-Session", "web")
+                        .header("Sec-Fetch-Site", "cross-site"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/auth/refresh").header("X-Finora-Session", "web")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"body-value\"}"))
+                .andExpect(status().isUnauthorized());
+
+        var rotated = mvc.perform(post("/api/v1/auth/refresh").header("X-Finora-Session", "web")
+                        .cookie(new Cookie("finora_refresh", first)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user.id").value(member.getId().toString()))
+                .andExpect(jsonPath("$.data.refresh_token").doesNotExist())
+                .andReturn().getResponse();
+        assertThat(rotated.getHeader(HttpHeaders.SET_COOKIE)).contains("HttpOnly").doesNotContain(first);
+        String access = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(rotated.getContentAsString()).path("data").path("access_token").asText();
+        mvc.perform(post("/api/v1/auth/logout").header("X-Finora-Session", "web")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, org.hamcrest.Matchers.containsString("Max-Age=0")));
+    }
+
+    @Test
+    void nativeAuthKeepsRefreshTokenInResponseBody() throws Exception {
+        User member = newUser();
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(String.format("""
+                                {"login":"%s","password":"phase1-password"}
+                                """, member.getEmail())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tokens.refresh_token").isString())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void logoutRevokesOnlyCurrentSessionUnlessAllDevicesIsRequested() throws Exception {
+        User member = newUser();
+        var first = auth.login(login(member), null);
+        var second = auth.login(login(member), null);
+        var rotatedFirst = auth.refreshToken(refresh(first.getRefreshToken()), null);
+        assertThat(jwt.verifyAccess(first.getAccessToken()).sessionId())
+                .isEqualTo(jwt.verifyAccess(rotatedFirst.getAccessToken()).sessionId())
+                .isNotEqualTo(jwt.verifyAccess(second.getAccessToken()).sessionId());
+
+        assertAccess(first.getAccessToken(), 200);
+        logout(first.getAccessToken(), false);
+        assertAccess(first.getAccessToken(), 401);
+        assertAccess(rotatedFirst.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(rotatedFirst.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertAccess(second.getAccessToken(), 200);
+        var rotatedSecond = auth.refreshToken(refresh(second.getRefreshToken()), null);
+        var third = auth.login(login(member), null);
+
+        logout(rotatedSecond.getAccessToken(), true);
+        assertAccess(rotatedSecond.getAccessToken(), 401);
+        assertAccess(third.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(third.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertAccess(auth.login(login(member), null).getAccessToken(), 200);
+    }
+
+    @Test
+    void reusedRotatedTokenCommitsRevocationOfOnlyItsOwnSession() throws Exception {
+        User member = newUser();
+        var first = auth.login(login(member), null);
+        var second = auth.login(login(member), null);
+        var rotated = auth.refreshToken(refresh(first.getRefreshToken()), null);
+        var newest = auth.refreshToken(refresh(rotated.getRefreshToken()), null);
+
+        mvc.perform(post("/api/v1/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format("""
+                                {"refreshToken":"%s"}
+                                """, first.getRefreshToken())))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_TOKEN"));
+        assertAccess(newest.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(newest.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertAccess(second.getAccessToken(), 200);
+        assertAccess(auth.refreshToken(refresh(second.getRefreshToken()), null).getAccessToken(), 200);
+    }
+
+    private void logout(String token, boolean allDevices) throws Exception {
+        mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(String.format("""
+                                {"all_devices":%s}
+                                """, allDevices)))
+                .andExpect(status().isOk());
+    }
+
+    private void assertAccess(String token, int expectedStatus) throws Exception {
+        mvc.perform(get("/api/v1/auth/devices").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().is(expectedStatus));
+    }
+
     private LoginRequest login(User user) {
         var request = new LoginRequest();
         request.setLogin(user.getEmail());
@@ -262,6 +382,6 @@ class AdminPhaseOneIntegrationTest {
     }
 
     private String adminBearer() {
-        return "Bearer " + jwt.generateAccessToken(operator);
+        return "Bearer " + issue(jwt, testSessions, operator);
     }
 }

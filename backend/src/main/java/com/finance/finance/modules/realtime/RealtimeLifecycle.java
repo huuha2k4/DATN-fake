@@ -34,10 +34,11 @@ final class RealtimeLifecycle {
         try {
             Set<UUID> ids=candidates.stream().map(c->c.access().userId()).collect(Collectors.toSet());
             var valid=access.versions(ids);
+            var active = access.activeSessions(candidates.stream().map(c -> c.access().sessionId()).collect(Collectors.toSet()));
             Set<UUID> current=new HashSet<>();
             for (var candidate : candidates) {
                 var credential=candidate.access();
-                if (credential.expiresAt().isAfter(now)
+                if (active.contains(credential.sessionId()) && credential.expiresAt().isAfter(now)
                         && Objects.equals(valid.get(credential.userId()),credential.sessionVersion())) {
                     current.add(credential.userId());
                 } else {
@@ -57,7 +58,7 @@ final class RealtimeLifecycle {
 
     @org.springframework.transaction.event.TransactionalEventListener
     void logout(com.finance.finance.modules.auth.service.AuthSessionLoggedOut event) {
-        sessions.logout(event.userId());
+        sessions.logout(event.userId(), event.sessionId());
     }
 
     @PostConstruct

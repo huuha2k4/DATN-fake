@@ -1,5 +1,7 @@
 package com.finance.finance;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
@@ -34,7 +36,7 @@ class MessagingPhaseTwoBenchmarkTest extends MessagingPhaseOnePostgresTest {
     @Test
     void compareApiWorkloads() throws Exception {
         boolean after = "after".equals(System.getenv("FINORA_PHASE2_BENCH"));
-        String authorToken = "Bearer " + jwt.generateAccessToken(author);
+        String authorToken = "Bearer " + issue(jwt, testSessions, author);
         List<UUID> groups = new ArrayList<>();
         for (int n : new int[]{1000,10000,100000}) {
             UUID id = seedGroup(n);
@@ -63,7 +65,7 @@ class MessagingPhaseTwoBenchmarkTest extends MessagingPhaseOnePostgresTest {
         }
         // Independent list account with exactly 1, 5, 10 and 20 memberships.
         db.update("delete from core.group_members where user_id=?", reader.getId());
-        String readerToken = "Bearer " + jwt.generateAccessToken(reader);
+        String readerToken = "Bearer " + issue(jwt, testSessions, reader);
         List<UUID> joined = new ArrayList<>();
         for (int n : new int[]{1,5,10,20}) {
             while (joined.size() < n) {

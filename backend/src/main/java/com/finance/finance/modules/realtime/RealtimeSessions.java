@@ -126,8 +126,9 @@ final class RealtimeSessions {
                 .map(s -> s.socket.getId()).toList();
     }
 
-    synchronized void logout(UUID userId) {
-        sessions.values().stream().filter(s -> s.access!=null && s.access.userId().equals(userId))
+    synchronized void logout(UUID userId, UUID sessionId) {
+        sessions.values().stream().filter(s -> s.access != null && s.access.userId().equals(userId)
+                        && (sessionId == null || sessionId.equals(s.access.sessionId())))
                 .forEach(s -> s.logout=true);
     }
 

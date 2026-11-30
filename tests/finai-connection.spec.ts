@@ -89,6 +89,10 @@ test('full Web reload renders history and disables expired draft options', async
   } }));
   await page.goto(`${origin}/ai-assistant`);
   await page.reload();
+  await expect.poll(() => page.evaluate(() => [
+    localStorage.getItem('access_token'), localStorage.getItem('refresh_token'),
+    localStorage.getItem('admin_caxp_access_token'), localStorage.getItem('admin_caxp_user'),
+  ])).toEqual([null, null, null, null]);
   await page.getByText('Cuộc trò chuyện kiểm thử', { exact: true }).click();
   await expect(page.getByText('Chọn ví từ lịch sử')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ví đã hết hạn' })).toBeDisabled();
@@ -97,18 +101,23 @@ test('full Web reload renders history and disables expired draft options', async
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('access_token', 'playwright-test-token');
-    localStorage.setItem('user', JSON.stringify({
-      id: 'finai-playwright-user',
-      fullName: 'FinAI Test',
-      systemRole: 'USER',
-      emailVerified: true,
-    }));
+    localStorage.setItem('finora:web-session', 'playwright-session');
+    localStorage.setItem('access_token', 'legacy-access-token');
+    localStorage.setItem('refresh_token', 'legacy-refresh-token');
+    localStorage.setItem('admin_caxp_access_token', 'legacy-admin-access-token');
+    localStorage.setItem('admin_caxp_user', JSON.stringify({ id: 'legacy-admin' }));
   });
   await page.route((url) => url.origin === new URL(origin).origin && url.pathname.startsWith('/api/'), async (route) => {
     // Keep this test independent of any services running on the workstation.
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/conversations')) await route.fulfill({ json: [] });
+    if (path === '/api/v1/auth/refresh') {
+      expect(route.request().headers()['x-finora-session']).toBe('web');
+      expect(route.request().postDataJSON()).toEqual({});
+      await route.fulfill({ json: { data: {
+        access_token: 'playwright-access-token',
+        user: { id: 'finai-playwright-user', fullName: 'FinAI Test', systemRole: 'USER', emailVerified: true },
+      } } });
+    } else if (path.endsWith('/conversations')) await route.fulfill({ json: [] });
     else await route.fulfill({ status: 503, json: { message: 'Stubbed by the FinAI browser test' } });
   });
 });

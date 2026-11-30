@@ -1,9 +1,12 @@
 package com.finance.finance;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.enums.AccountType;
 import com.finance.finance.common.enums.NotificationType;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.account.entity.Account;
 import com.finance.finance.modules.account.repository.AccountRepository;
 import com.finance.finance.modules.group.service.GroupMessageService;
@@ -68,6 +71,7 @@ class MessagingPhaseOnePostgresTest {
     @Autowired UserRepository users;
     @Autowired AccountRepository accounts;
     @Autowired JwtTokenProvider jwt;
+    @Autowired TokenService testSessions;
     @Autowired ScheduleService schedules;
     @Autowired GroupMessageService messages;
     @Autowired NotificationService notifications;
@@ -262,7 +266,7 @@ class MessagingPhaseOnePostgresTest {
     }
 
     private MockHttpServletRequestBuilder as(User user, MockHttpServletRequestBuilder request) {
-        return request.header("Authorization", "Bearer " + jwt.generateAccessToken(user));
+        return request.header("Authorization", "Bearer " + issue(jwt, testSessions, user));
     }
 
     private MockHttpServletRequestBuilder as(User user, MockHttpServletRequestBuilder request, Map<String, ?> body) throws Exception {

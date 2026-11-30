@@ -1,5 +1,7 @@
 package com.finance.finance;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.http.MediaType;
@@ -22,7 +24,7 @@ class NotificationPhaseThreeBenchmarkTest extends MessagingPhaseOnePostgresTest 
         UUID actor=author.getId();
         db.update("INSERT INTO core.group_finance_configs(group_id) VALUES (?) ON CONFLICT DO NOTHING",group);
         db.update("INSERT INTO core.group_funds(group_id,balance) VALUES (?,100000) ON CONFLICT (group_id) DO UPDATE SET balance=100000",group);
-        String authorization="Bearer "+jwt.generateAccessToken(author);
+        String authorization="Bearer "+issue(jwt, testSessions, author);
         int recipients=1;
         for(var size : new int[]{5,20,100}){
             db.update("""

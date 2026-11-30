@@ -48,7 +48,10 @@ class JwtTokenProviderTest {
                 .subscriptionTier(SubscriptionTier.FREE)
                 .build();
 
-        String token = provider.generateAccessToken(user);
+        UUID sessionId = UUID.randomUUID();
+        String token = provider.generateAccessToken(user, sessionId);
+        assertEquals(sessionId, provider.verifyAccess(token).sessionId());
+        assertEquals(900_000L, provider.getAccessTokenExpiration());
 
         assertTrue(provider.validateToken(token));
         assertEquals(userId, provider.getUserIdFromToken(token));

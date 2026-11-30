@@ -1,11 +1,13 @@
 package com.finance.finance.modules.realtime;
 
+import com.finance.finance.modules.auth.repository.RefreshTokenRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.*;
 
 @Component
@@ -13,6 +15,11 @@ import java.util.*;
 @ConditionalOnProperty(name = "app.realtime.enabled", havingValue = "true")
 final class RealtimeAccess {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RefreshTokenRepository refreshTokens;
+
+    Set<UUID> activeSessions(Collection<UUID> sessionIds) {
+        return sessionIds.isEmpty() ? Set.of() : refreshTokens.findActiveSessionIds(sessionIds, Instant.now());
+    }
 
     Map<UUID,Long> versions(Collection<UUID> candidates) {
         if (candidates.isEmpty()) return Map.of();

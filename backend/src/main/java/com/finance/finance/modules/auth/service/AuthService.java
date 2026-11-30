@@ -246,8 +246,8 @@ public class AuthService {
         );
 
         // Generate auth tokens
-        String accessToken = jwtTokenProvider.generateAccessToken(user);
         RefreshToken refreshToken = tokenService.createRefreshToken(user, null, null);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
 
         // Build response
         UserResponse userResponse = withChildWalletContext(userMapper.toResponse(user), user.getId());
@@ -405,8 +405,8 @@ public class AuthService {
 
         user.setLastLoginAt(Instant.now());
         // Generate auth tokens only after successful password and, when enabled, MFA.
-        String accessToken = jwtTokenProvider.generateAccessToken(user);
         RefreshToken refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
 
         // Send login alert email if new device
         // TODO: Implement device tracking and send alert for new devices
@@ -438,16 +438,20 @@ public class AuthService {
      * Logout user
      */
     @Transactional
-    public MessageResponse logout(User user, boolean allDevices) {
+    public MessageResponse logout(User user, UUID sessionId, boolean allDevices) {
         log.info("User logout: userId={}, allDevices={}", user.getId(), allDevices);
 
+        User lockedUser = userRepository.lockActiveRecord(user.getId())
+                .orElseThrow(() -> new InvalidTokenException("Account is unavailable"));
+        if (lockedUser.getSessionVersion() != user.getSessionVersion()) {
+            throw new InvalidTokenException("Session is no longer active");
+        }
         if (allDevices) {
-            // Revoke all refresh tokens for this user
+            lockedUser.setSessionVersion(lockedUser.getSessionVersion() + 1);
             tokenService.revokeAllUserTokens(user.getId());
+            events.publishEvent(new AuthSessionLoggedOut(user.getId(), null));
         } else {
-            // TODO: Revoke only current device token
-            // For now, revoke all tokens
-            tokenService.revokeAllUserTokens(user.getId());
+            tokenService.revokeSession(user.getId(), sessionId);
         }
 
         systemAuditService.record(AuditEventRequest.builder()
@@ -460,15 +464,19 @@ public class AuthService {
                 .metadata(Map.of("allDevices", allDevices))
                 .build());
 
-        events.publishEvent(new AuthSessionLoggedOut(user.getId()));
         return new MessageResponse("Đăng xuất thành công");
     }
 
     /**
      * Refresh access token
      */
-    @Transactional
+    @Transactional(noRollbackFor = RefreshTokenReuseException.class)
     public AuthResponse refreshToken(RefreshTokenRequest request, HttpServletRequest httpRequest) {
+        return refreshToken(request, httpRequest, false);
+    }
+
+    @Transactional(noRollbackFor = RefreshTokenReuseException.class)
+    public AuthResponse refreshToken(RefreshTokenRequest request, HttpServletRequest httpRequest, boolean includeUser) {
         log.info("Refreshing access token");
 
         String refreshTokenStr = request.getRefreshToken();
@@ -478,13 +486,14 @@ public class AuthService {
         User user = newRefreshToken.getUser();
 
         // Generate new access token
-        String accessToken = jwtTokenProvider.generateAccessToken(user);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, newRefreshToken.getSessionId());
 
         log.info("Access token refreshed successfully for user: {}", user.getId());
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
                 .refreshToken(newRefreshToken.getToken())
+                .user(includeUser ? withChildWalletContext(userMapper.toResponse(user), user.getId()) : null)
                 .tokenType("Bearer")
                 .expiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000)
                 .build();
@@ -928,8 +937,8 @@ public class AuthService {
         String deviceId = httpRequest != null ? httpRequest.getHeader("X-Device-Id") : null;
         String deviceName = httpRequest != null ? httpRequest.getHeader("X-Device-Name") : null;
 
-        String accessToken = jwtTokenProvider.generateAccessToken(user);
         RefreshToken refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
 
         systemAuditService.record(AuditEventRequest.builder()
                 .eventType(AuditEventType.AUTH_GOOGLE_LOGIN_SUCCESS)

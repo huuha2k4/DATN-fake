@@ -3,6 +3,7 @@ package com.finance.finance.modules.realtime;
 import com.finance.finance.common.security.JwtTokenProvider;
 import com.finance.finance.modules.admin.service.SystemConfigService;
 import com.finance.finance.modules.user.repository.UserRepository;
+import com.finance.finance.modules.auth.repository.RefreshTokenRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,6 +25,7 @@ import java.time.Instant;
 final class RealtimeInbound implements ChannelInterceptor {
     private final JwtTokenProvider jwt;
     private final UserRepository users;
+    private final RefreshTokenRepository refreshTokens;
     private final SystemConfigService config;
     private final RealtimeSessions sessions;
     private final ObjectProvider<RealtimeEphemeral> ephemeral;
@@ -77,6 +79,8 @@ final class RealtimeInbound implements ChannelInterceptor {
             var access = jwt.verifyAccess(bearer.substring(7));
             var user = users.findActiveUserById(access.userId()).orElseThrow(() -> reject("authentication"));
             if (!user.isEnabled() || !user.isAccountNonLocked() || user.getSessionVersion()!=access.sessionVersion()
+                    || !refreshTokens.existsByUserIdAndSessionIdAndRevokedFalseAndExpiresAtAfter(
+                            access.userId(), access.sessionId(), Instant.now())
                     || (!user.isAdmin() && config.maintenanceEnabled())) throw reject("authentication");
             if (!sessions.bind(session,access)) throw reject("connection_limit");
             frame.setUser(new RealtimeSessions.Identity(access.userId()));

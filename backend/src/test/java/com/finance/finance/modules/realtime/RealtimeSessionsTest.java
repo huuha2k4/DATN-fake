@@ -16,7 +16,7 @@ class RealtimeSessionsTest {
     void appliesAccountAndSubscriptionLimitsAndInvalidatesLogoutSynchronously() {
         var sessions=new RealtimeSessions(mock());
         UUID user=UUID.randomUUID();
-        var credential=new VerifiedAccess(user,1,Instant.now().plusSeconds(180));
+        var credential=new VerifiedAccess(user,1,UUID.randomUUID(),Instant.now().plusSeconds(180));
         for (int i=0;i<9;i++) {
             String id="test-"+i;
             WebSocketSession socket=mock();
@@ -28,7 +28,17 @@ class RealtimeSessionsTest {
         assertThat(sessions.subscribe("test-0","another")).isFalse();
         assertThat(sessions.unsubscribe("test-0","another")).isFalse();
         assertThat(sessions.subscribed()).hasSize(1);
-        sessions.logout(user);
+        WebSocketSession otherSocket = mock();
+        when(otherSocket.getId()).thenReturn("other");
+        var other = new VerifiedAccess(user, 1, UUID.randomUUID(), credential.expiresAt());
+        assertThat(sessions.open(otherSocket)).isTrue();
+        // Release an unsubscribed connection slot to open a separate login.
+        sessions.remove("test-7");
+        assertThat(sessions.bind("other", other)).isTrue();
+        sessions.logout(user, credential.sessionId());
+        assertThat(sessions.access("other")).isEqualTo(other);
+        sessions.logout(user, null);
+        assertThat(sessions.access("other")).isNull();
         assertThat(sessions.subscribed()).isEmpty();
         assertThat(sessions.stale(Instant.now())).hasSize(8);
     }

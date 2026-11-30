@@ -39,7 +39,8 @@ class RealtimeGatewayRestartTest {
             var owner=first.getBean(UserRepository.class).saveAndFlush(
                     User.builder().email(UUID.randomUUID()+"@restart.example.test").build());
             user=owner.getId();
-            token=first.getBean(JwtTokenProvider.class).generateAccessToken(owner);
+            token=com.finance.finance.SessionTestTokens.issue(first.getBean(JwtTokenProvider.class),
+                    first.getBean(com.finance.finance.modules.auth.service.TokenService.class), owner);
             connected=socket(first,token);
         }
         try (connected) { assertThat(connected.command("CLOSED",EVENT)).isTrue(); }

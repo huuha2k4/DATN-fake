@@ -27,6 +27,9 @@ public class RefreshToken {
     @Column(nullable = false, unique = true, length = 255)
     private String token;
     
+    @Column(name = "session_id", nullable = false, updatable = false)
+    private UUID sessionId;
+
     @Column(name = "device_id", length = 128)
     private String deviceId;
     

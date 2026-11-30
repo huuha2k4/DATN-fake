@@ -1,9 +1,12 @@
 package com.finance.finance.modules.realtime;
 
+import static com.finance.finance.SessionTestTokens.issue;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.enums.NotificationPriority;
 import com.finance.finance.common.enums.NotificationType;
 import com.finance.finance.common.security.JwtTokenProvider;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.notification.service.NotificationService;
 import com.finance.finance.modules.notification.engine.NotificationOutbox;
 import com.finance.finance.modules.notification.engine.NotificationWorker;
@@ -51,6 +54,7 @@ class RealtimeGatewayPostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired UserRepository users;
     @Autowired JwtTokenProvider jwt;
+    @Autowired TokenService testSessions;
     @Autowired ObjectMapper json;
     @Autowired NotificationService inbox;
     @Autowired PlatformTransactionManager transactions;
@@ -103,7 +107,7 @@ class RealtimeGatewayPostgresTest {
     void rejectsInvalidExpiredLockedAndUnauthorizedFrames() throws Exception {
         var author=user();
         var locked=user();
-        String lockedToken=jwt.generateAccessToken(locked);
+        String lockedToken=issue(jwt, testSessions, locked);
         db.update("UPDATE core.users SET user_status='LOCKED' WHERE id=?",locked.getId());
         String expired=Jwts.builder().subject(author.getId().toString()).issuer(ISSUER)
                 .expiration(Date.from(Instant.now().minusSeconds(60)))
@@ -310,17 +314,27 @@ class RealtimeGatewayPostgresTest {
     }
 
     @Test
-    void logoutClosesDevicesAndRestRecoversChangesDuringDisconnect() throws Exception {
+    void logoutClosesOnlyTargetSessionsAndRestRecoversChangesDuringDisconnect() throws Exception {
         var a=user(); var b=user();
         UUID group=group(a,b);
         int presenceBefore=sessions.size();
-        try(var first=joined(a);var second=joined(a);var member=joined(b)) {
-            assertThat(request(a,"POST","/api/v1/auth/logout","{}",null).statusCode()).isEqualTo(200);
+        String firstToken = issue(jwt, testSessions, a);
+        String secondToken = issue(jwt, testSessions, a);
+        try(var first=joined(a, firstToken);var second=joined(a, secondToken);var member=joined(b)) {
+            assertThat(request(firstToken,"POST","/api/v1/auth/logout","{}",null).statusCode()).isEqualTo(200);
             assertThat(first.command("CLOSED",EVENT)).isTrue();
+            UUID stillOnline = send(b,group,UUID.randomUUID().toString());
+            assertThat(second.event(json,"message.created",group,stillOnline,EVENT)).isNotNull();
+
+            String allDevices = """
+                    {"all_devices":true}
+                    """;
+            assertThat(request(secondToken,"POST","/api/v1/auth/logout",allDevices,null).statusCode()).isEqualTo(200);
             assertThat(second.command("CLOSED",EVENT)).isTrue();
             UUID offlineMessage=send(b,group,UUID.randomUUID().toString());
-            try(var reconnect=joined(a)) {
-                var page=request(a,"GET","/api/v1/groups/"+group+"/messages/history",null,null);
+            User signedInAgain = users.findActiveUserById(a.getId()).orElseThrow();
+            try(var reconnect=joined(signedInAgain)) {
+                var page=request(signedInAgain,"GET","/api/v1/groups/"+group+"/messages/history",null,null);
                 assertThat(page.statusCode()).isEqualTo(200);
                 assertThat(page.body()).contains(offlineMessage.toString());
                 UUID live=send(b,group,UUID.randomUUID().toString());
@@ -431,17 +445,25 @@ class RealtimeGatewayPostgresTest {
     URI ws() { return URI.create("ws://localhost:"+port+"/ws/realtime"); }
 
     StompTestPeer connected(User user,String origin) throws Exception {
+        return connected(issue(jwt, testSessions, user), origin);
+    }
+
+    private StompTestPeer connected(String token, String origin) throws Exception {
         var peer=StompTestPeer.open(ws(),origin);
         try {
-            peer.connect(jwt.generateAccessToken(user));
+            peer.connect(token);
             assertThat(peer.command("CONNECTED",EVENT)).isTrue();
             return peer;
         } catch (AssertionError | Exception failure) { peer.close(); throw failure; }
     }
 
     StompTestPeer joined(User user) throws Exception {
+        return joined(user, issue(jwt, testSessions, user));
+    }
+
+    StompTestPeer joined(User user, String token) throws Exception {
         var before=sessions.subscribed().stream().map(RealtimeSessions.Connection::id).toList();
-        var peer=connected(user,null);
+        var peer=connected(token,null);
         peer.subscribe(PERSONAL);
         await(()->sessions.subscribed().stream().anyMatch(c->c.access().userId().equals(user.getId())&&!before.contains(c.id())));
         Thread.sleep(80); // Wait for the in-process broker to record the subscription.
@@ -456,8 +478,12 @@ class RealtimeGatewayPostgresTest {
     }
 
     HttpResponse<String> request(User user,String method,String path,String body,String key) throws Exception {
+        return request(issue(jwt, testSessions, user), method, path, body, key);
+    }
+
+    private HttpResponse<String> request(String token,String method,String path,String body,String key) throws Exception {
         var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+path)).timeout(EVENT)
-                .header("Authorization","Bearer "+jwt.generateAccessToken(user))
+                .header("Authorization","Bearer "+token)
                 .header("Content-Type","application/json");
         if (key!=null) builder.header("Idempotency-Key",key);
         return http.send(builder.method(method,body==null?HttpRequest.BodyPublishers.noBody():
