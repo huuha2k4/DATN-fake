@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { authApi } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
@@ -117,7 +118,7 @@ export function ForgotPasswordModal({ onClose, onSwitchToLogin }: ForgotPassword
     }
   };
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <button className="modal-close-btn" onClick={onClose} aria-label="Đóng cửa sổ">
@@ -328,7 +329,8 @@ export function ForgotPasswordModal({ onClose, onSwitchToLogin }: ForgotPassword
           </p>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

@@ -2473,16 +2473,28 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                   {/* Tab 0: Tổng quan (Overview) */}
                   {activeTab === 'OVERVIEW' && (
                     <div className="flex flex-col gap-6">
-                      <GroupOverviewHeaderAndPeriod
-                        currentUserId={currentUser?.id}
-                        groupType={selectedGroup.groupType}
-                        useContributionPeriods={Boolean(financeConfig?.useContributionPeriods)}
-                        isLeader={isLeader}
-                        periodActionBusy={periodActionBusy}
-                        activeContributionPeriod={activeContributionPeriod}
-                        fundBalance={groupFund?.balance || 0}
-                        totalExpenses={balances?.totalGroupExpenses || selectedGroup.totalExpenses || 0}
-                        expensesCount={expenses.length}
+                      {(() => {
+                        const now = new Date();
+                        const curYear = now.getFullYear();
+                        const curMonth = now.getMonth();
+                        const monthlyExpenses = expenses.filter((exp) => {
+                          const raw = exp.expenseDate || exp.createdAt;
+                          if (!raw) return false;
+                          const d = new Date(raw);
+                          return !Number.isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
+                        });
+                        const monthlyExpenseTotal = monthlyExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
+                        return (
+                          <GroupOverviewHeaderAndPeriod
+                            currentUserId={currentUser?.id}
+                            groupType={selectedGroup.groupType}
+                            useContributionPeriods={Boolean(financeConfig?.useContributionPeriods)}
+                            isLeader={isLeader}
+                            periodActionBusy={periodActionBusy}
+                            activeContributionPeriod={activeContributionPeriod}
+                            fundBalance={groupFund?.balance || 0}
+                            totalExpenses={monthlyExpenseTotal}
+                            expensesCount={monthlyExpenses.length}
                         members={members}
                         memberName={memberName}
                         childWalletsCount={childWallets.length}
@@ -2542,6 +2554,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                           });
                         }}
                       />
+                        );
+                      })()}
 
                       {financeConfig?.useContributionPeriods && (
                         <>

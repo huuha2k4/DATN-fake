@@ -300,7 +300,7 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
     return { balanceChangeRate: null, baselinePrevMonth: null };
   }, [totalAssets, monthSummary.netCashFlow, accountSummary]);
 
-  // Tổng quan luôn gọn: chỉ hiển thị 5 giao dịch mới nhất.
+  // Tổng quan luôn gọn: chỉ hiển thị 5 giao dịch mới nhất trong tháng.
   const visibleTransactions = transactions.slice(0, 5);
 
   // Ngân sách: % sử dụng thực tế

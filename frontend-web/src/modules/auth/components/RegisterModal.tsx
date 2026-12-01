@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { authApi, type RegisterRequest } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
@@ -173,7 +174,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     }
   };
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet modal-register-sheet" onClick={(e) => e.stopPropagation()}>
         <button className="modal-close-btn" onClick={onClose} aria-label="Đóng cửa sổ">
@@ -468,6 +469,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
         onClose={() => setLegalModalTab(null)}
         initialTab={legalModalTab || 'terms'}
       />
-    </div>
+    </div>,
+    document.body
   );
 }
