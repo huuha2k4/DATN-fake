@@ -1,4 +1,4 @@
-import { API_BASE_URL, authStorage, type User } from '../../auth/api/authApi';
+import { API_BASE_URL, authFetch, authStorage } from '../../auth/api/authApi';
 
 export interface UserProfileResponse {
   id: string;
@@ -12,6 +12,26 @@ export interface UserProfileResponse {
   mfaEnabled?: boolean;
   loginAlertEnabled?: boolean;
   createdAt?: string;
+}
+
+export interface ActiveLoginSession {
+  id: string;
+  deviceName: string | null;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface EndedLoginSession {
+  id: string;
+  deviceName: string | null;
+  endedAt: string;
+  status: 'LOGGED_OUT' | 'EXPIRED';
+}
+
+export interface LoginSessionOverview {
+  devices: ActiveLoginSession[];
+  history: EndedLoginSession[];
 }
 
 export const userProfileApi = {
@@ -208,24 +228,14 @@ export const userProfileApi = {
   /**
    * Lấy danh sách thiết bị đang đăng nhập (/api/v1/auth/devices)
    */
-  async getActiveDevices(): Promise<{ totalDevices: number; devices: any[] }> {
-    const token = authStorage.getToken();
-    if (!token) return { totalDevices: 1, devices: [] };
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/auth/devices`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.devices) {
-        return data;
-      }
-    } catch {}
-
-    return { totalDevices: 1, devices: [] };
+  async getActiveDevices(signal?: AbortSignal): Promise<LoginSessionOverview> {
+    const response = await authFetch(`${API_BASE_URL}/auth/devices`, { signal });
+    if (!response.ok) throw new Error('Session list is unavailable');
+    const data: Partial<LoginSessionOverview> = await response.json();
+    if (!Array.isArray(data.devices) || (data.history != null && !Array.isArray(data.history))) {
+      throw new Error('Invalid session list');
+    }
+    return { devices: data.devices, history: data.history ?? [] };
   },
 
   /**

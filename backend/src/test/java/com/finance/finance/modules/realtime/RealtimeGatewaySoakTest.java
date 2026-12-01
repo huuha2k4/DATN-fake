@@ -1,6 +1,6 @@
 package com.finance.finance.modules.realtime;
 
-import com.finance.finance.modules.auth.entity.RefreshToken;
+import com.finance.finance.modules.auth.service.TokenService.IssuedRefreshToken;
 
 import com.finance.finance.modules.user.entity.User;
 import com.zaxxer.hikari.HikariDataSource;
@@ -36,7 +36,7 @@ class RealtimeGatewaySoakTest extends RealtimeGatewayPostgresTest {
     @Autowired HikariDataSource pool;
     @Autowired MeterRegistry metrics;
 
-    private record Link(User member, UUID room, RefreshToken refresh, StompTestPeer peer) {}
+    private record Link(User member, UUID room, IssuedRefreshToken refresh, StompTestPeer peer) {}
     private record Change(UUID id, long committed) {}
 
     @Test
@@ -65,7 +65,7 @@ class RealtimeGatewaySoakTest extends RealtimeGatewayPostgresTest {
                     db.update("INSERT INTO core.group_members(group_id,user_id) VALUES (?,?)", room, member.getId());
                 }
                 var refresh = testSessions.createRefreshToken(member, null, null);
-                links.add(new Link(member, room, refresh, joined(member, jwt.generateAccessToken(member, refresh.getSessionId()))));
+                links.add(new Link(member, room, refresh, joined(member, jwt.generateAccessToken(member, refresh.sessionId()))));
             }
             await(() -> sessions.subscribed().size() == SOCKETS);
             long start = System.nanoTime();
@@ -78,9 +78,9 @@ class RealtimeGatewaySoakTest extends RealtimeGatewayPostgresTest {
                 if (elapsed % 600 == 0 && elapsed < DURATION_SECONDS) {
                     for (int i = 0; i < links.size(); i++) {
                         Link link = links.get(i);
-                        var refresh = testSessions.rotateRefreshToken(link.refresh().getToken());
+                        var refresh = testSessions.rotateRefreshToken(link.refresh().value());
                         link.peer().close();
-                        var peer = joined(link.member(), jwt.generateAccessToken(link.member(), refresh.getSessionId()));
+                        var peer = joined(link.member(), jwt.generateAccessToken(link.member(), refresh.sessionId()));
                         links.set(i, new Link(link.member(), link.room(), refresh, peer));
                     }
                     await(() -> sessions.subscribed().size() == SOCKETS);
@@ -148,7 +148,7 @@ class RealtimeGatewaySoakTest extends RealtimeGatewayPostgresTest {
 
     private void verifyRest(Link link, String path) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1" + path))
-                .timeout(EVENT).header("Authorization", "Bearer " + jwt.generateAccessToken(link.member(), link.refresh().getSessionId())).GET().build();
+                .timeout(EVENT).header("Authorization", "Bearer " + jwt.generateAccessToken(link.member(), link.refresh().sessionId())).GET().build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         if (path.endsWith("/badge")) {

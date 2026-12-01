@@ -563,6 +563,7 @@ public class GroupController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .header(HttpHeaders.PRAGMA, "no-cache")
+                .header("Referrer-Policy", "no-referrer")
                 .body(download.resource());
     }
 

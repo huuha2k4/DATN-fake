@@ -12,15 +12,26 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class TokenService {
+
+    public record IssuedRefreshToken(String value, UUID sessionId, User user) {
+        @Override
+        public String toString() {
+            return "IssuedRefreshToken[sessionId=" + sessionId + "]";
+        }
+    }
     
     private final RefreshTokenRepository refreshTokenRepository;
     private final org.springframework.context.ApplicationEventPublisher events;
@@ -35,12 +46,12 @@ public class TokenService {
      * Create a new refresh token
      */
     @Transactional
-    public RefreshToken createRefreshToken(User user, String deviceId, String deviceName) {
+    public IssuedRefreshToken createRefreshToken(User user, String deviceId, String deviceName) {
         String token = generateSecureToken();
         
         RefreshToken refreshToken = RefreshToken.builder()
                 .user(user)
-                .token(token)
+                .tokenHash(hashToken(token))
                 .sessionId(UUID.randomUUID())
                 .deviceId(deviceId != null ? deviceId : "unknown")
                 .deviceName(deviceName != null ? deviceName : "Unknown Device")
@@ -51,7 +62,7 @@ public class TokenService {
         refreshTokenRepository.save(refreshToken);
         log.debug("Created refresh token for user: {}, device: {}", user.getId(), deviceName);
         
-        return refreshToken;
+        return new IssuedRefreshToken(token, refreshToken.getSessionId(), user);
     }
     
     /**
@@ -59,8 +70,14 @@ public class TokenService {
      * Implements refresh token rotation for security
      */
     @Transactional(noRollbackFor = RefreshTokenReuseException.class)
-    public RefreshToken rotateRefreshToken(String oldTokenValue) {
-        UUID ownerId = refreshTokenRepository.findOwnerId(oldTokenValue)
+    public IssuedRefreshToken rotateRefreshToken(String oldTokenValue) {
+        return rotateRefreshToken(oldTokenValue, null);
+    }
+
+    @Transactional(noRollbackFor = RefreshTokenReuseException.class)
+    public IssuedRefreshToken rotateRefreshToken(String oldTokenValue, String deviceName) {
+        String oldTokenHash = hashToken(oldTokenValue);
+        UUID ownerId = refreshTokenRepository.findOwnerId(oldTokenHash)
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
         User owner = userRepository.lockActiveRecord(ownerId)
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
@@ -69,7 +86,7 @@ public class TokenService {
         }
         systemConfigService.requireApplicationAccess(owner);
         // Find and validate old token
-        RefreshToken oldToken = refreshTokenRepository.findByToken(oldTokenValue)
+        RefreshToken oldToken = refreshTokenRepository.findByTokenHash(oldTokenHash)
                 .orElseThrow(() -> new InvalidTokenException("Refresh token không tồn tại"));
         
         if (oldToken.isExpired()) {
@@ -94,10 +111,10 @@ public class TokenService {
         
         RefreshToken newToken = RefreshToken.builder()
                 .user(oldToken.getUser())
-                .token(newTokenValue)
+                .tokenHash(hashToken(newTokenValue))
                 .sessionId(oldToken.getSessionId())
                 .deviceId(oldToken.getDeviceId())
-                .deviceName(oldToken.getDeviceName())
+                .deviceName(deviceName != null ? deviceName : oldToken.getDeviceName())
                 .expiresAt(Instant.now().plusMillis(refreshTokenExpiration))
                 .revoked(false)
                 .build();
@@ -110,9 +127,16 @@ public class TokenService {
         
         log.debug("Rotated refresh token for user: {}", oldToken.getUser().getId());
         
-        return newToken;
+        return new IssuedRefreshToken(newTokenValue, newToken.getSessionId(), owner);
     }
     
+    @Transactional
+    public void revokeAccountSessions(User lockedUser) {
+        lockedUser.setSessionVersion(lockedUser.getSessionVersion() + 1);
+        revokeAllUserTokens(lockedUser.getId());
+        events.publishEvent(new AuthSessionLoggedOut(lockedUser.getId(), null));
+    }
+
     /**
      * Revoke all refresh tokens for a user
      */
@@ -129,8 +153,8 @@ public class TokenService {
     }
 
     @Transactional(readOnly = true)
-    public java.util.List<RefreshToken> getActiveSessions(UUID userId) {
-        return refreshTokenRepository.findByUserIdAndRevokedFalse(userId);
+    public java.util.List<RefreshToken> getSessionRepresentatives(UUID userId, Instant now) {
+        return refreshTokenRepository.findSessionRepresentatives(userId, now);
     }
 
     /**
@@ -140,5 +164,14 @@ public class TokenService {
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+    }
+
+    private String hashToken(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 }

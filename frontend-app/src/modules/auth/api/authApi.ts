@@ -27,6 +27,7 @@ function getAutoDetectedApiUrl(): string {
 }
 
 export const API_BASE_URL = getAutoDetectedApiUrl();
+const deviceName = Platform.OS === 'ios' ? 'Finora iOS' : Platform.OS === 'android' ? 'Finora Android' : 'Finora';
 
 export interface RegisterRequest {
   email: string;
@@ -38,6 +39,7 @@ export interface RegisterRequest {
 }
 
 export interface LoginRequest {
+  otp?: string;
   login: string; // Email hoặc username
   password: string;
 }
@@ -71,6 +73,7 @@ export interface AuthResponse {
   data: {
     user: User;
     tokens: AuthTokens;
+    requires2fa?: boolean;
   };
   message?: string;
 }
@@ -207,6 +210,7 @@ export const authStorage = {
           signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
+            'X-Device-Name': deviceName,
             Accept: 'application/json',
           },
           body: JSON.stringify({ refreshToken: rfToken }),
@@ -432,6 +436,7 @@ export const authApi = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify(data),
@@ -471,6 +476,7 @@ export const authApi = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify(data),
@@ -616,6 +622,7 @@ export const authApi = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify({ idToken }),

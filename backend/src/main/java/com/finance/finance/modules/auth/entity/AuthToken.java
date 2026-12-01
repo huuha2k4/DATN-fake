@@ -44,6 +44,9 @@ public class AuthToken {
     @Column(nullable = false)
     private boolean used = false;
     
+    @Column(name = "failed_attempts", nullable = false)
+    private int failedAttempts;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
     
@@ -57,7 +60,7 @@ public class AuthToken {
     }
     
     public boolean isUsed() {
-        return usedAt != null;
+        return used || usedAt != null;
     }
     
     public boolean isValid() {

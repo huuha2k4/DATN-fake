@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { clearAuthData } from '../../auth/api/authApi';
 import { userApi } from '../../user/api/userApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import './ChangePasswordModal.css';
@@ -30,8 +31,8 @@ export function ChangePasswordModal({ isOpen, onClose, onSuccess }: ChangePasswo
       return;
     }
 
-    if (newPassword.length < 6) {
-      setError('Mật khẩu mới phải có ít nhất 6 ký tự');
+    if (newPassword.length < 8) {
+      setError('Mật khẩu mới phải có ít nhất 8 ký tự');
       return;
     }
 
@@ -50,6 +51,7 @@ export function ChangePasswordModal({ isOpen, onClose, onSuccess }: ChangePasswo
       const res = await userApi.changePassword(currentPassword, newPassword);
       onSuccess(res.message || 'Đổi mật khẩu thành công!');
       handleClose();
+      clearAuthData();
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Đổi mật khẩu thất bại';
       setError(msg);

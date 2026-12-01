@@ -8,6 +8,7 @@ import com.finance.finance.common.enums.UserStatus;
 import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.modules.account.entity.Account;
 import com.finance.finance.modules.account.repository.AccountRepository;
+import com.finance.finance.modules.auth.service.TokenService;
 import com.finance.finance.modules.category.entity.Category;
 import com.finance.finance.modules.category.repository.CategoryRepository;
 import com.finance.finance.modules.group.entity.Group;
@@ -56,6 +57,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +75,7 @@ public class ChildWalletService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final PasswordEncoder passwordEncoder;
+    private final TokenService tokenService;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
     private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
@@ -542,11 +545,12 @@ public class ChildWalletService {
         }
 
         // Get child user and reset password
-        User childUser = userRepository.findById(wallet.getUserId())
+        User childUser = userRepository.lockActiveRecord(wallet.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản của bé"));
 
         childUser.setPasswordHash(passwordEncoder.encode(newPassword));
-        userRepository.save(childUser);
+        childUser.setPasswordChangedAt(Instant.now());
+        tokenService.revokeAccountSessions(childUser);
 
         log.info("Parent {} reset password for child wallet {} (user: {})", 
                 currentUserId, walletId, wallet.getUserId());

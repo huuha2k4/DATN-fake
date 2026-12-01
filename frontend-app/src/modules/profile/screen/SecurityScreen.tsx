@@ -3,7 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
-import { userProfileApi } from '../api/userProfileApi';
+import { userProfileApi, type LoginSessionOverview } from '../api/userProfileApi';
 import { authStorage } from '../../auth/api/authApi';
 import { useAppTheme } from '../../../context/ThemeContext';
 
@@ -38,51 +38,11 @@ export function SecurityScreen({
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [loginAlertEnabled, setLoginAlertEnabled] = useState(true);
 
-  // Danh sách thiết bị đăng nhập từ server (đã gộp theo loại thiết bị)
-  const [deviceList, setDeviceList] = useState<any[]>([]);
-  const [isLoadingDevices, setIsLoadingDevices] = useState<boolean>(false);
-
-  // Hàm chuẩn hóa & phân loại thông minh thiết bị: Laptop/Máy tính, iPhone (iOS), Android
-  const resolveDeviceCategory = (rawName?: string, rawDevId?: string) => {
-    const text = `${rawName || ''} ${rawDevId || ''}`.toLowerCase();
-    if (text.includes('iphone') || text.includes('ios') || text.includes('apple') || text.includes('ipad')) {
-      return {
-        type: 'IOS',
-        name: 'Điện thoại Apple iPhone (iOS)',
-        icon: '📱',
-      };
-    }
-    if (text.includes('android') || text.includes('samsung') || text.includes('xiaomi') || text.includes('oppo') || text.includes('pixel') || text.includes('vivo')) {
-      // Nhận diện hãng nếu có
-      let brand = 'Android';
-      if (text.includes('samsung')) brand = 'Samsung';
-      else if (text.includes('xiaomi')) brand = 'Xiaomi';
-      else if (text.includes('oppo')) brand = 'OPPO';
-      else if (text.includes('vivo')) brand = 'Vivo';
-      else if (text.includes('pixel')) brand = 'Google Pixel';
-      return {
-        type: 'ANDROID',
-        name: `Điện thoại ${brand} (Android)`,
-        icon: '📱',
-      };
-    }
-    if (text.includes('web') || text.includes('chrome') || text.includes('windows') || text.includes('mac') || text.includes('pc') || text.includes('laptop')) {
-      let os = 'Windows / Mac';
-      if (text.includes('windows')) os = 'Windows';
-      else if (text.includes('mac')) os = 'macOS';
-      return {
-        type: 'LAPTOP',
-        name: `Máy tính / Laptop (${os})`,
-        icon: '💻',
-      };
-    }
-    // Mặc định
-    return {
-      type: 'OTHER',
-      name: rawName || 'Thiết bị khác',
-      icon: '💻',
-    };
-  };
+  const [sessions, setSessions] = useState<LoginSessionOverview | null>(null);
+  const [sessionError, setSessionError] = useState(false);
+  const [sessionRequest, setSessionRequest] = useState(0);
+  const loadingSessions = sessions === null && !sessionError;
+  const visibleSessions = sessions ? [...sessions.devices, ...sessions.history] : [];
 
   useEffect(() => {
     // 1. Nạp trạng thái 2FA và Cảnh báo đăng nhập từ thông tin profile
@@ -97,43 +57,23 @@ export function SecurityScreen({
       }
     });
 
-    // 2. Nạp danh sách thiết bị
-    setIsLoadingDevices(true);
-    userProfileApi
-      .getActiveDevices()
-      .then((res) => {
-        if (res && res.devices) {
-          // Gộp các phiên đăng nhập cùng 1 loại thiết bị lại làm 1 dòng duy nhất, lấy thời gian mới nhất
-          const groupMap: Record<string, any> = {};
-
-          res.devices.forEach((dev: any) => {
-            const cat = resolveDeviceCategory(dev.deviceName, dev.deviceId);
-            const key = cat.type;
-
-            const existing = groupMap[key];
-            const devDate = dev.createdAt ? new Date(dev.createdAt).getTime() : 0;
-
-            if (!existing || devDate > existing.timestamp) {
-              groupMap[key] = {
-                ...dev,
-                type: cat.type,
-                displayName: cat.name,
-                icon: cat.icon,
-                timestamp: devDate,
-                sessionCount: (existing?.sessionCount || 0) + 1,
-              };
-            } else {
-              groupMap[key].sessionCount = (groupMap[key].sessionCount || 1) + 1;
-            }
-          });
-
-          setDeviceList(Object.values(groupMap));
-        }
-      })
-      .finally(() => {
-        setIsLoadingDevices(false);
-      });
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    userProfileApi.getActiveDevices(controller.signal).then((devices) => {
+      if (!controller.signal.aborted) setSessions(devices);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSessionError(true);
+    });
+    return () => controller.abort();
+  }, [sessionRequest]);
+
+  const reloadSessions = () => {
+    setSessionError(false);
+    setSessions(null);
+    setSessionRequest((value) => value + 1);
+  };
 
   const resetPassForm = () => {
     setCurrentPassword('');
@@ -153,8 +93,8 @@ export function SecurityScreen({
       Alert.alert('Lỗi', 'Vui lòng nhập mật khẩu mới');
       return;
     }
-    if (newPassword.length < 6) {
-      Alert.alert('Lỗi', 'Mật khẩu mới phải có tối thiểu 6 ký tự');
+    if (newPassword.length < 8) {
+      Alert.alert('Lỗi', 'Mật khẩu mới phải có tối thiểu 8 ký tự');
       return;
     }
     if (newPassword === currentPassword) {
@@ -339,71 +279,69 @@ export function SecurityScreen({
                 </View>
               </View>
 
-              {/* 4. PHIÊN ĐĂNG NHẬP HIỆN TẠI & CÁC THIẾT BỊ KHÁC */}
               <View style={styles.sectionHeaderRow}>
                 <Text style={[styles.sectionTitle, isDark && { color: themeColors.accentGreen }]}>
-                  THIẾT BỊ ĐÃ ĐĂNG NHẬP ({Math.max(deviceList.length, 1)})
+                  PHIÊN ĐĂNG NHẬP{sessions ? ` (${sessions.devices.length} còn hiệu lực)` : ''}
                 </Text>
-                {isLoadingDevices && <ActivityIndicator size="small" color="#059669" />}
+                {loadingSessions ? (
+                  <ActivityIndicator size="small" color="#059669" />
+                ) : (
+                  <Pressable onPress={reloadSessions} accessibilityRole="button">
+                    <Text style={[styles.deviceSub, { color: themeColors.accentGreen }]}>Làm mới</Text>
+                  </Pressable>
+                )}
               </View>
 
-              <View style={[styles.menuCard, isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder }]}>
-                {/* Thiết bị hiện tại */}
-                <View style={styles.deviceRow}>
-                  <View style={[styles.deviceIconCircle, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
-                    <Text style={{ fontSize: 18 }}>{Platform.OS === 'ios' ? '📱' : '📱'}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.deviceName, isDark && { color: themeColors.textPrimary }]}>
-                      {Platform.OS === 'ios' ? 'Điện thoại Apple iPhone (iOS)' : 'Điện thoại Android'}
-                    </Text>
-                    <Text style={[styles.deviceSub, isDark && { color: themeColors.textSecondary }]}>Thiết bị này • Đang trực tuyến</Text>
-                  </View>
-                  <View style={styles.currentDeviceBadge}>
-                    <Text style={styles.currentDeviceBadgeText}>Hiện tại</Text>
-                  </View>
+              {!loadingSessions && (
+                <View style={[styles.menuCard, isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder }]}>
+                  {(sessionError || visibleSessions.length === 0) && (
+                    <View style={styles.deviceRow}>
+                      <Text style={[styles.deviceSub, isDark && { color: themeColors.textSecondary }]}>
+                        {sessionError ? 'Không tải được danh sách phiên. Vui lòng thử lại.' : 'Chưa có phiên đăng nhập còn hiệu lực.'}
+                      </Text>
+                    </View>
+                  )}
+                  {visibleSessions.map((session, index) => {
+                    const ended = 'endedAt' in session;
+                    const current = 'current' in session && session.current;
+                    const dateLabel = ended
+                      ? session.status === 'LOGGED_OUT' ? "Đã đăng xuất" : "Đã hết hạn"
+                      : 'Cập nhật phiên lúc';
+                    const date = ended ? session.endedAt : session.createdAt;
+                    const name = session.deviceName && session.deviceName !== 'Unknown Device'
+                      ? session.deviceName
+                      : current
+                        ? Platform.OS === 'ios' ? 'Finora iOS' : 'Finora Android'
+                        : 'Phiên chưa nhận diện thiết bị';
+                    return (
+                      <React.Fragment key={session.id}>
+                        {index > 0 && <View style={[styles.rowDivider, isDark && { backgroundColor: themeColors.cardBorder }]} />}
+                        <View style={styles.deviceRow}>
+                          <View style={[styles.deviceIconCircle, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
+                            <FinanceIcon name="shield" size={16} color={themeColors.accentGreen} />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.deviceName, isDark && { color: themeColors.textPrimary }]}>{name}</Text>
+                            <Text style={[styles.deviceSub, isDark && { color: themeColors.textSecondary }]}>
+                              {dateLabel} {new Date(date).toLocaleString('vi-VN')}
+                            </Text>
+                          </View>
+                          {current && (
+                            <View style={styles.currentDeviceBadge}>
+                              <Text style={styles.currentDeviceBadgeText}>Hiện tại</Text>
+                            </View>
+                          )}
+                        </View>
+                      </React.Fragment>
+                    );
+                  })}
                 </View>
+              )}
 
-                {/* Danh sách các loại thiết bị khác (đã gộp theo loại) */}
-                {deviceList.map((dev, idx) => {
-                  const currentPlatformType = Platform.OS === 'ios' ? 'IOS' : 'ANDROID';
-                  // Nếu trùng loại với thiết bị hiện tại và chỉ có 1 phiên thì không lặp lại
-                  if (dev.type === currentPlatformType && dev.sessionCount <= 1) return null;
-
-                  const createdDate = dev.createdAt ? new Date(dev.createdAt) : null;
-                  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-                  const timeFormatted = createdDate
-                    ? `${pad(createdDate.getHours())}:${pad(createdDate.getMinutes())} • ${pad(createdDate.getDate())}/${pad(createdDate.getMonth() + 1)}/${createdDate.getFullYear()}`
-                    : 'Gần đây';
-
-                  return (
-                    <React.Fragment key={dev.id || idx}>
-                      <View style={[styles.rowDivider, isDark && { backgroundColor: themeColors.cardBorder }]} />
-                      <View style={styles.deviceRow}>
-                        <View style={[styles.deviceIconCircle, { backgroundColor: isDark ? themeColors.surfaceSubtle : '#F1F5F9' }]}>
-                          <Text style={{ fontSize: 18 }}>{dev.icon || '💻'}</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.deviceName, isDark && { color: themeColors.textPrimary }]}>{dev.displayName}</Text>
-                          <Text style={[styles.deviceSub, isDark && { color: themeColors.textSecondary }]}>
-                            Truy cập lần cuối: {timeFormatted}
-                            {dev.sessionCount > 1 ? ` (${dev.sessionCount} phiên)` : ''}
-                          </Text>
-                        </View>
-                        <View style={[styles.currentDeviceBadge, { backgroundColor: '#F8FAFC' }]}>
-                          <Text style={[styles.currentDeviceBadgeText, { color: '#64748B' }]}>Đã lưu</Text>
-                        </View>
-                      </View>
-                    </React.Fragment>
-                  );
-                })}
-              </View>
-
-              {/* Thông báo cơ chế duy trì phiên */}
               <View style={[styles.sessionPolicyNotice, isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder }]}>
                 <FinanceIcon name="leaf" size={14} color="#059669" />
                 <Text style={[styles.sessionPolicyText, isDark && { color: themeColors.textSecondary }]}>
-                  Finora duy trì phiên đăng nhập tự động. Tài khoản chỉ tự động đăng xuất nếu không truy cập app trong vòng 3 ngày liên tục.
+                  Một thiết bị có thể có nhiều phiên đăng nhập. Phiên còn hiệu lực có thể tồn tại cả khi ứng dụng đã đóng.
                 </Text>
               </View>
 
@@ -438,7 +376,7 @@ export function SecurityScreen({
             /* VIEW: ĐỔI MẬT KHẨU */
             <View style={styles.formContainer}>
               <Text style={[styles.formGuideText, isDark && { color: themeColors.textSecondary }]}>
-                Mật khẩu mới cần dài ít nhất 6 ký tự, kết hợp chữ cái và số để đảm bảo độ an toàn cao nhất cho tài khoản của bạn.
+                Mật khẩu mới cần dài ít nhất 8 ký tự, kết hợp chữ cái và số để đảm bảo độ an toàn cao nhất cho tài khoản của bạn.
               </Text>
 
               {/* Mật khẩu hiện tại */}

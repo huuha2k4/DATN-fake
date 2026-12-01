@@ -38,6 +38,7 @@ export function LoginScreen({
   const { isDark, colors: themeColors } = useAppTheme();
   const [identity, setIdentity] = React.useState('');
   const [password, setPassword] = React.useState('');
+  const [otp, setOtp] = React.useState<string | null>(null);
   const [showPassword, setShowPassword] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -70,19 +71,27 @@ export function LoginScreen({
   const inputHeight = isShortScreen ? 44 : 48;
   const cardPadding = isSmallScreen ? 16 : 20;
 
-  const handleLogin = async () => {
+  const handleLogin = async (resend = false) => {
     if (!identity.trim() || !password) {
       return setError('Vui lòng nhập email/tên tài khoản và mật khẩu.');
     }
 
+    if (!resend && otp !== null && otp.length !== 6) {
+      return setError('Vui lòng nhập mã xác thực gồm 6 chữ số.');
+    }
     setError('');
     setLoading(true);
 
     try {
-      await authApi.login({
+      const result = await authApi.login({
         login: identity.trim(),
         password,
+        otp: resend ? undefined : otp ?? undefined,
       });
+      if (result.data.requires2fa) {
+        setOtp('');
+        return;
+      }
       onSuccess();
     } catch (err: any) {
       setError(err?.message || 'Lỗi kết nối máy chủ');
@@ -185,6 +194,7 @@ export function LoginScreen({
                     value={identity}
                     onChangeText={(val) => {
                       setIdentity(val);
+                      setOtp(null);
                       if (error) setError('');
                     }}
                     onFocus={() => setIdentityFocused(true)}
@@ -234,6 +244,7 @@ export function LoginScreen({
                     value={password}
                     onChangeText={(val) => {
                       setPassword(val);
+                      setOtp(null);
                       if (error) setError('');
                     }}
                     onFocus={() => setPasswordFocused(true)}
@@ -243,7 +254,7 @@ export function LoginScreen({
                     placeholderTextColor={isDark ? themeColors.textMuted : '#9ca3af'}
                     style={[styles.formInput, isDark && { color: themeColors.textPrimary }]}
                     returnKeyType="done"
-                    onSubmitEditing={handleLogin}
+                    onSubmitEditing={() => void handleLogin()}
                   />
                   <Pressable
                     onPress={() => setShowPassword(!showPassword)}
@@ -261,9 +272,26 @@ export function LoginScreen({
                 </View>
               </View>
 
+              {otp !== null && (
+                <View>
+                  <Text style={{ color: themeColors.textPrimary }}>Mã xác thực qua email</Text>
+                  <TextInput
+                    value={otp}
+                    onChangeText={(value) => setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))}
+                    style={{ minHeight: 44, color: themeColors.textPrimary }}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    accessibilityLabel="Mã xác thực qua email"
+                    maxLength={6}
+                  />
+                  <Pressable onPress={() => void handleLogin(true)} disabled={loading} accessibilityRole="button">
+                    <Text style={{ color: themeColors.accentGreen }}>Gửi lại mã</Text>
+                  </Pressable>
+                </View>
+              )}
               {/* .login-button: Nút Đăng nhập */}
               <Pressable
-                onPress={handleLogin}
+                onPress={() => void handleLogin()}
                 disabled={loading}
                 style={({ pressed }) => [
                   styles.loginButton,

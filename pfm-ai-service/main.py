@@ -1,6 +1,8 @@
 import asyncio
 import math
+import os
 import time
+from threading import BoundedSemaphore
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -805,12 +807,20 @@ class ActionChatResponse(BaseModel):
     preserveDraft: bool = False
 
 
+finai_chat_slots = BoundedSemaphore(max(1, int(os.getenv("FINAI_MAX_CONCURRENT_CHATS", "6"))))
+
+
+def finish_action_chat(task: asyncio.Task, slots: BoundedSemaphore) -> None:
+    slots.release()
+    if not task.cancelled():
+        task.exception()
+
+
 @app.post("/api/v1/agent/chat", response_model=ActionChatResponse)
 async def action_agent_chat(request: ActionChatRequest, raw_request: Request,
                             x_finai_service_secret: str = Header(default="")):
     """Trusted Spring entry point. The opaque context token is never sent to Gemini."""
     import hmac
-    import os
     expected_secret = os.getenv("FINAI_SERVICE_SECRET", "")
     if len(expected_secret) < 32 or not hmac.compare_digest(x_finai_service_secret, expected_secret):
         return JSONResponse(status_code=401, content={
@@ -818,21 +828,37 @@ async def action_agent_chat(request: ActionChatRequest, raw_request: Request,
             "message": "Internal service authentication failed",
             "requestId": raw_request.state.request_id,
         })
+    budget = float(os.getenv("FINAI_REQUEST_BUDGET_SECONDS", "60"))
+    arguments = {
+        "message": request.message,
+        "context_token": request.contextToken,
+        "temporal_context": request.temporalContext,
+        "history": [item.model_dump() for item in request.history],
+        "request_id": raw_request.state.request_id,
+        "deadline": time.monotonic() + budget,
+        "draft": request.draft,
+        "selected_option": request.selectedOption,
+        "child_wallet_account": request.childWalletAccount,
+    }
+    slots = finai_chat_slots
+    if not slots.acquire(blocking=False):
+        return JSONResponse(status_code=429, content={
+            "errorCode": "AI_RATE_LIMITED",
+            "message": "FinAI is busy. Please try again shortly.",
+            "requestId": raw_request.state.request_id,
+            "retryable": True,
+            "retryAfterSeconds": 5,
+        }, headers={"Retry-After": "5"})
+
     try:
-        budget = float(os.getenv("FINAI_REQUEST_BUDGET_SECONDS", "60"))
-        deadline = time.monotonic() + budget
-        result = await asyncio.wait_for(asyncio.to_thread(
-            run_action_chat,
-            message=request.message,
-            context_token=request.contextToken,
-            temporal_context=request.temporalContext,
-            history=[item.model_dump() for item in request.history],
-            request_id=raw_request.state.request_id,
-            deadline=deadline,
-            draft=request.draft,
-            selected_option=request.selectedOption,
-            child_wallet_account=request.childWalletAccount,
-        ), timeout=budget)
+        task = asyncio.create_task(asyncio.to_thread(run_action_chat, **arguments))
+    except BaseException:
+        slots.release()
+        raise
+    # A timed-out HTTP request does not stop its worker thread.
+    task.add_done_callback(lambda completed: finish_action_chat(completed, slots))
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=budget)
         return ActionChatResponse(**result)
     except GeminiRateLimitError as exc:
         retry_after = max(1, math.ceil(exc.retry_after_seconds or 2))

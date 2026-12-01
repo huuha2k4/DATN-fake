@@ -3,6 +3,8 @@ package com.finance.finance.modules.user.controller;
 import com.finance.finance.modules.user.dto.request.ChangePasswordRequest;
 import com.finance.finance.modules.user.dto.request.UpdateProfileRequest;
 import com.finance.finance.modules.user.dto.response.UserResponse;
+import com.finance.finance.modules.user.dto.response.UserSearchResponse;
+import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.modules.user.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,8 +33,8 @@ public class UserController {
     }
 
     @GetMapping("/search")
-    public ResponseEntity<java.util.List<UserResponse>> searchUsers(@RequestParam("q") String query) {
-        java.util.List<UserResponse> users = userService.searchUsers(query);
+    public ResponseEntity<java.util.List<UserSearchResponse>> searchUsers(@RequestParam("q") String query) {
+        java.util.List<UserSearchResponse> users = userService.searchUsers(query);
         return ResponseEntity.ok(users);
     }
     
@@ -73,6 +75,8 @@ public class UserController {
         try {
             userService.changePassword(authentication.getName(), request.getCurrentPassword(), request.getNewPassword());
             return ResponseEntity.ok().body(java.util.Map.of("message", "Đổi mật khẩu thành công!"));
+        } catch (BusinessException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(java.util.Map.of("message", e.getMessage()));
         } catch (Exception e) {

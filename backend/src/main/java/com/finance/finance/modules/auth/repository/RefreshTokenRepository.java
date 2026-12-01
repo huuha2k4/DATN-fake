@@ -17,12 +17,21 @@ import java.util.UUID;
 @Repository
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID> {
     
-    Optional<RefreshToken> findByToken(String token);
+    Optional<RefreshToken> findByTokenHash(String tokenHash);
 
-    @Query("SELECT rt.user.id FROM RefreshToken rt WHERE rt.token = :token")
-    Optional<UUID> findOwnerId(@Param("token") String token);
+    @Query("SELECT rt.user.id FROM RefreshToken rt WHERE rt.tokenHash = :tokenHash")
+    Optional<UUID> findOwnerId(@Param("tokenHash") String tokenHash);
     
-    List<RefreshToken> findByUserIdAndRevokedFalse(UUID userId);
+    @Query(value = """
+            SELECT latest.* FROM (
+                SELECT DISTINCT ON (session_id) rt.*
+                FROM core.refresh_tokens rt
+                WHERE user_id = :userId
+                ORDER BY session_id, (NOT revoked AND expires_at > :now) DESC, created_at DESC, id DESC
+            ) latest
+            ORDER BY latest.created_at DESC, latest.id DESC
+            """, nativeQuery = true)
+    List<RefreshToken> findSessionRepresentatives(@Param("userId") UUID userId, @Param("now") Instant now);
     
     boolean existsByUserIdAndSessionIdAndRevokedFalseAndExpiresAtAfter(UUID userId, UUID sessionId, Instant now);
 

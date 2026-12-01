@@ -19,7 +19,7 @@ public class WebConfig implements WebMvcConfigurer {
     public CommonsRequestLoggingFilter requestLoggingFilter() {
         CommonsRequestLoggingFilter loggingFilter = new CommonsRequestLoggingFilter();
         loggingFilter.setIncludeClientInfo(true);
-        loggingFilter.setIncludeQueryString(true);
+        loggingFilter.setIncludeQueryString(false);
         loggingFilter.setIncludePayload(false);
         loggingFilter.setIncludeHeaders(false);
         loggingFilter.setMaxPayloadLength(1000);

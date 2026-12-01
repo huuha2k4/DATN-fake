@@ -56,6 +56,7 @@ public class ReceiptMediaController {
 
         if (uid != null || expires != null || signature != null) {
             if (uid == null || expires == null || signature == null
+                    || (currentUser != null && !currentUser.getId().equals(uid))
                     || !attachmentUrlSigner.isValidReceipt(filename, uid, expires, signature)
                     || !isOwner(canonicalPath, uid)) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
@@ -79,6 +80,7 @@ public class ReceiptMediaController {
                 .contentType(mediaType)
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.PRAGMA, "no-cache")
+                .header("Referrer-Policy", "no-referrer")
                 .header("X-Content-Type-Options", "nosniff")
                 .body(resource);
     }

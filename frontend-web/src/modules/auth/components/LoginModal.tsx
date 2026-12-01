@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { authApi, type LoginRequest } from '../api/authApi';
+import { authApi, type AuthResponse, type LoginRequest } from '../api/authApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import './AuthModal.css';
 
 interface LoginModalProps {
   onClose: () => void;
-  onSuccess: (authRes?: any) => void;
+  onSuccess: (authRes?: AuthResponse) => void;
   onSwitchToRegister: () => void;
   onForgotPassword?: () => void;
 }
@@ -17,17 +17,22 @@ export function LoginModal({ onClose, onSuccess, onSwitchToRegister, onForgotPas
     login: '',
     password: '',
   });
+  const [otp, setOtp] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SyntheticEvent, resend = false) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
     try {
-      await authApi.login(formData);
+      const result = await authApi.login({ ...formData, otp: resend ? undefined : otp ?? undefined });
+      if (result.data.requires2fa) {
+        setOtp('');
+        return;
+      }
       onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tài khoản hoặc mật khẩu không chính xác');
@@ -66,7 +71,7 @@ export function LoginModal({ onClose, onSuccess, onSwitchToRegister, onForgotPas
                 id="login-identity"
                 type="text"
                 value={formData.login}
-                onChange={(e) => setFormData({ ...formData, login: e.target.value })}
+                onChange={(e) => { setOtp(null); setFormData({ ...formData, login: e.target.value }); }}
                 placeholder="VD: nguyenvan@gmail.com hoặc username"
                 required
                 autoComplete="username"
@@ -98,7 +103,7 @@ export function LoginModal({ onClose, onSuccess, onSwitchToRegister, onForgotPas
                 type={showPassword ? 'text' : 'password'}
                 className="with-toggle"
                 value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                onChange={(e) => { setOtp(null); setFormData({ ...formData, password: e.target.value }); }}
                 placeholder="Nhập mật khẩu của bạn"
                 required
                 autoComplete="current-password"
@@ -114,6 +119,16 @@ export function LoginModal({ onClose, onSuccess, onSwitchToRegister, onForgotPas
               </button>
             </div>
           </div>
+
+          {otp !== null && (
+            <div className="form-field">
+              <label htmlFor="login-otp">Mã xác thực qua email</label>
+              <input id="login-otp" className="form-input" value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required />
+              <button type="button" className="btn-text-emerald" disabled={loading} onClick={(e) => void handleSubmit(e, true)}>Gửi lại mã</button>
+            </div>
+          )}
 
           <button
             type="submit"

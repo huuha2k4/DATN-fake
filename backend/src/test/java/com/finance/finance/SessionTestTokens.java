@@ -8,6 +8,6 @@ public final class SessionTestTokens {
     private SessionTestTokens() {}
 
     public static String issue(JwtTokenProvider jwt, TokenService sessions, User user) {
-        return jwt.generateAccessToken(user, sessions.createRefreshToken(user, null, null).getSessionId());
+        return jwt.generateAccessToken(user, sessions.createRefreshToken(user, null, null).sessionId());
     }
 }

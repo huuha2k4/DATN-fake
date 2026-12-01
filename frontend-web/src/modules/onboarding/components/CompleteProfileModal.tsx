@@ -56,7 +56,7 @@ export const CompleteProfileModalWeb: React.FC<CompleteProfileModalWebProps> = (
   // Tính độ mạnh mật khẩu
   const getPasswordStrength = () => {
     if (!password) return { level: 0, text: '', color: '#CBD5E1' };
-    if (password.length < 6) return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
+    if (password.length < 8) return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
     const hasLetter = /[a-zA-Z]/.test(password);
     const hasNumber = /[0-9]/.test(password);
     const hasSpecial = /[^a-zA-Z0-9]/.test(password);
@@ -64,7 +64,7 @@ export const CompleteProfileModalWeb: React.FC<CompleteProfileModalWebProps> = (
     if (password.length >= 8 && hasLetter && hasNumber && hasSpecial) {
       return { level: 3, text: 'Mật khẩu mạnh', color: '#10B981' };
     }
-    if (password.length >= 6 && ((hasLetter && hasNumber) || (hasLetter && hasSpecial))) {
+    if (password.length >= 8 && ((hasLetter && hasNumber) || (hasLetter && hasSpecial))) {
       return { level: 2, text: 'Mật khẩu vừa', color: '#F59E0B' };
     }
     return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
@@ -129,8 +129,8 @@ export const CompleteProfileModalWeb: React.FC<CompleteProfileModalWebProps> = (
       setErrorMsg('Tên đăng nhập phải từ 4-20 ký tự (không dấu, không khoảng trắng)');
       return;
     }
-    if (password && password.length < 6) {
-      setErrorMsg('Mật khẩu phải có ít nhất 6 ký tự');
+    if (password && password.length < 8) {
+      setErrorMsg('Mật khẩu phải có ít nhất 8 ký tự');
       return;
     }
     if (password && password !== confirmPassword) {

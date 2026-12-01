@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -18,15 +19,17 @@ public class AttachmentUrlSigner {
     private final long ttlSeconds;
 
     public AttachmentUrlSigner(
-            @Value("${app.jwt.secret}") String secret,
+            @Value("${app.jwt.secret}") String jwtSecret,
+            @Value("${app.attachments.url-signing-secret:}") String signingSecret,
             @Value("${app.attachments.url-ttl-seconds:300}") long ttlSeconds) {
-        if (secret == null || secret.length() < 32) {
+        String keyMaterial = signingSecret.isBlank() ? jwtSecret : signingSecret;
+        if (keyMaterial.length() < 32) {
             throw new IllegalArgumentException("Attachment signing secret must contain at least 32 characters");
         }
         if (ttlSeconds < 30 || ttlSeconds > 3600) {
             throw new IllegalArgumentException("Attachment URL TTL must be between 30 and 3600 seconds");
         }
-        this.secret = secret.getBytes(StandardCharsets.UTF_8);
+        this.secret = hmac(keyMaterial.getBytes(StandardCharsets.UTF_8), "finora:media-url-signing:v1");
         this.ttlSeconds = ttlSeconds;
     }
 
@@ -38,7 +41,7 @@ public class AttachmentUrlSigner {
     }
 
     public boolean isValid(UUID groupId, UUID attachmentId, UUID viewerId, long expires, String signature) {
-        if (signature == null || signature.isBlank() || expires < Instant.now().getEpochSecond()) {
+        if (signature == null || signature.length() != 64 || expires <= Instant.now().getEpochSecond()) {
             return false;
         }
         byte[] expected = signGroupAttachment(groupId, attachmentId, viewerId, expires).getBytes(StandardCharsets.US_ASCII);
@@ -69,8 +72,8 @@ public class AttachmentUrlSigner {
 
     public boolean isValidReceipt(String filename, UUID ownerUserId, long expires, String signature) {
         if (filename == null || filename.isBlank() || ownerUserId == null
-                || signature == null || signature.isBlank()
-                || expires < Instant.now().getEpochSecond()) {
+                || signature == null || signature.length() != 64
+                || expires <= Instant.now().getEpochSecond()) {
             return false;
         }
         byte[] expected = signPayload("receipt:" + filename + ":" + ownerUserId + ":" + expires)
@@ -92,11 +95,15 @@ public class AttachmentUrlSigner {
     }
 
     private String signPayload(String payload) {
+        return HexFormat.of().formatHex(hmac(secret, payload));
+    }
+
+    private static byte[] hmac(byte[] key, String payload) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Cannot sign attachment URL", e);
         }
     }

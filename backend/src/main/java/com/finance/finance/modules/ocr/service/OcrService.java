@@ -150,6 +150,7 @@ public class OcrService {
                 AiReceiptResult.class
             );
         } catch (org.springframework.web.client.ResourceAccessException error) {
+            deleteTemporaryReceipt(imageUrl);
             String code = "OCR_SERVICE_UNAVAILABLE";
             for (Throwable cause = error; cause != null; cause = cause.getCause()) {
                 if (cause instanceof java.net.SocketTimeoutException) {
@@ -161,16 +162,22 @@ public class OcrService {
             com.finance.finance.modules.admin.monitoring.RequestObservation.ocrEngine(null, engineStarted);
             throw error;
         } catch (org.springframework.web.client.RestClientResponseException error) {
+            deleteTemporaryReceipt(imageUrl);
             int upstream = error.getStatusCode().value();
             String code = switch (upstream) {
                 case 400, 415, 422 -> "INVALID_IMAGE";
                 case 413 -> "FILE_TOO_LARGE";
+                case 429 -> "OCR_RATE_LIMITED";
                 case 503 -> "OCR_SERVICE_UNAVAILABLE";
                 case 504 -> "OCR_TIMEOUT";
                 default -> "OCR_PROCESSING_ERROR";
             };
             com.finance.finance.modules.admin.monitoring.RequestObservation.error(code);
             com.finance.finance.modules.admin.monitoring.RequestObservation.ocrEngine(null, engineStarted);
+            if (upstream == 429) {
+                throw new BusinessException(
+                        "Dịch vụ quét hóa đơn đang bận. Vui lòng thử lại sau.", code, HttpStatus.TOO_MANY_REQUESTS, 5);
+            }
             throw error;
         }
 
@@ -188,11 +195,7 @@ public class OcrService {
                     result.getConfidence(), result.getNeedsReview(), false);
             log.info("Receipt rejected by AI service: kind={}, reason={}", result.getKind(), result.getRejectReason());
             // Xóa ảnh đã lưu tạm (nếu có) vì không cần thiết
-            if (imageUrl != null) {
-                try {
-                    Files.deleteIfExists(Paths.get(imageUrl.replaceFirst("^/", "")));
-                } catch (Exception ignored) {}
-            }
+            deleteTemporaryReceipt(imageUrl);
             // Trả về response từ chối mà KHÔNG lưu vào database
             return OcrReceiptResponse.builder()
                     .kind(result.getKind())
@@ -541,4 +544,14 @@ public class OcrService {
             private Boolean needsReview;
         }
     }
+
+    private void deleteTemporaryReceipt(String imageUrl) {
+        if (imageUrl == null) return;
+        try {
+            Files.deleteIfExists(Paths.get(imageUrl.substring(1)));
+        } catch (IOException error) {
+            log.warn("Failed to clean up temporary OCR image", error);
+        }
+    }
+
 }
