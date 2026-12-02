@@ -25,6 +25,7 @@ import {
   type TransactionType,
 } from '../../add-transaction/api/transactionApi';
 import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
+import { groupApi } from '../../group/api/groupApi';
 import { finAiSyncEmitter } from '../../ai-assistant/api/finAiSyncEmitter';
 import { accountApi, type AccountItem, type AccountTypeCode } from '../../accounts/api/accountApi';
 import { findBankOrWalletPreset } from '../../accounts/constants/banksData';
@@ -114,6 +115,8 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   const [editToAccountId, setEditToAccountId] = useState('');
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteConfirmTx, setDeleteConfirmTx] = useState<TransactionItem | null>(null);
+  const [deleteErrorMsg, setDeleteErrorMsg] = useState<string | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [editPickerType, setEditPickerType] = useState<'NONE' | 'CATEGORY' | 'ACCOUNT' | 'TO_ACCOUNT'>('NONE');
 
@@ -263,39 +266,44 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
     }
   };
 
-  // Xác nhận và xóa giao dịch
+  // Mở hộp thoại xác nhận xóa ngay trong Modal chi tiết (tránh AppAlert bị ẩn dưới Modal trên iOS)
   const handleConfirmDeleteTx = (tx: TransactionItem) => {
-    Alert.alert(
-      'Xóa giao dịch?',
-      `Bạn có chắc chắn muốn xóa giao dịch "${tx.description || tx.category?.name || 'Giao dịch'}" (${formatVND(tx.amount)} đ)?\n\nSố dư ví liên quan sẽ được hoàn trả tự động.`,
-      [
-        { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Xóa giao dịch',
-          style: 'destructive',
-          onPress: async () => {
-            setDeleteSubmitting(true);
-            try {
-              const res = await transactionApi.deleteTransaction(tx.id, tx.version);
-              if (!res.success) {
-                Alert.alert('Không thể xóa', res.message || 'Vui lòng thử lại.');
-                return;
-              }
-              setFullReceiptUri(null);
-              setIsEditingTx(false);
-              setSelectedTxDetail(null);
-              await fetchTransactions(true);
-              reloadAccountsAndCategories();
-              Alert.alert('Đã xóa', 'Giao dịch đã được xóa và hoàn lại số dư ví.');
-            } catch (err: any) {
-              Alert.alert('Lỗi', err?.message || 'Không thể xóa giao dịch.');
-            } finally {
-              setDeleteSubmitting(false);
-            }
-          },
-        },
-      ]
-    );
+    setDeleteErrorMsg(null);
+    setDeleteConfirmTx(tx);
+  };
+
+  const handleExecuteDeleteTx = async () => {
+    const tx = deleteConfirmTx;
+    if (!tx) return;
+    setDeleteSubmitting(true);
+    setDeleteErrorMsg(null);
+    try {
+      const user = authStorage.getUser();
+      if (user?.childAccount && user?.childWalletGroupId && user?.childWalletId) {
+        await groupApi.deleteChildTransaction(
+          user.childWalletGroupId,
+          user.childWalletId,
+          tx.id
+        );
+      } else {
+        const res = await transactionApi.deleteTransaction(tx.id, tx.version);
+        if (!res.success) {
+          setDeleteErrorMsg(res.message || 'Không thể xóa giao dịch. Vui lòng thử lại.');
+          return;
+        }
+      }
+      setDeleteConfirmTx(null);
+      setFullReceiptUri(null);
+      setIsEditingTx(false);
+      setSelectedTxDetail(null);
+      await fetchTransactions(true);
+      reloadAccountsAndCategories();
+      Alert.alert('Đã xóa', 'Giao dịch đã được xóa và hoàn lại số dư ví.');
+    } catch (err: any) {
+      setDeleteErrorMsg(err?.message || 'Không thể xóa giao dịch.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
   };
 
   // Map accountId -> AccountItem để tra cứu nhanh thông tin ví
@@ -398,18 +406,39 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
 
     try {
       if (user?.childAccount && user?.childWalletGroupId && user?.childWalletId) {
-        // Tài khoản trẻ em: lấy danh sách giao dịch từ spend-requests
-        const res = await fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}/spend-requests?size=100`, {
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
+        // Tài khoản trẻ em: lấy danh sách giao dịch từ spend-requests + số dư ví hiện tại để tính trước/sau GD
+        const authHeaders = {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+        const [res, walletRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}/spend-requests?size=100`, {
+            headers: authHeaders,
+          }),
+          fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}`, {
+            headers: authHeaders,
+          }).catch(() => null),
+        ]);
 
         if (res.ok) {
           const json = await res.json();
           const rawItems: any[] = Array.isArray(json) ? json : (json?.content || json?.data || []);
-          const approved = rawItems.filter((i: any) => i.status === 'APPROVED');
+          let runningBalanceAfter: number | undefined;
+          if (walletRes && walletRes.ok) {
+            const wJson = await walletRes.json().catch(() => null);
+            const wData = wJson?.data || wJson;
+            if (wData?.balance != null) {
+              runningBalanceAfter = Number(wData.balance);
+            }
+          }
+
+          const approved = rawItems
+            .filter((i: any) => i.status === 'APPROVED')
+            .sort((a: any, b: any) => {
+              const ta = String(a.respondedAt || a.createdAt || '');
+              const tb = String(b.respondedAt || b.createdAt || '');
+              return tb.localeCompare(ta) || String(b.id || '').localeCompare(String(a.id || ''));
+            });
 
           let inc = 0;
           let exp = 0;
@@ -429,6 +458,11 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
             const amt = Math.abs(Number(item.amount || 0));
             if (income) inc += amt;
             else exp += amt;
+
+            const balanceAfter = runningBalanceAfter;
+            const balanceBefore =
+              runningBalanceAfter == null ? undefined : runningBalanceAfter + (income ? -amt : amt);
+            runningBalanceAfter = balanceBefore;
 
             const dateStr = item.createdAt ? item.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
             const timeStr = item.createdAt ? item.createdAt.slice(11, 16) : '12:00';
@@ -468,6 +502,9 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               description: displayDesc,
               transactionDate: dateStr,
               transactionTime: timeStr,
+              balanceBefore,
+              balanceAfter,
+              receiptUrl: item.imageKey || undefined,
               category: {
                 id: item.categoryId || 'child_cat',
                 name: catName,
@@ -1512,6 +1549,8 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                   </Text>
                   <Pressable
                     onPress={() => {
+                      setDeleteConfirmTx(null);
+                      setDeleteErrorMsg(null);
                       setFullReceiptUri(null);
                       setIsEditingTx(false);
                       setEditPickerType('NONE');
@@ -2449,6 +2488,108 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                     </View>
                   </View>
                 )}
+
+              {/* ── HỘP THOẠI XÁC NHẬN XÓA GIAO DỊCH NGAY TRONG MODAL ── */}
+              {deleteConfirmTx && (
+                <View style={styles.pickerModalBackdrop}>
+                  <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={() => {
+                      if (!deleteSubmitting) {
+                        setDeleteConfirmTx(null);
+                        setDeleteErrorMsg(null);
+                      }
+                    }}
+                  />
+                  <View
+                    style={[
+                      styles.pickerModalBox,
+                      { padding: 20 },
+                      isDark && {
+                        backgroundColor: themeColors.surface,
+                        borderColor: themeColors.cardBorder,
+                        borderWidth: 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 17,
+                        fontWeight: '800',
+                        color: isDark ? themeColors.textPrimary : '#0F172A',
+                        marginBottom: 8,
+                      }}
+                    >
+                      Xóa giao dịch?
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        lineHeight: 20,
+                        color: isDark ? themeColors.textSecondary : '#475569',
+                        marginBottom: 14,
+                      }}
+                    >
+                      Bạn có chắc chắn muốn xóa giao dịch "{deleteConfirmTx.description || deleteConfirmTx.category?.name || 'Giao dịch'}" ({formatVND(deleteConfirmTx.amount)} đ)?{'\n\n'}Số dư ví liên quan sẽ được hoàn trả tự động.
+                    </Text>
+                    {deleteErrorMsg ? (
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '600',
+                          color: '#E11D48',
+                          marginBottom: 12,
+                        }}
+                      >
+                        {deleteErrorMsg}
+                      </Text>
+                    ) : null}
+                    <View style={styles.detailActionRow}>
+                      <Pressable
+                        onPress={() => {
+                          setDeleteConfirmTx(null);
+                          setDeleteErrorMsg(null);
+                        }}
+                        disabled={deleteSubmitting}
+                        style={[
+                          styles.detailSecondaryBtn,
+                          isDark && {
+                            backgroundColor: themeColors.surfaceSubtle,
+                            borderColor: themeColors.cardBorder,
+                            borderWidth: 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.detailSecondaryBtnText,
+                            isDark && { color: themeColors.textSecondary },
+                          ]}
+                        >
+                          Hủy
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleExecuteDeleteTx}
+                        disabled={deleteSubmitting}
+                        style={[
+                          styles.detailDeleteBtn,
+                          { backgroundColor: '#E11D48', borderColor: '#E11D48' },
+                          deleteSubmitting && { opacity: 0.7 },
+                        ]}
+                      >
+                        {deleteSubmitting ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={[styles.detailDeleteBtnText, { color: '#FFFFFF' }]}>
+                            Xác nhận xóa
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+              )}
 
               {/* ── LỚP PHÓNG TO ẢNH HÓA ĐƠN TOÀN MÀN HÌNH NGAY TRONG MODAL ── */}
               {fullReceiptUri ? (

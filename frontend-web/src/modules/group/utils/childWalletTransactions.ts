@@ -53,6 +53,7 @@ export function childWalletTransactions(
       },
       balanceBefore,
       balanceAfter,
+      receiptUrl: entry.imageKey || undefined,
     };
     balanceAfter = balanceBefore;
     return transaction;

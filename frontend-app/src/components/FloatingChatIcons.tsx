@@ -1958,17 +1958,13 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.94 }],
     opacity: 0.9,
   },
-  chatGroupBtn: {
-    overflow: 'hidden',
-  },
+  chatGroupBtn: {},
   chatGroupFloatingImg: {
     width: '100%',
     height: '100%',
     borderRadius: 25,
   },
-  finAiBtn: {
-    overflow: 'hidden',
-  },
+  finAiBtn: {},
   finAiAvatarImg: {
     width: '100%',
     height: '100%',

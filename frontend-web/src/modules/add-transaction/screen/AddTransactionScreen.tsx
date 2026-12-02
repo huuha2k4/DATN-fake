@@ -558,17 +558,15 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
               </div>
 
               {/* OCR Scanner Button on Right */}
-              {!isChildAccount && (
-                <button
-                  type="button"
-                  onClick={onOpenInvoiceScanner}
-                  className="inline-flex h-9 items-center gap-2 rounded-xl bg-white/20 hover:bg-white/30 px-3.5 text-xs font-bold text-white backdrop-blur-md border border-white/25 active:scale-95 transition shadow-sm cursor-pointer"
-                  title="Tự động nhận diện số tiền, ngày và thông tin từ hóa đơn"
-                >
-                  <FinanceIcon name="scan" size={16} strokeWidth={2.2} />
-                  <span>Quét hóa đơn OCR</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onOpenInvoiceScanner}
+                className="inline-flex h-9 items-center gap-2 rounded-xl bg-white/20 hover:bg-white/30 px-3.5 text-xs font-bold text-white backdrop-blur-md border border-white/25 active:scale-95 transition shadow-sm cursor-pointer"
+                title="Tự động nhận diện số tiền, ngày và thông tin từ hóa đơn"
+              >
+                <FinanceIcon name="scan" size={16} strokeWidth={2.2} />
+                <span>Quét hóa đơn OCR</span>
+              </button>
             </div>
 
             {/* Large Hero Amount Input ở chính giữa */}

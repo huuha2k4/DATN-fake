@@ -1119,16 +1119,30 @@ export const groupApi = {
       description: string;
       categoryId?: string;
       notes?: string;
+      imageKey?: string;
+      receiptId?: string;
     }
   ): Promise<any> {
-    return await request<any>(`/groups/${groupId}/child-wallets/${walletId}/spend-requests`, {
+    return await request<any>(`/groups/${groupId}/child-wallets/${walletId}/transactions`, {
       method: 'POST',
       body: JSON.stringify({
         amount: data.amount,
         description: data.description,
         categoryId: data.categoryId,
         notes: data.notes,
+        imageKey: data.imageKey,
+        receiptId: data.receiptId,
       }),
+    });
+  },
+
+  async deleteChildTransaction(
+    groupId: string,
+    walletId: string,
+    transactionId: string
+  ): Promise<void> {
+    await request<void>(`/groups/${groupId}/child-wallets/${walletId}/transactions/${transactionId}`, {
+      method: 'DELETE',
     });
   },
 

@@ -29,6 +29,7 @@ export interface OcrReceiptResult {
   aiCategoryId?: string;
   aiCategoryName?: string;
   transactionId?: string;
+  isProcessed?: boolean;
   createdAt?: string;
 }
 

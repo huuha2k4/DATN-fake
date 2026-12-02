@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -155,7 +155,7 @@ function OcrHeroIllustration({ isDark: propIsDark }: { isDark?: boolean }) {
         ])
       );
       anim.start();
-    }).catch(() => {});
+    }).catch(() => { });
     return () => {
       cancelled = true;
       anim?.stop();
@@ -360,6 +360,7 @@ export function ScanInvoiceScreen({
   initialStep = 'HOME',
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { isDark, colors: themeColors } = useAppTheme();
   const [step, setStep] = useState<StepMode>(initialStep);
 
@@ -387,7 +388,7 @@ export function ScanInvoiceScreen({
   // Tự động xin quyền truy cập Camera ngay khi mở vào chế độ CAMERA
   useEffect(() => {
     if (step === 'CAMERA' && (!cameraPermission || !cameraPermission.granted)) {
-      requestCameraPermission().catch(() => {});
+      requestCameraPermission().catch(() => { });
     }
   }, [step, cameraPermission, requestCameraPermission]);
 
@@ -406,6 +407,40 @@ export function ScanInvoiceScreen({
 
   const loadInitialData = useCallback(async () => {
     try {
+      const user = authStorage.getUser();
+      const isChild = Boolean(user?.childAccount && user?.childWalletGroupId && user?.childWalletId);
+
+      if (isChild && user?.childWalletGroupId && user?.childWalletId) {
+        const [cats, kWallet, receipts] = await Promise.all([
+          transactionApi.getCategories('EXPENSE'),
+          groupApi.getChildWallet(user.childWalletGroupId, user.childWalletId).catch(() => null),
+          ocrApi.getReceipts(1, 20),
+        ]);
+        const childAcc: AccountItem = {
+          id: user.childWalletId,
+          name: kWallet?.childName ? `Ví của ${kWallet.childName}` : (user.childWalletName || `Ví của ${user.fullName || 'bé'}`),
+          accountType: 'CASH',
+          currencyCode: kWallet?.currency || 'VND',
+          balance: Number(kWallet?.balance || 0),
+        };
+        if (cats.length > 0) {
+          const seenNames = new Set<string>();
+          const uniqueCats = cats.filter((c) => {
+            const key = (c.name || '').trim().toLowerCase();
+            if (!key || seenNames.has(key)) return false;
+            seenNames.add(key);
+            return true;
+          });
+          setCategories(uniqueCats);
+          const foodCat = uniqueCats.find((c) => c.name.toLowerCase().includes('ăn uống')) || uniqueCats[0];
+          setSelectedCategoryId(foodCat.id);
+        }
+        setAccounts([childAcc]);
+        setSelectedAccountId(childAcc.id);
+        setAllReceipts(receipts);
+        return;
+      }
+
       const [cats, accs, receipts, userGroups] = await Promise.all([
         transactionApi.getCategories('EXPENSE'),
         transactionApi.getAccounts(),
@@ -548,7 +583,7 @@ export function ScanInvoiceScreen({
       setAllReceipts((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
       ocrApi.getReceipts(1, 20).then((res) => {
         if (res.length > 0) setAllReceipts(res);
-      }).catch(() => {});
+      }).catch(() => { });
     } catch (err: any) {
       Alert.alert(
         'Không thể quét hóa đơn',
@@ -666,9 +701,7 @@ export function ScanInvoiceScreen({
     }
   };
 
-  const isCurrentReceiptPaid = Boolean(
-    currentReceipt && (currentReceipt.transactionId || currentReceipt.kind === 'paid')
-  );
+  const isCurrentReceiptPaid = Boolean(currentReceipt?.transactionId || currentReceipt?.isProcessed);
 
   // Lưu giao dịch từ kết quả quét OCR
   const handleCreateTransaction = async () => {
@@ -691,8 +724,33 @@ export function ScanInvoiceScreen({
 
     setSubmitting(true);
     try {
-      const isGroupFund = targetAccountId.startsWith('group_fund:');
+      const user = authStorage.getUser();
+      const isServerReceipt =
+        currentReceipt?.id &&
+        !currentReceipt.id.startsWith('local-') &&
+        !currentReceipt.id.startsWith('sim-') &&
+        !currentReceipt.id.startsWith('demo-');
 
+      if (user?.childAccount && user?.childWalletGroupId && user?.childWalletId) {
+        const desc = [merchant.trim(), note.trim()].filter(Boolean).join(' - ') || selectedCategoryObj?.name || 'Hóa đơn OCR';
+        await groupApi.createDirectChildSpend(user.childWalletGroupId, user.childWalletId, {
+          amount: cleanAmount,
+          description: desc,
+          categoryId: selectedCategoryId || undefined,
+          imageKey: currentReceipt?.imageUrl || undefined,
+          receiptId: isServerReceipt ? currentReceipt?.id : undefined,
+        });
+        const updatedList = await ocrApi.getReceipts(1, 20);
+        if (updatedList.length > 0) setAllReceipts(updatedList);
+        Alert.alert(
+          'Thành công',
+          `Đã ghi nhận khoản chi ${cleanAmount.toLocaleString('vi-VN')} ₫ vào Ví của em!`,
+          [{ text: 'Đóng', onPress: onBack }]
+        );
+        return;
+      }
+
+      const isGroupFund = targetAccountId.startsWith('group_fund:');
       if (isGroupFund) {
         const groupId = targetAccountId.replace('group_fund:', '');
         const user = authStorage.getUser();
@@ -724,12 +782,6 @@ export function ScanInvoiceScreen({
         );
         return;
       }
-
-      const isServerReceipt =
-        currentReceipt?.id &&
-        !currentReceipt.id.startsWith('local-') &&
-        !currentReceipt.id.startsWith('sim-') &&
-        !currentReceipt.id.startsWith('demo-');
 
       if (isServerReceipt && currentReceipt) {
         await ocrApi.createTransaction({
@@ -810,10 +862,10 @@ export function ScanInvoiceScreen({
   // Lọc danh sách hóa đơn theo tab: Tất cả / Đã tạo giao dịch / Chưa tạo giao dịch
   const filteredReceipts = useMemo(() => {
     if (historyTab === 'PAID') {
-      return allReceipts.filter((r) => Boolean(r.transactionId || r.kind === 'paid'));
+      return allReceipts.filter((r) => Boolean(r.transactionId || r.isProcessed));
     }
     if (historyTab === 'DRAFT') {
-      return allReceipts.filter((r) => !r.transactionId && r.kind !== 'paid');
+      return allReceipts.filter((r) => !r.transactionId && !r.isProcessed);
     }
     return allReceipts;
   }, [allReceipts, historyTab]);
@@ -997,7 +1049,15 @@ export function ScanInvoiceScreen({
           keyboardShouldPersistTaps="handled"
         >
           {/* 1. Ảnh hóa đơn đã chụp kèm nút phóng to góc phải trên */}
-          <View style={[styles.resultReceiptImageCard, isDark && { borderColor: themeColors.cardBorder }]}>
+          <View
+            style={[
+              styles.resultReceiptImageCard,
+              isCurrentReceiptPaid && {
+                height: Math.min(320, Math.max(250, Math.round(windowHeight * 0.33))),
+              },
+              isDark && { borderColor: themeColors.cardBorder },
+            ]}
+          >
             {previewUri ? (
               <Image source={{ uri: previewUri }} style={styles.resultReceiptImg} resizeMode="cover" />
             ) : (
@@ -1234,8 +1294,24 @@ export function ScanInvoiceScreen({
             </View>
           </View>
 
-          {/* 3. Cụm nút hành động dưới cùng: ẩn hoàn toàn nếu hóa đơn đã tạo giao dịch (chỉ xem) */}
-          {!isCurrentReceiptPaid && (
+          {/* 3. Cụm nút hành động dưới cùng: nếu đã tạo giao dịch thì hiện nút chuyển đến Lịch sử giao dịch */}
+          {isCurrentReceiptPaid ? (
+            onTransactionCreated ? (
+              <Pressable
+                onPress={onTransactionCreated}
+                style={({ pressed }) => [
+                  styles.primaryGreenPillBtn,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Xem trong lịch sử giao dịch"
+              >
+                <Wallet size={19} color="#FFFFFF" strokeWidth={2.4} />
+                <Text style={styles.primaryGreenPillText}>Xem trong lịch sử giao dịch</Text>
+                <ChevronRight size={18} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
+            ) : null
+          ) : (
             <>
               <Pressable
                 onPress={handleCreateTransaction}
@@ -1314,12 +1390,12 @@ export function ScanInvoiceScreen({
                 {(categories.length > 0
                   ? categories
                   : [
-                      { id: 'c1', name: 'Ăn uống', kind: 'EXPENSE' as const, icon: 'utensils' },
-                      { id: 'c2', name: 'Mua sắm', kind: 'EXPENSE' as const, icon: 'shopping-bag' },
-                      { id: 'c3', name: 'Hóa đơn & Tiện ích', kind: 'EXPENSE' as const, icon: 'bolt' },
-                      { id: 'c4', name: 'Di chuyển', kind: 'EXPENSE' as const, icon: 'car' },
-                      { id: 'c5', name: 'Sức khỏe', kind: 'EXPENSE' as const, icon: 'pill' },
-                    ]
+                    { id: 'c1', name: 'Ăn uống', kind: 'EXPENSE' as const, icon: 'utensils' },
+                    { id: 'c2', name: 'Mua sắm', kind: 'EXPENSE' as const, icon: 'shopping-bag' },
+                    { id: 'c3', name: 'Hóa đơn & Tiện ích', kind: 'EXPENSE' as const, icon: 'bolt' },
+                    { id: 'c4', name: 'Di chuyển', kind: 'EXPENSE' as const, icon: 'car' },
+                    { id: 'c5', name: 'Sức khỏe', kind: 'EXPENSE' as const, icon: 'pill' },
+                  ]
                 ).map((cat) => {
                   const active = cat.id === selectedCategoryObj.id;
                   return (
@@ -1572,7 +1648,7 @@ export function ScanInvoiceScreen({
                 isDark && historyTab !== 'PAID' && { color: themeColors.textSecondary },
               ]}
             >
-              Đã tạo ({allReceipts.filter((r) => Boolean(r.transactionId || r.kind === 'paid')).length})
+              Đã tạo ({allReceipts.filter((r) => Boolean(r.transactionId || r.isProcessed)).length})
             </Text>
           </Pressable>
 
@@ -1591,7 +1667,7 @@ export function ScanInvoiceScreen({
                 isDark && historyTab !== 'DRAFT' && { color: themeColors.textSecondary },
               ]}
             >
-              Chưa tạo ({allReceipts.filter((r) => !r.transactionId && r.kind !== 'paid').length})
+              Chưa tạo ({allReceipts.filter((r) => !r.transactionId && !r.isProcessed).length})
             </Text>
           </Pressable>
         </View>
@@ -1603,8 +1679,8 @@ export function ScanInvoiceScreen({
                 {historyTab === 'PAID'
                   ? 'Chưa có hóa đơn nào đã tạo giao dịch'
                   : historyTab === 'DRAFT'
-                  ? 'Không có hóa đơn nào đang chờ tạo'
-                  : 'Chưa có hóa đơn nào trong lịch sử'}
+                    ? 'Không có hóa đơn nào đang chờ tạo'
+                    : 'Chưa có hóa đơn nào trong lịch sử'}
               </Text>
               <Text style={[{ fontSize: 12, color: '#94A3B8', textAlign: 'center', marginTop: 4 }, isDark && { color: themeColors.textSecondary, opacity: 0.8 }]}>
                 {historyTab === 'PAID'
@@ -1659,7 +1735,7 @@ export function ScanInvoiceScreen({
                   {/* Số tiền & Badge trạng thái */}
                   <View style={styles.recentInfoRight}>
                     <Text style={[styles.recentItemAmount, isDark && { color: '#F87171' }]}>-{formatVND(amountNum)}</Text>
-                    {item.transactionId || item.kind === 'paid' ? (
+                    {item.transactionId || item.isProcessed ? (
                       <View style={[styles.processedBadge, isDark && { backgroundColor: '#064E3B' }]}>
                         <Check size={11} color={isDark ? themeColors.accentGreen : '#15803D'} strokeWidth={3} />
                         <Text style={[styles.processedBadgeText, isDark && { color: themeColors.accentGreen }]}>Đã lưu</Text>

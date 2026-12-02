@@ -469,7 +469,7 @@ export const authApi = {
    */
   async login(data: LoginRequest): Promise<AuthResponse> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+    const timeoutId = setTimeout(() => controller.abort(), 25000); // 25s timeout
 
     try {
       const response = await fetch(`${API_BASE_URL}/auth/login`, {
@@ -498,8 +498,12 @@ export const authApi = {
       return resData;
     } catch (err: any) {
       clearTimeout(timeoutId);
-      if (err.name === 'AbortError') {
-        throw new Error('Kết nối máy chủ quá hạn (timeout). Vui lòng kiểm tra mạng backend.');
+      if (
+        controller.signal.aborted ||
+        err?.name === 'AbortError' ||
+        String(err?.message || '').toLowerCase().includes('canceled')
+      ) {
+        throw new Error('Kết nối máy chủ quá hạn (timeout). Vui lòng kiểm tra mạng hoặc thử lại.');
       }
       throw err;
     }

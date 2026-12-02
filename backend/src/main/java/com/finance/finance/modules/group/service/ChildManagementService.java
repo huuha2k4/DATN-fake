@@ -58,6 +58,9 @@ public class ChildManagementService {
     private final GroupMemberRepository groupMemberRepository;
     private final GroupRepository groupRepository;
     private final CategoryRepository categoryRepository;
+
+    @Autowired(required = false)
+    private com.finance.finance.modules.ocr.repository.ReceiptRepository receiptRepository;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
     private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
@@ -159,6 +162,17 @@ public class ChildManagementService {
         }
 
         spendRequest = spendRequestRepository.save(spendRequest);
+        if (request.getReceiptId() != null && receiptRepository != null) {
+            final ChildSpendRequest savedReq = spendRequest;
+            receiptRepository.findByIdAndUserId(request.getReceiptId(), currentUserId).ifPresent(receipt -> {
+                receipt.setIsProcessed(true);
+                receiptRepository.save(receipt);
+                if ((savedReq.getImageKey() == null || savedReq.getImageKey().isBlank()) && receipt.getImageUrl() != null) {
+                    savedReq.setImageKey(receipt.getImageUrl());
+                    spendRequestRepository.save(savedReq);
+                }
+            });
+        }
         if (systemAuditService != null) {
             systemAuditService.record(AuditEventRequest.builder()
                     .eventType(AuditEventType.CHILD_MONEY_REQUEST_CREATED)
@@ -223,7 +237,14 @@ public class ChildManagementService {
                 .description(storedDescription).notes(request.getNotes()).imageKey(request.getImageKey())
                 .status(SpendRequestStatus.APPROVED).respondedByUserId(currentUserId).respondedAt(LocalDateTime.now())
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
-        return buildSpendRequestResponse(spendRequestRepository.save(transaction));
+        ChildSpendRequest saved = spendRequestRepository.save(transaction);
+        if (request.getReceiptId() != null && receiptRepository != null) {
+            receiptRepository.findByIdAndUserId(request.getReceiptId(), currentUserId).ifPresent(receipt -> {
+                receipt.setIsProcessed(true);
+                receiptRepository.save(receipt);
+            });
+        }
+        return buildSpendRequestResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -468,6 +489,53 @@ public class ChildManagementService {
         spendRequest.setStatus(SpendRequestStatus.CANCELLED);
         spendRequest.setUpdatedAt(LocalDateTime.now());
         spendRequestRepository.save(spendRequest);
+    }
+
+    @Transactional
+    public void deleteChildTransaction(UUID groupId, UUID walletId, UUID transactionId, UUID currentUserId) {
+        ChildWallet wallet = walletRepository.findById(walletId)
+                .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
+        if (!wallet.getGroupId().equals(groupId)) {
+            throw new ResourceNotFoundException("Wallet does not belong to this group");
+        }
+        boolean isOwnerChild = currentUserId.equals(wallet.getUserId());
+        boolean isGroupMember = groupMemberRepository.existsByGroup_IdAndUser_Id(groupId, currentUserId);
+        if (!isOwnerChild && !isGroupMember) {
+            throw new ResourceNotFoundException("You do not have permission to manage this child wallet");
+        }
+
+        ChildSpendRequest spendRequest = spendRequestRepository.findById(transactionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Child transaction not found"));
+        if (!spendRequest.getWalletId().equals(walletId)) {
+            throw new ResourceNotFoundException("Transaction does not belong to this wallet");
+        }
+
+        if (spendRequest.getStatus() == SpendRequestStatus.APPROVED) {
+            String desc = spendRequest.getDescription();
+            boolean hasIncomePrefix = desc != null && (
+                    desc.startsWith("[INCOME_DEPOSIT] ")
+                    || desc.startsWith("[INCOME_GIFT] ")
+                    || desc.startsWith("[INCOME_CHORE] ")
+                    || desc.startsWith(MONEY_REQUEST_PREFIX)
+            );
+            boolean isCategoryIncome = spendRequest.getCategoryId() != null && categoryRepository.findById(spendRequest.getCategoryId())
+                    .filter(cat -> !cat.isDeleted() && cat.isIncomeCategory())
+                    .isPresent();
+            boolean isIncome = hasIncomePrefix || isCategoryIncome;
+
+            if (isIncome) {
+                if (wallet.getBalance().compareTo(spendRequest.getAmount()) < 0) {
+                    throw new IllegalStateException("Số dư ví không đủ để hoàn tác giao dịch thu nhập này");
+                }
+                wallet.setBalance(wallet.getBalance().subtract(spendRequest.getAmount()));
+            } else {
+                wallet.setBalance(wallet.getBalance().add(spendRequest.getAmount()));
+            }
+            wallet.setUpdatedAt(LocalDateTime.now());
+            walletRepository.save(wallet);
+        }
+
+        spendRequestRepository.delete(spendRequest);
     }
 
     // ============ Chores ============
@@ -859,6 +927,8 @@ public class ChildManagementService {
                 .amount(request.getAmount())
                 .categoryId(request.getCategoryId())
                 .description(request.getDescription())
+                .notes(request.getNotes())
+                .imageKey(request.getImageKey())
                 .status(request.getStatus().name())
                 .respondedByUserId(request.getRespondedByUserId())
                 .respondedByUserName(respondedByUserName)

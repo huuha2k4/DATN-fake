@@ -407,6 +407,7 @@ public class OcrService {
 
         // Link receipt to the new transaction
         receipt.setTransactionId(txResponse.getId());
+        receipt.setIsProcessed(true);
         receiptRepository.save(receipt);
 
         if (systemAuditService != null) {
@@ -478,6 +479,7 @@ public class OcrService {
                 .aiCategoryConfidence(r.getAiCategoryConfidence() != null
                         ? r.getAiCategoryConfidence().doubleValue() : null)
                 .transactionId(r.getTransactionId())
+                .isProcessed(Boolean.TRUE.equals(r.getIsProcessed()) || r.getTransactionId() != null)
                 .build();
     }
 

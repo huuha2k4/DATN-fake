@@ -29,4 +29,6 @@ public class CreateSpendRequestRequest {
     private String notes;
 
     private String imageKey;
+
+    private UUID receiptId;
 }

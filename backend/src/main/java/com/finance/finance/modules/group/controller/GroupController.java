@@ -835,6 +835,16 @@ public class GroupController {
         return ResponseEntity.noContent().build();
     }
 
+    @DeleteMapping("/{groupId}/child-wallets/{walletId}/transactions/{transactionId}")
+    public ResponseEntity<Void> deleteChildTransaction(
+            @PathVariable UUID groupId,
+            @PathVariable UUID walletId,
+            @PathVariable UUID transactionId,
+            @AuthenticationPrincipal User currentUser) {
+        childManagementService.deleteChildTransaction(groupId, walletId, transactionId, currentUser.getId());
+        return ResponseEntity.noContent().build();
+    }
+
     // ============================================================
     // 8. CHORES (6 endpoints)
     // ============================================================

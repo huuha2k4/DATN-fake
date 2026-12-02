@@ -632,7 +632,15 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
     if (!transactionToDelete) return;
     try {
       setIsDeletingTx(true);
-      await transactionApi.deleteTransaction(transactionToDelete.id, transactionToDelete.version);
+      if (isChildAccount && currentUser?.childWalletGroupId && currentUser?.childWalletId) {
+        await groupApi.deleteChildTransaction(
+          currentUser.childWalletGroupId,
+          currentUser.childWalletId,
+          transactionToDelete.id
+        );
+      } else {
+        await transactionApi.deleteTransaction(transactionToDelete.id, transactionToDelete.version);
+      }
       onNotify('Đã xóa giao dịch thành công!');
       setTransactionToDelete(null);
       loadTransactions();

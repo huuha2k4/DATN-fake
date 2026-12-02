@@ -474,6 +474,7 @@ export interface CreateChildSpendRequestPayload {
   description: string;
   notes?: string;
   imageKey?: string;
+  receiptId?: string;
 }
 
 export interface ChildChoreItem {
@@ -1050,6 +1051,10 @@ export const groupApi = {
   async createChildTransaction(groupId: string, walletId: string, payload: CreateChildSpendRequestPayload): Promise<SpendRequestItem> {
     const res = await api.post(`/groups/${groupId}/child-wallets/${walletId}/transactions`, payload);
     return res.data?.data || res.data;
+  },
+
+  async deleteChildTransaction(groupId: string, walletId: string, transactionId: string): Promise<void> {
+    await api.delete(`/groups/${groupId}/child-wallets/${walletId}/transactions/${transactionId}`);
   },
 
   async approveSpendRequest(groupId: string, walletId: string, requestId: string, payload: { source?: string; sourceAccountId?: string; notes?: string } | string, legacyNotes?: string): Promise<SpendRequestItem> {

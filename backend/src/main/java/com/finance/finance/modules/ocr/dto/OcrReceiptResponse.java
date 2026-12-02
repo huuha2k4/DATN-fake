@@ -30,4 +30,5 @@ public class OcrReceiptResponse {
     private String aiCategoryName;
     private Double aiCategoryConfidence;
     private UUID transactionId;
+    private Boolean isProcessed;
 }
