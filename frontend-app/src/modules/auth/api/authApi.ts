@@ -311,7 +311,7 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
   const epoch = sessionEpoch;
   const token = authStorage.getToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };

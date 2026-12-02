@@ -78,6 +78,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
   const [recurring, setRecurring] = useState<boolean>(false)
   const [fileName, setFileName] = useState<string>('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [pendingReceipt, setPendingReceipt] = useState<{ transactionId: string; file: File } | null>(null)
   const [error, setError] = useState<string>('')
 
   const fileRef = useRef<HTMLInputElement>(null)
@@ -264,6 +265,21 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
   }
 
   const handleSaveTransaction = async (continueAdding = false) => {
+    if (submitting) return
+    if (pendingReceipt) {
+      setSubmitting(true)
+      setError('')
+      try {
+        await transactionApi.uploadAttachment(pendingReceipt.transactionId, pendingReceipt.file)
+        onNotify('Đã tải ảnh đính kèm cho giao dịch.')
+        onCancel()
+      } catch (uploadError) {
+        setError(uploadError instanceof Error ? uploadError.message : 'Không tải được ảnh đính kèm.')
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
     if (numericAmount <= 0) {
       setError('Vui lòng nhập số tiền lớn hơn 0.')
       return
@@ -352,8 +368,11 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
         if (fileToUpload && createdTx?.id) {
           try {
             await transactionApi.uploadAttachment(createdTx.id, fileToUpload);
-          } catch (uploadErr) {
-            console.error('Failed to upload attachment:', uploadErr);
+          } catch (uploadError) {
+            setPendingReceipt({ transactionId: createdTx.id, file: fileToUpload })
+            const message = uploadError instanceof Error ? uploadError.message : 'Không tải được ảnh đính kèm.'
+            setError(`Đã lưu giao dịch. ${message}`)
+            return
           }
         }
       }
@@ -1015,6 +1034,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                       <span className="max-w-[170px] truncate" title={fileName}>{fileName}</span>
                       <button
                         type="button"
+                        disabled={pendingReceipt !== null || submitting}
                         onClick={() => {
                           setSelectedFile(null);
                           setFileName('');
@@ -1055,11 +1075,11 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                 onClick={onCancel}
                 className="h-10 rounded-xl bg-gray-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 px-6 text-xs font-bold text-gray-700 hover:bg-gray-200 transition"
               >
-                Hủy
+                {pendingReceipt ? 'Đóng' : 'Hủy'}
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || pendingReceipt !== null}
                 onClick={() => handleSaveTransaction(true)}
                 className="h-10 rounded-xl bg-[#E6F4EA] dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60 dark:border dark:border-emerald-800/50 px-6 text-xs font-bold text-[#007F53] hover:bg-[#D1FAE5] transition"
               >
@@ -1071,7 +1091,9 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#007F53] hover:bg-[#009663] px-8 text-xs font-bold text-white shadow-md transition disabled:opacity-50"
               >
                 <FinanceIcon name="plus" size={15} />
-                <span>{submitting ? 'Đang lưu vào ví...' : 'Lưu giao dịch ngay'}</span>
+                <span>{pendingReceipt
+                  ? (submitting ? 'Đang tải ảnh...' : 'Thử tải lại ảnh')
+                  : (submitting ? 'Đang lưu vào ví...' : 'Lưu giao dịch ngay')}</span>
               </button>
             </div>
           </form>

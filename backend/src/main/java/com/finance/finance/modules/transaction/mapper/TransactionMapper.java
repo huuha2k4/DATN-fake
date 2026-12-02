@@ -1,18 +1,37 @@
 package com.finance.finance.modules.transaction.mapper;
 
 import com.finance.finance.common.upload.AttachmentUrlSigner;
+import com.finance.finance.common.upload.MediaThumbnails;
+import com.finance.finance.modules.ocr.repository.ReceiptRepository;
 import com.finance.finance.modules.transaction.dto.response.TransactionResponse;
+import com.finance.finance.modules.transaction.dto.response.TransactionResponse.ReceiptImageStatus;
 import com.finance.finance.modules.transaction.entity.Transaction;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalTime;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 
 @Component
 public class TransactionMapper {
 
+    private static final String RECEIPT_PREFIX = "/uploads/receipts/";
+
     @Autowired(required = false)
     private AttachmentUrlSigner attachmentUrlSigner;
+
+    @Autowired
+    private ReceiptRepository receiptRepository;
+
+    @Autowired(required = false)
+    private MediaThumbnails mediaThumbnails;
+
+    private boolean previewAvailable(Path source) {
+        return mediaThumbnails == null ? MediaThumbnails.existing(source).isPresent()
+                : mediaThumbnails.previewAvailable(source);
+    }
     
     public TransactionResponse toResponse(Transaction transaction) {
         return toResponse(transaction, null, null, null, null, null, null);
@@ -33,6 +52,7 @@ public class TransactionMapper {
         
         LocalTime transactionTime = transaction.getOccurredAt() != null ? 
                 LocalTime.from(transaction.getOccurredAt().atZone(java.time.ZoneId.systemDefault())) : null;
+        ReceiptImageStatus imageStatus = receiptImageStatus(transaction);
         
         return TransactionResponse.builder()
                 .id(transaction.getId())
@@ -62,9 +82,13 @@ public class TransactionMapper {
                 .balanceBefore(balanceBefore != null ? balanceBefore : transaction.getBalanceBefore())
                 .balanceAfter(balanceAfter != null ? balanceAfter : transaction.getBalanceAfter())
                 .receiptId(transaction.getReceiptId())
-                .receiptUrl(attachmentUrlSigner != null
-                        ? attachmentUrlSigner.createReceiptUrl(transaction.getReceiptUrl(), transaction.getUserId())
-                        : transaction.getReceiptUrl())
+                .receiptUrl(imageStatus == ReceiptImageStatus.AVAILABLE
+                        ? attachmentUrlSigner.createReceiptUrl(transaction.getReceiptUrl(), transaction.getUserId()) : null)
+                .receiptThumbnailUrl(imageStatus == ReceiptImageStatus.AVAILABLE
+                        && previewAvailable(MediaThumbnails.receiptSource(transaction.getReceiptUrl()))
+                        ? attachmentUrlSigner.createReceiptUrl(transaction.getReceiptUrl(), transaction.getUserId(), true)
+                        : null)
+                .receiptImageStatus(imageStatus)
                 .hasAttachments(transaction.getReceiptUrl() != null || transaction.getReceiptId() != null)
                 .isRecurring(false) // TODO: Link to recurring_transactions table if needed
                 .recurringTemplateId(null)
@@ -74,6 +98,25 @@ public class TransactionMapper {
                 .updatedAt(transaction.getUpdatedAt())
                 .version(transaction.getVersion())
                 .build();
+    }
+
+    private ReceiptImageStatus receiptImageStatus(Transaction transaction) {
+        String path = transaction.getReceiptUrl();
+        if (path == null || path.isBlank()) {
+            return ReceiptImageStatus.NONE;
+        }
+        if (!path.startsWith(RECEIPT_PREFIX)) {
+            return ReceiptImageStatus.UNVERIFIED;
+        }
+        String filename = path.substring(RECEIPT_PREFIX.length());
+        if (filename.isBlank() || filename.contains("/") || filename.contains("\\") || filename.contains("..")
+                || filename.indexOf('?') >= 0
+                || !(path.equals(transaction.getUploadedReceiptPath())
+                    || receiptRepository.existsByImageUrlAndUserId(path, transaction.getUserId()))) {
+            return ReceiptImageStatus.UNVERIFIED;
+        }
+        return Files.isRegularFile(Path.of("uploads", "receipts", filename), LinkOption.NOFOLLOW_LINKS)
+                ? ReceiptImageStatus.AVAILABLE : ReceiptImageStatus.MISSING;
     }
     
     private String formatAmount(java.math.BigDecimal amount, String currencyCode) {

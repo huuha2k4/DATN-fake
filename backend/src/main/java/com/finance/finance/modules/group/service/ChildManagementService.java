@@ -61,6 +61,8 @@ public class ChildManagementService {
 
     @Autowired(required = false)
     private com.finance.finance.modules.ocr.repository.ReceiptRepository receiptRepository;
+    @Autowired(required = false)
+    private ChildSpendReceiptAccess childSpendReceiptAccess;
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
     private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
@@ -120,7 +122,7 @@ public class ChildManagementService {
             log.warn("Failed to send child money request notification: {}", e.getMessage());
         }
 
-        return buildSpendRequestResponse(moneyRequest);
+        return buildSpendRequestResponse(moneyRequest, currentUserId);
     }
 
     @Transactional
@@ -133,6 +135,9 @@ public class ChildManagementService {
             throw new ResourceNotFoundException("Wallet does not belong to this group");
         }
 
+        validateMember(groupId, currentUserId);
+        var receipt = resolveSpendReceipt(request, currentUserId);
+
         // Check if approval is required
         boolean requiresApproval = wallet.getRequireApprovalAbove() != null &&
                 request.getAmount().compareTo(wallet.getRequireApprovalAbove()) > 0;
@@ -142,6 +147,9 @@ public class ChildManagementService {
                 .amount(request.getAmount())
                 .categoryId(request.getCategoryId())
                 .description(request.getDescription())
+                .notes(request.getNotes())
+                .imageKey(receipt == null ? null : receipt.getImageUrl())
+                .receiptId(receipt == null ? null : receipt.getId())
                 .status(requiresApproval ? SpendRequestStatus.PENDING : SpendRequestStatus.APPROVED)
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
@@ -162,17 +170,7 @@ public class ChildManagementService {
         }
 
         spendRequest = spendRequestRepository.save(spendRequest);
-        if (request.getReceiptId() != null && receiptRepository != null) {
-            final ChildSpendRequest savedReq = spendRequest;
-            receiptRepository.findByIdAndUserId(request.getReceiptId(), currentUserId).ifPresent(receipt -> {
-                receipt.setIsProcessed(true);
-                receiptRepository.save(receipt);
-                if ((savedReq.getImageKey() == null || savedReq.getImageKey().isBlank()) && receipt.getImageUrl() != null) {
-                    savedReq.setImageKey(receipt.getImageUrl());
-                    spendRequestRepository.save(savedReq);
-                }
-            });
-        }
+        markSpendReceiptProcessed(receipt);
         if (systemAuditService != null) {
             systemAuditService.record(AuditEventRequest.builder()
                     .eventType(AuditEventType.CHILD_MONEY_REQUEST_CREATED)
@@ -185,7 +183,7 @@ public class ChildManagementService {
                     .newValues(java.util.Map.of("amount", spendRequest.getAmount(), "status", spendRequest.getStatus().name()))
                     .build());
         }
-        return buildSpendRequestResponse(spendRequest);
+        return buildSpendRequestResponse(spendRequest, currentUserId);
     }
 
     /** A transaction entered by the child: deduct or deposit immediately into the child's own wallet. */
@@ -201,6 +199,7 @@ public class ChildManagementService {
         if (!isOwnerChild && !isGroupParent) {
             throw new ResourceNotFoundException("You do not have permission to manage this child wallet");
         }
+        var receipt = resolveSpendReceipt(request, currentUserId);
 
         boolean hasIncomePrefix = request.getDescription() != null && (
                 request.getDescription().startsWith("[INCOME_DEPOSIT] ")
@@ -234,17 +233,14 @@ public class ChildManagementService {
         walletRepository.save(wallet);
         ChildSpendRequest transaction = ChildSpendRequest.builder()
                 .walletId(walletId).amount(request.getAmount()).categoryId(request.getCategoryId())
-                .description(storedDescription).notes(request.getNotes()).imageKey(request.getImageKey())
+                .description(storedDescription).notes(request.getNotes())
+                .imageKey(receipt == null ? null : receipt.getImageUrl())
+                .receiptId(receipt == null ? null : receipt.getId())
                 .status(SpendRequestStatus.APPROVED).respondedByUserId(currentUserId).respondedAt(LocalDateTime.now())
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
         ChildSpendRequest saved = spendRequestRepository.save(transaction);
-        if (request.getReceiptId() != null && receiptRepository != null) {
-            receiptRepository.findByIdAndUserId(request.getReceiptId(), currentUserId).ifPresent(receipt -> {
-                receipt.setIsProcessed(true);
-                receiptRepository.save(receipt);
-            });
-        }
-        return buildSpendRequestResponse(saved);
+        markSpendReceiptProcessed(receipt);
+        return buildSpendRequestResponse(saved, currentUserId);
     }
 
     @Transactional(readOnly = true)
@@ -268,7 +264,7 @@ public class ChildManagementService {
             requests = spendRequestRepository.findByWalletIdOrderByCreatedAtDesc(walletId, pageable);
         }
 
-        return requests.map(this::buildSpendRequestResponse);
+        return requests.map(request -> buildSpendRequestResponse(request, currentUserId));
     }
 
     @Transactional
@@ -396,7 +392,7 @@ public class ChildManagementService {
             }
         }
 
-        return buildSpendRequestResponse(spendRequest);
+        return buildSpendRequestResponse(spendRequest, currentUserId);
     }
 
     @Transactional
@@ -457,7 +453,7 @@ public class ChildManagementService {
             }
         }
 
-        return buildSpendRequestResponse(spendRequest);
+        return buildSpendRequestResponse(spendRequest, currentUserId);
     }
 
     private void validateWalletBelongsToGroup(ChildWallet wallet, UUID groupId) {
@@ -891,7 +887,21 @@ public class ChildManagementService {
         }
     }
 
-    private SpendRequestResponse buildSpendRequestResponse(ChildSpendRequest request) {
+    private com.finance.finance.modules.ocr.entity.Receipt resolveSpendReceipt(CreateSpendRequestRequest request, UUID userId) {
+        if (request.getReceiptId() == null && (request.getImageKey() == null || request.getImageKey().isBlank())) {
+            return null;
+        }
+        return childSpendReceiptAccess.resolveForLink(request.getReceiptId(), request.getImageKey(), userId);
+    }
+
+    private void markSpendReceiptProcessed(com.finance.finance.modules.ocr.entity.Receipt receipt) {
+        if (receipt != null) {
+            receipt.setIsProcessed(true);
+            receiptRepository.save(receipt);
+        }
+    }
+
+    private SpendRequestResponse buildSpendRequestResponse(ChildSpendRequest request, UUID viewerId) {
         final boolean isIncomeKind = request.getDescription() != null && (
                 request.getDescription().startsWith(MONEY_REQUEST_PREFIX)
                 || request.getDescription().startsWith("[INCOME_DEPOSIT] ")
@@ -921,6 +931,8 @@ public class ChildManagementService {
                     .orElse("Bố/Mẹ");
         }
 
+        String signedImageKey = request.getImageKey() == null ? null : childSpendReceiptAccess.imageUrl(request, viewerId);
+
         return SpendRequestResponse.builder()
                 .id(request.getId())
                 .walletId(request.getWalletId())
@@ -928,7 +940,8 @@ public class ChildManagementService {
                 .categoryId(request.getCategoryId())
                 .description(request.getDescription())
                 .notes(request.getNotes())
-                .imageKey(request.getImageKey())
+                .imageKey(signedImageKey)
+                .thumbnailKey(signedImageKey == null ? null : childSpendReceiptAccess.imageUrl(request, viewerId, true))
                 .status(request.getStatus().name())
                 .respondedByUserId(request.getRespondedByUserId())
                 .respondedByUserName(respondedByUserName)

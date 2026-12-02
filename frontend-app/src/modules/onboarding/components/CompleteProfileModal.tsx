@@ -95,23 +95,23 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const localUri = result.assets[0].uri;
+        const asset = result.assets[0];
+        const localUri = asset.uri;
         setAvatarUri(localUri);
         // Upload avatar
         setLoading(true);
         try {
-          const uploaded = await userProfileApi.uploadAvatar({
+          await userProfileApi.uploadAvatar({
             uri: localUri,
-            name: `avatar_${Date.now()}.jpg`,
-            type: 'image/jpeg',
+            name: asset.fileName || `avatar_${Date.now()}.jpg`,
+            type: asset.mimeType || 'image/jpeg',
+            width: asset.width,
+            height: asset.height,
           });
-          if (uploaded.avatarUrl) {
-            setAvatarUri(uploaded.avatarUrl);
-          }
         } catch (e: any) {
           Alert.alert('Lỗi', e?.message || 'Không thể tải ảnh đại diện lên');
         } finally {

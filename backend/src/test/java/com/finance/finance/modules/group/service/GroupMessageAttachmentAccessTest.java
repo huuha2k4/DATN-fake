@@ -23,6 +23,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.never;
@@ -95,6 +97,17 @@ class GroupMessageAttachmentAccessTest {
     }
 
     @Test
+    void thumbnailAlsoChecksCurrentMembershipBeforeLoadingAttachment() {
+        UUID group = UUID.randomUUID();
+        UUID attachment = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        when(attachmentUrlSigner.isValid(group, attachment, viewer, 999L, "valid", true)).thenReturn(true);
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.getAttachmentResource(group, attachment, viewer, null, 999L, "valid", true));
+        verify(attachmentRepository, never()).findById(attachment);
+    }
+
+    @Test
     void rejectsValidSignatureWhenAttachmentMessageBelongsToAnotherGroup() {
         UUID requestedGroupId = UUID.randomUUID();
         UUID actualGroupId = UUID.randomUUID();
@@ -112,5 +125,30 @@ class GroupMessageAttachmentAccessTest {
 
         assertThrows(ResourceNotFoundException.class,
                 () -> service.getAttachmentResource(requestedGroupId, attachmentId, viewer, null, 999L, "valid"));
+    }
+
+    @Test
+    void recallRevokesExistingSignedUrlsEvenIfAnAttachmentRowSurvives() throws Exception {
+        UUID group = UUID.randomUUID();
+        UUID attachment = UUID.randomUUID();
+        UUID message = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        Path root = Files.createDirectories(Path.of("uploads", "group-messages"));
+        Path source = Files.createTempFile(root, "recall-fixture-", ".jpg");
+        try {
+            when(groupMemberRepository.existsByGroup_IdAndUser_Id(group, viewer)).thenReturn(true);
+            when(groupRepository.findByIdAndNotDeleted(group)).thenReturn(Optional.of(
+                    com.finance.finance.modules.group.entity.Group.builder().id(group).build()));
+            when(attachmentUrlSigner.isValid(group, attachment, viewer, 999L, "valid")).thenReturn(true);
+            when(attachmentRepository.findById(attachment)).thenReturn(Optional.of(GroupMessageAttachment.builder()
+                    .id(attachment).messageId(message).fileKey(source.getFileName().toString()).build()));
+            when(messageRepository.findByIdAndNotDeleted(message)).thenReturn(Optional.of(
+                    GroupMessage.builder().id(message).groupId(group).isRecalled(true).build()));
+
+            assertThrows(ResourceNotFoundException.class,
+                    () -> service.getAttachmentResource(group, attachment, viewer, null, 999L, "valid"));
+        } finally {
+            Files.deleteIfExists(source);
+        }
     }
 }

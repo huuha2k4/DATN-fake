@@ -536,7 +536,7 @@ public class GroupController {
             return ResponseEntity.status(HttpStatus.CREATED).body(summary);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
+        } catch (java.io.IOException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
@@ -549,10 +549,11 @@ public class GroupController {
             @RequestParam long expires,
             @RequestParam String signature,
             @RequestParam(name = "viewer", required = false) UUID viewer,
+            @RequestParam(defaultValue = "false") boolean thumbnail,
             @AuthenticationPrincipal User currentUser) {
         GroupMessageService.AttachmentDownload download =
                 messageService.getAttachmentResource(groupId, attachmentId, viewer,
-                        currentUser == null ? null : currentUser.getId(), expires, signature);
+                        currentUser == null ? null : currentUser.getId(), expires, signature, thumbnail);
         String downloadName = download.fileName() == null ? "finora_attachment" : download.fileName();
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(download.contentType()))

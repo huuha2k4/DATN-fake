@@ -28,6 +28,7 @@ import {
 import { CHORE_ICONS, resolveChoreIconSource } from '../../../child-wallet/components/choreIcons';
 import { ocrApi } from '../../../scan-invoice/api';
 import { useAppTheme } from '../../../../context/ThemeContext';
+import { PrivateMediaImage } from '../../../core/components/PrivateMediaImage';
 import { useAppDialog } from '../../../../context/DialogContext';
 import { Alert } from 'react-native';
 
@@ -369,7 +370,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -383,6 +384,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
           uri: asset.uri,
           name: fileName,
           type: mimeType,
+          width: asset.width,
+          height: asset.height,
         });
 
         if (avatarUrl) {
@@ -776,6 +779,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                       const isApproved = req.status === 'APPROVED';
                       const isRejected = req.status === 'REJECTED';
                       const cleanDesc = req.description?.replace(/^\[MONEY_REQUEST\]\s*/, '') || 'Xin tiền chi tiêu';
+                      const thumbnail = ocrApi.formatReceiptImageUrl(req.thumbnailKey);
                       const reqIcon = resolveCategoryIconName(req.categoryIcon || req.category?.icon, 'EXPENSE', `${req.categoryName || req.category?.name || ''} ${cleanDesc}`);
 
                       return (
@@ -830,6 +834,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                                   </View>
                                 </View>
                                 <Text style={[styles.cleanDescText, isDark && { color: themeColors.textPrimary }]}>{cleanDesc}</Text>
+                                {thumbnail && <PrivateMediaImage uri={thumbnail}
+                                  style={{ width: 44, height: 44, borderRadius: 6 }} contentFit="cover" />}
                                 {req.rejectionReason && (
                                   <Text style={[styles.rejectReasonText, isDark && { color: '#F87171' }]}>
                                     Lý do từ chối: {req.rejectionReason}
@@ -2394,10 +2400,10 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                         <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? themeColors.textSecondary : '#475569', paddingHorizontal: 12, paddingVertical: 8 }}>
                           Ảnh hóa đơn đính kèm
                         </Text>
-                        <Image
-                          source={{ uri: receiptUri }}
+                        <PrivateMediaImage
+                          uri={receiptUri}
                           style={{ width: '100%', height: 180 }}
-                          resizeMode="cover"
+                          contentFit="cover"
                         />
                       </View>
                     )}

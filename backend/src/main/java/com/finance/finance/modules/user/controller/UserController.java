@@ -54,10 +54,9 @@ public class UserController {
             UserResponse updatedUser = userService.uploadAvatarByIdentifier(authentication.getName(), file);
             return ResponseEntity.ok(updatedUser);
         } catch (IllegalArgumentException e) {
-            log.warn("Invalid avatar upload request for user {}: {}", authentication.getName(), e.getMessage());
             return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
-            log.error("Failed to upload avatar for user {}: ", authentication.getName(), e);
+        } catch (java.io.IOException e) {
+            log.warn("Avatar upload I/O failure ({})", e.getClass().getSimpleName());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }

@@ -1,8 +1,11 @@
 import { compareMessages } from '../../core/realtime/history';
+import { MediaUploadBusyError } from '../../core/utils/mediaUploadRetry';
 import { useGroupRevocation, useTypingReporter } from '../../core/realtime/hooks';
 import { realtime } from '../../core/realtime/client';
 import { useLayoutEffect } from 'react';
 import { useChatHistory } from '../api/useChatHistory';
+import { getUsableChatAttachmentUrl } from '../api/chatAttachmentUrls';
+import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { refreshResource, usePolledResource } from '../../core/utils/restPolling';
 import type { ChatSummary } from '../api/groupApi';
 import { useEffect, useState, useRef, useMemo } from 'react';
@@ -189,6 +192,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   // File / Image Attachment State
   const [selectedAttachment, setSelectedAttachment] = useState<File | null>(null);
   const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null);
+  const sentImagePreviews = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (attachmentPreviewUrl) return () => URL.revokeObjectURL(attachmentPreviewUrl);
+  }, [attachmentPreviewUrl]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -691,10 +698,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
 
   const handleClearAttachment = () => {
     setSelectedAttachment(null);
-    if (attachmentPreviewUrl) {
-      URL.revokeObjectURL(attachmentPreviewUrl);
-      setAttachmentPreviewUrl(null);
-    }
+    setAttachmentPreviewUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
@@ -732,6 +736,19 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
       const sent = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      const sentAttachmentId = sent.attachments?.[0]?.id;
+      if (file?.type.startsWith('image/') && sentAttachmentId && mediaRoomRef.current === group) {
+        const previews = sentImagePreviews.current;
+        const oldest = previews.keys().next().value;
+        if (previews.size >= 8 && oldest) {
+          const oldUrl = previews.get(oldest);
+          if (oldUrl) URL.revokeObjectURL(oldUrl);
+          previews.delete(oldest);
+        }
+        const previous = previews.get(sentAttachmentId);
+        if (previous) URL.revokeObjectURL(previous);
+        previews.set(sentAttachmentId, URL.createObjectURL(file));
+      }
       draftSendRef.current = null;
       setNewMessageText((current) => current.trim() === text ? '' : current);
       if (attachmentDraftRef.current === file) handleClearAttachment();
@@ -739,8 +756,9 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       setTimeout(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 50);
-    } catch {
-      onNotify('Không thể gửi tin nhắn hoặc tệp đính kèm');
+    } catch (error) {
+      onNotify(error instanceof MediaUploadBusyError
+        ? error.message : 'Không thể gửi tin nhắn hoặc tệp đính kèm');
     } finally {
       setIsSendingMessage(false);
       setIsUploadingAttachment(false);
@@ -801,6 +819,16 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   }, [searchParams, childWallets, selectedGroup?.groupType]);
 
   const roomId = activeTab === 'CHAT' ? selectedGroup?.id : undefined;
+  const mediaRoomRef = useRef(roomId);
+  mediaRoomRef.current = roomId;
+  const mediaEpoch = getWebSessionEpoch();
+  useLayoutEffect(() => {
+    const previews = sentImagePreviews.current;
+    return () => {
+      previews.forEach(url => URL.revokeObjectURL(url));
+      previews.clear();
+    };
+  }, [roomId, mediaEpoch]);
   useTypingReporter(roomId, newMessageText, groupApi.reportTyping);
   useGroupRevocation((group) => {
     setGroups(rows => rows.filter(item => item.id !== group));
@@ -1539,8 +1567,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       } else {
         onNotify('Không thể tải ảnh đại diện lên máy chủ');
       }
-    } catch {
-      onNotify('Lỗi khi tải ảnh đại diện lên');
+    } catch (error) {
+      onNotify(error instanceof MediaUploadBusyError ? error.message : 'Lỗi khi tải ảnh đại diện lên');
     } finally {
       if (isEdit) {
         setIsUploadingEditAvatar(false);
@@ -3352,17 +3380,28 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                                       if (isImg) {
                                                         return (
                                                           <div
-                                                            key={attIdx}
+                                                            key={att.id || attIdx}
                                                             className={`block overflow-hidden ${roundedClasses} border border-black/10 max-w-[260px] shadow-xs cursor-pointer hover:opacity-95 transition`}
-                                                            onClick={(e) => {
+                                                            onClick={async (e) => {
                                                               e.stopPropagation();
-                                                              setLightboxImageUrl(fileUrl);
+                                                              const key = await getUsableChatAttachmentUrl(msg.groupId, msg.id, att);
+                                                              if (key && mediaRoomRef.current === msg.groupId) {
+                                                                setLightboxImageUrl(userApi.getAvatarUrl(key));
+                                                              }
                                                             }}
                                                             title="Bấm để phóng to ảnh"
                                                           >
-                                                            <img
-                                                              src={fileUrl}
+                                                            <LazyMediaImage
+                                                              src={(att.id && sentImagePreviews.current.get(att.id))
+                                                                || (att.thumbnailKey ? userApi.getAvatarUrl(att.thumbnailKey) : fileUrl)}
+                                                              fallbackSrc={fileUrl || undefined}
                                                               alt={att.fileName || 'Attached Image'}
+                                                              width={att.width}
+                                                              height={att.height}
+                                                              placeholderStyle={{
+                                                                width: Math.min(att.width || 260, 260),
+                                                                aspectRatio: att.width && att.height ? att.width / att.height : 4 / 3,
+                                                              }}
                                                               className="w-full max-h-64 object-cover"
                                                             />
                                                           </div>
@@ -3536,50 +3575,15 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                             </span>
                                           </button>
                                         )}
+                                      </div>
+                                    </div>
 
-                                        {/* Timestamp & Clicked details: Shown ONLY when this message is clicked */}
-                                        {selectedMessageTimeId === msg.id && (
-                                          <div className={`flex items-center gap-1.5 mt-1 px-1 animate-fadeIn ${isMe ? 'self-end' : 'self-start'}`}>
-                                            <span className="text-[9px] text-[#8fa397] dark:text-slate-500">
-                                              {timeStr}
-                                            </span>
-                                            {/* If clicked on an older message where seenByMembers is empty, show who read this message */}
-                                            {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
-                                              <div className="flex items-center -space-x-1 ml-1" title="Những người đã xem tin nhắn này">
-                                                {allReadersOfMessage.map((sm) => {
-                                                  const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
-                                                  const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
-                                                  const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
-                                                  return (
-                                                    <div
-                                                      key={sm.userId}
-                                                      className="size-3.5 rounded-full border border-white dark:border-slate-900 overflow-hidden bg-emerald-100 dark:bg-slate-700 text-[#007F53] dark:text-emerald-300 text-[7px] font-bold flex items-center justify-center shadow-xs"
-                                                      title={`${smName} đã xem`}
-                                                    >
-                                                      {smAvatar ? (
-                                                        <img
-                                                          src={smAvatar}
-                                                          alt={smName}
-                                                          className="size-full object-cover"
-                                                          onError={(e) => {
-                                                            (e.target as HTMLElement).style.display = 'none';
-                                                          }}
-                                                        />
-                                                      ) : (
-                                                        smName.charAt(0).toUpperCase()
-                                                      )}
-                                                    </div>
-                                                  );
-                                                })}
-                                              </div>
-                                            )}
-                                          </div>
-                                        )}
-
-                                        {/* Default Seen status / Read receipts (Shown automatically on the LATEST read message) */}
-                                        {seenByMembers.length > 0 && (
-                                          <div className={`flex items-center -space-x-1.5 mt-0.5 ${isMe ? 'self-end' : 'self-start'} px-0.5`}>
-                                            {seenByMembers.map((sm) => {
+                                    {/* Timestamp & Clicked details: Avatar đã xem trước giờ, tách khỏi hàng [avatar + bubble] */}
+                                    {selectedMessageTimeId === msg.id && (
+                                      <div className={`flex items-center gap-1.5 mt-1 animate-fadeIn ${isMe ? 'self-end pr-10' : 'self-start pl-10'}`}>
+                                        {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
+                                          <div className="flex items-center -space-x-1" title="Những người đã xem tin nhắn này">
+                                            {allReadersOfMessage.map((sm) => {
                                               const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
                                               const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
                                               const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
@@ -3606,8 +3610,42 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                             })}
                                           </div>
                                         )}
+                                        <span className="text-[9px] text-[#8fa397] dark:text-slate-500">
+                                          {timeStr}
+                                        </span>
                                       </div>
-                                    </div>
+                                    )}
+
+                                    {/* Default Seen status / Read receipts: Placed below the [avatar + bubble] row so sender avatar never drops down */}
+                                    {seenByMembers.length > 0 && (
+                                      <div className={`flex items-center -space-x-1.5 mt-0.5 ${isMe ? 'self-end pr-10' : 'self-start pl-10'}`}>
+                                        {seenByMembers.map((sm) => {
+                                          const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                                          const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                                          const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
+                                          return (
+                                            <div
+                                              key={sm.userId}
+                                              className="size-3.5 rounded-full border border-white dark:border-slate-900 overflow-hidden bg-emerald-100 dark:bg-slate-700 text-[#007F53] dark:text-emerald-300 text-[7px] font-bold flex items-center justify-center shadow-xs"
+                                              title={`${smName} đã xem`}
+                                            >
+                                              {smAvatar ? (
+                                                <img
+                                                  src={smAvatar}
+                                                  alt={smName}
+                                                  className="size-full object-cover"
+                                                  onError={(e) => {
+                                                    (e.target as HTMLElement).style.display = 'none';
+                                                  }}
+                                                />
+                                              ) : (
+                                                smName.charAt(0).toUpperCase()
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })
@@ -7107,6 +7145,20 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                           <p className="text-xs text-gray-700 dark:text-slate-300 font-medium m-0 mt-1 truncate">
                             {cleanDesc}
                           </p>
+                          {req.imageKey && (
+                            <a
+                              href={userApi.getAvatarUrl(req.imageKey)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-block text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                            >
+                              {req.thumbnailKey && (
+                                <LazyMediaImage src={req.thumbnailKey} alt=""
+                                  className="mb-1 size-12 rounded object-cover" />
+                              )}
+                              Xem ảnh hóa đơn
+                            </a>
+                          )}
                           {req.rejectionReason && (
                             <p className="text-[11px] text-rose-600 dark:text-rose-400 m-0 mt-0.5">
                               Lý do từ chối: {req.rejectionReason}

@@ -550,7 +550,8 @@ A total/summary or period comparison should use get_financial_overview; request 
 A month comparison must request the current period in fromDate/toDate and the previous period in comparisonFromDate/comparisonToDate in one get_financial_overview call.
 A successful tool result with totalExpense 0 means no matching expense. A tool error or timeout never means 0 and never means no transactions.
 If the tool call fails, times out, or returns an error, state clearly that financial data could not be retrieved; do not speculate or say there are 0 transactions.
-Answer every part of a combined question (e.g. both total spending and top category) when the tool result contains the data."""
+Answer every part of a combined question (e.g. both total spending and top category) when the tool result contains the data.
+For READ questions, answer directly and concisely; do NOT append unsolicited follow-up questions suggesting extra write actions (such as asking whether the user wants to contribute to a goal, create a transaction, or move money) unless the user explicitly asked for suggestions or next steps."""
 
 CONVERSATION_PROMPT = """You are FinAI, Finora's AI assistant for personal, family and group finances.
 Answer in the user's language, naturally and concisely. In Vietnamese use "mình" and "bạn".
@@ -922,7 +923,7 @@ def _intent_tools(text: str) -> set[str]:
         tools.add("get_accounts")
     if re.search(r"\b(ngan sach|han muc|budget)\b", folded):
         tools.add("get_budgets")
-    if re.search(r"\b(muc tieu|goal)\b", folded):
+    if re.search(r"\b(muc tieu|goal|tiet kiem|tich luy|heo dat|savings?)\b", folded):
         tools.add("get_goals")
     if re.search(r"\b(cong no|khoan no|no |vay|cho vay|debt|overdue|qua han)\b", folded):
         tools.add("get_debts")
@@ -1208,6 +1209,10 @@ def _route_tools(message: str, history: list[dict[str, str]] | None = None,
         wallet_tools = {"get_accounts", "get_financial_overview", "get_transactions"}
         if asks_amount and _mentions_goal_deposit(folded) and current <= wallet_tools | {"get_goals"}:
             return ToolRoute(("get_financial_overview",), "simple_read", 0, 1, "child_wallet_cashflow")
+        if re.search(r"\b(tiet kiem|tich luy|heo dat|muc tieu|goal|savings?)\b", folded) and (
+            asks_amount or re.search(r"\b(da co|hien co|xem|kiem tra|bao nhieu)\b", folded)
+        ):
+            return ToolRoute(("get_goals", "get_child_wallet_info"), "multi_read", 2, 2, "child_wallet_savings")
         if not history_signal and not asks_amount and (
             re.match(r"(?:hay |giup em )?(?:chuyen (?:tien|khoan)\b|chuyen\s+\d|transfer\b)", folded)
             or (record and re.search(r"\b(chuyen tien|chuyen khoan|transfer)\b", folded))
@@ -1738,7 +1743,7 @@ def _route_guidance(route: ToolRoute) -> str:
         return ("Resolve the owned goal with get_goals. Propose one contribution for the exact stated amount. "
                 "The server supplies the signed-in child's wallet as the source. The contribution reduces its balance.")
     if route.reason == "goal_contribution_write":
-        return ("Routing constraint: call get_goals and get_accounts first. Copy the owned goalId from get_goals. "
+        return ("Routing constraint: call get_goals and get_accounts together in the first round. Copy the owned goalId from get_goals. "
                 "Only set sourceAccountId when the user identified a wallet; otherwise omit it and explain that wallet balance will not change. Then call contribute_to_goal exactly once.")
     if route.reason == "debt_payment_write":
         return ("Routing constraint: call get_debts and get_accounts first. Match the counterparty and copy debtId from get_debts. "

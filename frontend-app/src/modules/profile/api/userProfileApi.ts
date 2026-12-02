@@ -1,3 +1,5 @@
+import { postNativeMedia } from '../../core/utils/nativeMediaUpload';
+import type { ImageUploadFile } from '../../core/utils/imageUpload';
 import { API_BASE_URL, authFetch, authStorage } from '../../auth/api/authApi';
 
 export interface UserProfileResponse {
@@ -176,52 +178,17 @@ export const userProfileApi = {
    * Upload avatar image trực tiếp qua FormData multipart (/api/v1/users/me/avatar)
    * Sử dụng XMLHttpRequest để tránh lỗi "Unsupported FormDataPart implementation" của fetch trên Expo/WinterCG
    */
-  async uploadAvatar(fileData: { uri: string; name?: string; type?: string }): Promise<UserProfileResponse> {
-    const token = authStorage.getToken();
-    if (!token) throw new Error('Chưa đăng nhập');
-
-    const formData = new FormData();
-    // @ts-ignore: React Native FormData file structure
-    formData.append('file', {
-      uri: fileData.uri,
-      name: fileData.name || 'avatar.jpg',
-      type: fileData.type || 'image/jpeg',
-    });
-
-    const updated = await new Promise<any>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/users/me/avatar`);
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-
-      xhr.onload = () => {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(res?.data || res);
-          } else {
-            reject(new Error(res?.message || `Lỗi tải lên (${xhr.status})`));
-          }
-        } catch {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve({});
-          } else {
-            reject(new Error(`Máy chủ phản hồi HTTP ${xhr.status}`));
-          }
-        }
-      };
-
-      xhr.onerror = () => reject(new Error('Lỗi kết nối khi tải ảnh lên.'));
-      xhr.ontimeout = () => reject(new Error('Quá thời gian tải ảnh lên.'));
-      xhr.timeout = 60000;
-      xhr.send(formData);
-    });
-
-    if (authStorage.getUser()) {
+  async uploadAvatar(fileData: Partial<ImageUploadFile> & { uri: string }): Promise<UserProfileResponse> {
+    const epoch = authStorage.sessionEpoch();
+    const updated = await postNativeMedia<UserProfileResponse>(
+      `${API_BASE_URL}/users/me/avatar`,
+      { ...fileData, name: fileData.name || 'avatar.jpg', type: fileData.type || 'image/jpeg' }, 'avatar',
+    );
+    if (authStorage.sessionEpoch() === epoch && authStorage.getUser()) {
       authStorage.updateUser({
         avatarUrl: updated.avatarUrl || authStorage.getUser()?.avatarUrl || null,
       });
     }
-
     return updated;
   },
 

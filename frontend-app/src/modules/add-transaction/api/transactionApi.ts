@@ -1,3 +1,7 @@
+import { imageUploadForm, withPreparedImageUpload, type ImageUploadFile } from '../../core/utils/imageUpload';
+import {
+  isMediaUploadBusy, MediaUploadBusyError, retryMediaUpload,
+} from '../../../../../frontend-web/src/modules/core/utils/mediaUploadRetry';
 import { API_BASE_URL, authStorage, authFetch } from '../../auth/api/authApi';
 import { fetchMobileWithCache, invalidateMobileQueryCache } from '../../core/utils/mobileQueryCache';
 
@@ -48,6 +52,29 @@ export interface UpdateTransactionPayload {
 }
 
 export const transactionApi = {
+  async uploadAttachment(id: string, file: ImageUploadFile) {
+    const epoch = authStorage.sessionEpoch();
+    return withPreparedImageUpload({ ...file, name: file.name || 'receipt.jpg',
+      type: file.type || 'image/jpeg' }, 'attachment', async (prepared) => {
+      const body = await imageUploadForm(prepared);
+      const result = await retryMediaUpload(async () => {
+        const response = await authFetch(`${API_BASE_URL}/transactions/${id}/attachments`, {
+          method: 'POST',
+          body,
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (isMediaUploadBusy(response.status, payload?.errorCode)) {
+          throw new MediaUploadBusyError(response.headers.get('Retry-After')
+            ?? String(payload?.retryAfterSeconds ?? ''));
+        }
+        if (!response.ok) throw new Error(payload?.message || 'Không tải được ảnh đính kèm.');
+        return payload;
+      }, () => authStorage.sessionEpoch() === epoch);
+      invalidateMobileQueryCache(['transactions:']);
+      return result?.data ?? result;
+    });
+  },
+
   /**
    * Lấy danh mục thu chi thực tế từ Backend (/api/v1/categories)
    */

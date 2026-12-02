@@ -43,6 +43,7 @@ import { groupApi } from '../../group/api/groupApi';
 import { authStorage } from '../../auth/api/authApi';
 import { ocrApi, type OcrReceiptResult } from '../api';
 import { useAppTheme } from '../../../context/ThemeContext';
+import { PrivateMediaImage } from '../../core/components/PrivateMediaImage';
 
 type StepMode = 'HOME' | 'CAMERA' | 'RESULT';
 
@@ -803,7 +804,6 @@ export function ScanInvoiceScreen({
           transactionDate: dateStr.slice(0, 10),
           transactionTime: `${timeStr.slice(0, 5)}:00`,
           categoryId: selectedCategoryId || undefined,
-          receiptUrl: currentReceipt?.imageUrl || previewUri || undefined,
         });
         if (!res.success) {
           throw new Error(res.message || 'Không thể tạo giao dịch.');
@@ -1059,7 +1059,7 @@ export function ScanInvoiceScreen({
             ]}
           >
             {previewUri ? (
-              <Image source={{ uri: previewUri }} style={styles.resultReceiptImg} resizeMode="cover" />
+              <PrivateMediaImage uri={previewUri} style={styles.resultReceiptImg} contentFit="cover" />
             ) : (
               <RealisticReceiptPaper compact />
             )}
@@ -1494,7 +1494,7 @@ export function ScanInvoiceScreen({
             </Pressable>
             <View style={styles.lightboxContent}>
               {previewUri ? (
-                <Image source={{ uri: previewUri }} style={styles.lightboxFullImg} resizeMode="contain" />
+                <PrivateMediaImage uri={previewUri} style={styles.lightboxFullImg} contentFit="contain" />
               ) : (
                 <RealisticReceiptPaper />
               )}
@@ -1694,7 +1694,7 @@ export function ScanInvoiceScreen({
                 ? item.merchantName
                 : `Hóa đơn ${item.merchantName || 'WinMart'}`;
               const amountNum = item.totalAmount ?? 120000;
-              const thumbUrl = ocrApi.formatReceiptImageUrl(item.imageUrl);
+              const thumbUrl = ocrApi.formatReceiptImageUrl(item.thumbnailUrl || item.imageUrl);
 
               return (
                 <Pressable
@@ -1709,7 +1709,7 @@ export function ScanInvoiceScreen({
                   {/* Ảnh thu nhỏ của hóa đơn */}
                   <View style={[styles.recentThumbBox, isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder }]}>
                     {thumbUrl ? (
-                      <Image source={{ uri: thumbUrl }} style={styles.recentThumbImg} />
+                      <PrivateMediaImage uri={thumbUrl} style={styles.recentThumbImg} contentFit="cover" />
                     ) : (
                       <View style={[styles.miniReceiptMock, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
                         <Text style={[styles.miniReceiptBrand, isDark && { color: themeColors.textPrimary }]} numberOfLines={1}>

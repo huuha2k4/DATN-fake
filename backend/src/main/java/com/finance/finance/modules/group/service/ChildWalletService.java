@@ -100,11 +100,9 @@ public class ChildWalletService {
             ImageCompressionHelper.SavedImage savedImage = imageCompressionHelper.saveCompressed(
                     file, uploadPath, "child_wallet_" + UUID.randomUUID(), validated, 512, 0.82f);
 
-            String avatarUrl = "/" + UPLOAD_DIR + "/" + savedImage.filename();
-            log.info("Child wallet avatar uploaded successfully: {}", avatarUrl);
-            return avatarUrl;
+            return "/" + UPLOAD_DIR + "/" + savedImage.filename();
         } catch (IOException e) {
-            log.error("Failed to store child wallet avatar file", e);
+            log.warn("Child wallet avatar upload I/O failure ({})", e.getClass().getSimpleName());
             throw new BusinessException("Không thể lưu ảnh đại diện ví bé");
         }
     }

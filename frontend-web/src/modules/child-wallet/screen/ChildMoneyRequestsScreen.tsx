@@ -593,6 +593,12 @@ export function ChildMoneyRequestsScreen({ onNotify }: Props) {
                     {selectedRequest.notes}
                   </p>
                 )}
+                {selectedRequest.imageKey && (
+                  <a href={selectedRequest.imageKey} target="_blank" rel="noopener noreferrer"
+                    className="mt-2 inline-block font-semibold text-emerald-700 dark:text-emerald-300">
+                    Xem ảnh hóa đơn
+                  </a>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">

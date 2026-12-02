@@ -1,6 +1,7 @@
 package com.finance.finance.modules.admin.monitoring;
 
 import com.finance.finance.modules.admin.dto.request.AdminPaging;
+import com.finance.finance.common.upload.MediaMetrics;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,12 @@ import java.util.LinkedHashMap;
 public class AdminMonitoringController {
     private final OperationMetricReader metrics;
     private final ServiceHealthMonitor health;
+    private final MediaMetrics media;
+
+    @GetMapping("/media")
+    public ResponseEntity<?> media() {
+        return noStore(media.snapshot());
+    }
 
     @GetMapping("/{service}/summary")
     public ResponseEntity<?> summary(@PathVariable String service, @RequestParam LocalDate from, @RequestParam LocalDate to) {

@@ -3,6 +3,7 @@ import { api } from '../../core/api/api';
 export interface OcrReceiptResult {
   id: string;
   imageUrl?: string;
+  thumbnailUrl?: string;
   kind: 'paid' | 'draft' | 'unknown' | 'not_receipt' | 'low_quality' | 'handwritten';
   merchantName?: string;
   transactionDate?: string;

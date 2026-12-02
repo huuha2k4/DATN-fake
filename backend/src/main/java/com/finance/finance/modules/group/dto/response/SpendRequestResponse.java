@@ -22,6 +22,7 @@ public class SpendRequestResponse {
     private String description;
     private String notes;
     private String imageKey;
+    private String thumbnailKey;
     private String status;
     private UUID respondedByUserId;
     private String respondedByUserName;

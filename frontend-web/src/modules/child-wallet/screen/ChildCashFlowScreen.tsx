@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getStoredUser } from '../../auth/api/authApi'
 import { groupApi, type SpendRequestItem } from '../../group/api/groupApi'
+import { LazyMediaImage } from '../../core/components/LazyMediaImage'
 
 type Props = { onNotify: (message: string) => void; onAddTransaction: () => void }
 const money = (value: number) => `${Number(value || 0).toLocaleString('vi-VN')} ₫`
@@ -65,6 +66,14 @@ export function ChildCashFlowScreen({ onNotify, onAddTransaction }: Props) {
               <div className="min-w-0 flex-1">
                 <strong className="block truncate text-[#0F172A] dark:text-slate-100">{displayTitle}</strong>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{subText}</p>
+                {item.imageKey && (
+                  <a href={item.imageKey} target="_blank" rel="noopener noreferrer"
+                    className="mt-1 inline-block text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    {item.thumbnailKey && <LazyMediaImage src={item.thumbnailKey} alt=""
+                      className="mb-1 size-12 rounded object-cover" />}
+                    Xem ảnh hóa đơn
+                  </a>
+                )}
               </div>
               <b className={`shrink-0 tabular-nums ${income ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                 {income ? '+' : '-'}{money(item.amount)}

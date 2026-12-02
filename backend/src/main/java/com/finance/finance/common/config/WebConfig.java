@@ -1,7 +1,10 @@
 package com.finance.finance.common.config;
 
+import com.finance.finance.common.upload.MediaRequestMetrics;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
@@ -10,6 +13,7 @@ import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.nio.file.Paths;
+import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 @Configuration
@@ -17,7 +21,12 @@ public class WebConfig implements WebMvcConfigurer {
     
     @Bean
     public CommonsRequestLoggingFilter requestLoggingFilter() {
-        CommonsRequestLoggingFilter loggingFilter = new CommonsRequestLoggingFilter();
+        CommonsRequestLoggingFilter loggingFilter = new CommonsRequestLoggingFilter() {
+            @Override
+            protected boolean shouldLog(HttpServletRequest request) {
+                return MediaRequestMetrics.route(request) == null && super.shouldLog(request);
+            }
+        };
         loggingFilter.setIncludeClientInfo(true);
         loggingFilter.setIncludeQueryString(false);
         loggingFilter.setIncludePayload(false);
@@ -47,6 +56,16 @@ public class WebConfig implements WebMvcConfigurer {
         if (!uploadPath.endsWith("/")) uploadPath += "/";
         registry.addResourceHandler("/uploads/" + directory + "/**")
                 .addResourceLocations(uploadPath)
-                .setCacheControl(cacheControl);
+                .setCacheControl(cacheControl)
+                .setEtagGenerator(WebConfig::avatarEtag);
+    }
+
+    private static String avatarEtag(Resource resource) {
+        try {
+            return "W/\"" + Long.toHexString(resource.lastModified()) + "-"
+                    + Long.toHexString(resource.contentLength()) + "\"";
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 }

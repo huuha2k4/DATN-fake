@@ -72,7 +72,13 @@ public class TransactionResponse {
     // Metadata
     private UUID receiptId;
     private String receiptUrl;
+    private String receiptThumbnailUrl;
     private Boolean hasAttachments;
+    private ReceiptImageStatus receiptImageStatus;
+
+    public enum ReceiptImageStatus {
+        AVAILABLE, UNVERIFIED, MISSING, NONE
+    }
     private Boolean isRecurring;
     private UUID recurringTemplateId;
     private Boolean isExcludedFromReport;

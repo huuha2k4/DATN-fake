@@ -1,5 +1,5 @@
 import { api } from '../../core/api/api';
-import { compressImageForUpload } from '../../core/utils/imageCompress';
+import { postMedia } from '../../core/api/mediaApi';
 import { fetchWithCache, invalidateQueryCache, stableSerializeParams } from '../../core/utils/queryCache';
 
 export type TransactionType = 'INCOME' | 'EXPENSE' | 'TRANSFER';
@@ -43,6 +43,8 @@ export interface TransactionItem {
   receiptId?: string;
   receiptUrl?: string;
   hasAttachments?: boolean;
+  receiptThumbnailUrl?: string;
+  receiptImageStatus?: 'AVAILABLE' | 'UNVERIFIED' | 'MISSING' | 'NONE';
 }
 
 export interface TransactionSummaryData {
@@ -179,19 +181,8 @@ export const transactionApi = {
 
   // Tải lên tệp/ảnh hóa đơn đính kèm cho giao dịch
   uploadAttachment: async (id: string, file: File): Promise<TransactionItem> => {
-    const compressedFile = await compressImageForUpload(file, {
-      maxDimension: 1600,
-      quality: 0.82,
-      skipIfSmallerThanBytes: 200 * 1024,
-    });
-    const formData = new FormData();
-    formData.append('file', compressedFile);
-    const res = await api.post<TransactionItem>(`/transactions/${id}/attachments`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    const response = await postMedia<TransactionItem>(`/transactions/${id}/attachments`, file, 'attachment');
     invalidateQueryCache('transactions:');
-    return res.data;
+    return response;
   }
 };

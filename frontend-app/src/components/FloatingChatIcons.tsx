@@ -2,6 +2,10 @@ import { compareMessages } from '../../../frontend-web/src/modules/core/realtime
 import { useGroupRevocation, useTypingReporter } from '../modules/core/realtime/hooks';
 import { realtime } from '../modules/core/realtime/client';
 import { useChatHistory } from '../modules/group/api/useChatHistory';
+import { ChatAttachmentImage } from '../modules/group/components/ChatAttachmentImage';
+import { useChatMediaScope } from '../modules/group/api/useChatMediaScope';
+import { PublicAvatarImage } from '../modules/core/components/PublicAvatarImage';
+import { PrivateMediaImage } from '../modules/core/components/PrivateMediaImage';
 import { refreshResource, usePolledResource } from '../modules/group/api/restPolling';
 import { randomUUID } from 'expo-crypto';
 import { useVisibleMessageReceipts } from '../modules/group/api/useVisibleMessageReceipts';
@@ -111,6 +115,15 @@ const AI_QUICK_CHIPS = [
   { text: 'Phân tích dòng tiền tháng này', icon: 'help' },
 ];
 
+const CHILD_AI_QUICK_CHIPS = [
+  { text: 'Ví của em còn bao nhiêu tiền?', icon: 'wallet' },
+  { text: 'Tháng này em đã tiêu những gì?', icon: 'trending' },
+  { text: 'Tuần này bố mẹ đã cấp cho em bao nhiêu tiền?', icon: 'target' },
+  { text: 'Em đã có bao nhiêu tiền tiết kiệm?', icon: 'pie' },
+  { text: 'Ghi giúp em chi 20k mua đồ dùng học tập', icon: 'alert' },
+  { text: 'Gợi ý cách tiết kiệm tiền vào ví', icon: 'sparkles' },
+];
+
 // Hàm sắp xếp tin nhắn tăng dần theo thời gian (cũ ở trên, mới ở dưới)
 
 
@@ -199,44 +212,6 @@ function FormattedAiText({
   );
 }
 
-// Component hiển thị ảnh đính kèm theo đúng tỉ lệ gốc của ảnh (bị giới hạn chiều rộng/cao nhỏ gọn, bấm vào phóng to)
-function MiniChatAttachmentImage({
-  uri,
-  origWidth,
-  origHeight,
-  onPress,
-}: {
-  uri: string;
-  origWidth?: number;
-  origHeight?: number;
-  onPress: () => void;
-}) {
-  useEffect(() => {
-    // Chỉ prefetch URL công khai; bỏ qua signed URL riêng tư (no-store)
-    if (uri && !uri.includes('signature=')) {
-      Image.prefetch(uri).catch(() => { });
-    }
-  }, [uri]);
-
-  // Lấy thẳng width và height đã lưu ở DB để tính tỷ lệ ngay lập tức, không dùng Image.getSize gây giật giật
-  const computedAspectRatio = (origWidth && origHeight && origWidth > 0 && origHeight > 0)
-    ? Math.max(0.6, Math.min(1.8, origWidth / origHeight))
-    : (4 / 3);
-  const isSignedPrivate = uri.includes('signature=');
-
-  return (
-    <Pressable
-      onPress={onPress}
-      style={[styles.attachedImgPressable, { aspectRatio: computedAspectRatio }]}
-    >
-      <Image
-        source={{ uri, cache: isSignedPrivate ? 'default' : 'force-cache' }}
-        style={styles.attachedImgSmall}
-        resizeMode="cover"
-      />
-    </Pressable>
-  );
-}
 
 export function FloatingChatIcons({
   onOpenAiChat,
@@ -247,6 +222,8 @@ export function FloatingChatIcons({
   const { isDark, colors: themeColors } = useAppTheme();
   const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
   const currentUser = authStorage.getUser();
+  const isChildAccount = Boolean(currentUser?.childAccount && currentUser?.childWalletGroupId);
+  const quickChips = isChildAccount ? CHILD_AI_QUICK_CHIPS : AI_QUICK_CHIPS;
 
   // Trạng thái mở popup: null | 'AI' | 'GROUPS' | 'ACTIVE_GROUP_CHAT'
   const [activePopup, setActivePopup] = useState<'AI' | 'GROUPS' | 'ACTIVE_GROUP_CHAT' | null>(null);
@@ -325,7 +302,9 @@ export function FloatingChatIcons({
     {
       id: 'welcome',
       sender: 'ai',
-      text: 'Chào bạn! Tôi là FinAI. Bạn cần kiểm tra chi tiêu, số dư hay lời khuyên tài chính nhanh nào? 😊',
+      text: isChildAccount
+        ? 'Chào em! FinAI đây 🌟 Em muốn kiểm tra số dư ví, tiền tiêu vặt hay nhiệm vụ hôm nay không?'
+        : 'Chào bạn! Tôi là FinAI. Bạn cần kiểm tra chi tiêu, số dư hay lời khuyên tài chính nhanh nào? 😊',
     },
   ]);
   const [aiInputText, setAiInputText] = useState('');
@@ -398,6 +377,7 @@ export function FloatingChatIcons({
     });
 
   const roomId = activePopup === 'ACTIVE_GROUP_CHAT' ? selectedGroup?.id : undefined;
+  const chatMedia = useChatMediaScope(roomId);
   const groupReceipts = useVisibleMessageReceipts(roomId, currentUser?.id, groupMessages, setGroupMessages);
   const typingRoom = roomId;
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
@@ -448,7 +428,7 @@ export function FloatingChatIcons({
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -496,16 +476,13 @@ export function FloatingChatIcons({
       if (image && !draft.attachments) {
         setUploadingGroupImage(true);
         const uploaded = await groupApi.uploadMessageAttachment(group, image);
-        draft.attachments = [{
-          ...uploaded,
-          width: image.width || uploaded.width,
-          height: image.height || uploaded.height,
-        }];
+        draft.attachments = [uploaded];
       }
 
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
       const newMsg = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      if (image) chatMedia.remember(group, newMsg.attachments?.[0]?.id, image.uri);
       draftSendRef.current = null;
       setGroupInputText((current) => current.trim() === text ? '' : current);
       setSelectedGroupImage((current) => current === image ? null : current);
@@ -514,8 +491,10 @@ export function FloatingChatIcons({
         groupChatScrollRef.current?.scrollToEnd({ animated: true });
       }, 100);
       if (summaryKey) refreshResource(summaryKey);
-    } catch {
-      // ignore
+    } catch (error) {
+      if (sendEpoch === realtime.generation && !realtime.isRevoked(group)) {
+        Alert.alert('Lỗi gửi tin nhắn', error instanceof Error ? error.message : 'Không thể gửi tin nhắn hoặc ảnh.');
+      }
     } finally {
       setSendingGroupMsg(false);
       setUploadingGroupImage(false);
@@ -976,7 +955,7 @@ export function FloatingChatIcons({
                   {/* Danh sách Quick Chips gợi ý câu hỏi: CHỈ HIỆN KHI CHƯA CHỌN GỬI VÀ KHÔNG ĐANG LOAD */}
                   {aiMessages.length <= 1 && !aiLoading && (
                     <View style={styles.chipsContainer}>
-                      {AI_QUICK_CHIPS.map((chipItem) => (
+                      {quickChips.map((chipItem) => (
                         <Pressable
                           key={chipItem.text}
                           style={[styles.quickChipBtn, !isDark && styles.quickChipBtnLight]}
@@ -1259,6 +1238,24 @@ export function FloatingChatIcons({
                     const reactionsList = m.reactions || [];
                     const uniqueEmojis = Array.from(new Set(reactionsList.map((r) => r.reaction)));
 
+                    const lastSeenByUser: Record<string, string> = {};
+                    arr.forEach((item) => {
+                      (item.readByUserIds || []).forEach((uid) => {
+                        lastSeenByUser[String(uid).toLowerCase()] = item.id;
+                      });
+                    });
+                    const seenByMembers = groupMembers.filter(
+                      (mem) =>
+                        String(mem.userId).toLowerCase() !== curSenderId.toLowerCase() &&
+                        lastSeenByUser[String(mem.userId).toLowerCase()] === m.id
+                    );
+                    const readList = (m.readByUserIds || []).map((uid) => String(uid).toLowerCase());
+                    const allReadersOfMessage = groupMembers.filter(
+                      (mem) =>
+                        String(mem.userId).toLowerCase() !== curSenderId.toLowerCase() &&
+                        readList.includes(String(mem.userId).toLowerCase())
+                    );
+
                     return (
                       <React.Fragment key={m.id}>
                         {/* Vạch phân cách ngày tháng chuẩn Messenger khi cách nhau >= 10 phút */}
@@ -1275,7 +1272,8 @@ export function FloatingChatIcons({
                           style={[
                             styles.messageRow,
                             isMe ? styles.messageRowUser : styles.messageRowAi,
-                            !isSameSenderAsPrev || showDateDivider ? { marginTop: 6 } : { marginTop: 1 },
+                            !isSameSenderAsPrev || showDateDivider ? { marginTop: 6 } : { marginTop: 0 },
+                            (!isLastInCluster || isTimeShown || seenByMembers.length > 0) && { marginBottom: 2 },
                           ]}
                         >
                           {/* Avatar người gửi: chỉ hiển thị ở tin nhắn cuối cùng trong cụm 10 phút */}
@@ -1283,7 +1281,7 @@ export function FloatingChatIcons({
                             <View style={[styles.userSenderAvatarCircle, !isLastInCluster && { backgroundColor: 'transparent' }]}>
                               {isLastInCluster ? (
                                 userAvatarUri ? (
-                                  <Image source={{ uri: userAvatarUri }} style={styles.userSenderAvatarImg} />
+                                  <PublicAvatarImage uri={userAvatarUri} style={styles.userSenderAvatarImg} />
                                 ) : (
                                   <Text style={styles.userSenderAvatarTxt}>
                                     {senderName.charAt(0).toUpperCase()}
@@ -1310,15 +1308,22 @@ export function FloatingChatIcons({
                             {m.attachments && m.attachments.length > 0 && (
                               <View style={styles.attachedImgBox}>
                                 {m.attachments.map((att, attIdx) => {
-                                  const fileUri = userProfileApi.formatAvatarUrl(att.fileKey) || att.fileKey;
+                                  const previewKey = att.thumbnailKey || att.fileKey;
+                                  const fileUri = userProfileApi.formatAvatarUrl(previewKey) || previewKey;
                                   return (
-                                    <MiniChatAttachmentImage
-                                      key={attIdx}
-                                      uri={fileUri}
-                                      origWidth={att.width}
-                                      origHeight={att.height}
-                                      onPress={() => {
-                                        setLightboxImageUrl(fileUri);
+                                    <ChatAttachmentImage
+                                      key={att.id || attIdx}
+                                      uri={chatMedia.preview(m.groupId, att.id) || fileUri}
+                                      fallbackUri={userProfileApi.formatAvatarUrl(att.fileKey) || att.fileKey}
+                                      visible={groupReceipts.isImageVisible(m.id)}
+                                      width={att.width}
+                                      height={att.height}
+                                      containerStyle={styles.attachedImgPressable}
+                                      imageStyle={styles.attachedImgSmall}
+                                      onPress={async () => {
+                                        const key = await chatMedia.open(m.groupId, m.id, att);
+                                        if (!key) return;
+                                        setLightboxImageUrl(userProfileApi.formatAvatarUrl(key) || key);
                                         setLightboxImageInfo({
                                           senderName,
                                           timeStr: timeStr || 'Gần đây',
@@ -1402,20 +1407,109 @@ export function FloatingChatIcons({
                                 </View>
                               </Pressable>
                             )}
-
-                            {/* Chỉ hiển thị giờ gửi KHI BẤM VÀO TIN NHẮN */}
-                            {isTimeShown && Boolean(timeStr) && (
-                              <View
-                                style={[
-                                  styles.msgMetaRow,
-                                  isMe ? { justifyContent: 'flex-end' } : { justifyContent: 'flex-start' },
-                                ]}
-                              >
-                                <Text style={[styles.msgTimeSmall, !isDark && styles.msgTimeSmallLight]}>{timeStr}</Text>
-                              </View>
-                            )}
                           </View>
                         </View>
+
+                        {/* Thời gian gửi & danh sách đã xem khi bấm vào tin nhắn (avatar đã xem trước giờ) */}
+                        {isTimeShown && (Boolean(timeStr) || allReadersOfMessage.length > 0) && (
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: 6,
+                              marginTop: 2,
+                              marginBottom: isLastInCluster ? 8 : 4,
+                              alignSelf: isMe ? 'flex-end' : 'flex-start',
+                              marginLeft: isMe ? 0 : 34,
+                              marginRight: isMe ? 4 : 0,
+                            }}
+                          >
+                            {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
+                              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                {allReadersOfMessage.map((sm, smIdx) => {
+                                  const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                                  const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                                  const smAvatar = rawUrl ? userProfileApi.formatAvatarUrl(rawUrl) : null;
+                                  return (
+                                    <View
+                                      key={sm.userId}
+                                      style={{
+                                        width: 14,
+                                        height: 14,
+                                        borderRadius: 7,
+                                        borderWidth: 1,
+                                        borderColor: isDark ? '#0F172A' : '#FFFFFF',
+                                        backgroundColor: '#D1FAE5',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        overflow: 'hidden',
+                                        marginLeft: smIdx > 0 ? -4 : 0,
+                                      }}
+                                    >
+                                      {smAvatar ? (
+                                        <Image source={{ uri: smAvatar }} style={{ width: '100%', height: '100%' }} />
+                                      ) : (
+                                        <Text style={{ fontSize: 7.5, fontWeight: '700', color: '#059669' }}>
+                                          {smName.charAt(0).toUpperCase()}
+                                        </Text>
+                                      )}
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                            )}
+                            {Boolean(timeStr) && (
+                              <Text style={[styles.msgTimeSmall, !isDark && styles.msgTimeSmallLight]}>{timeStr}</Text>
+                            )}
+                          </View>
+                        )}
+
+                        {/* Avatar "đã xem" mặc định dưới tin nhắn mới nhất mỗi thành viên đã đọc */}
+                        {seenByMembers.length > 0 && (
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              marginTop: 2,
+                              marginBottom: isLastInCluster ? 8 : 4,
+                              alignSelf: isMe ? 'flex-end' : 'flex-start',
+                              marginLeft: isMe ? 0 : 34,
+                              marginRight: isMe ? 4 : 0,
+                            }}
+                          >
+                            {seenByMembers.map((sm, smIdx) => {
+                              const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                              const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                              const smAvatar = rawUrl ? userProfileApi.formatAvatarUrl(rawUrl) : null;
+                              return (
+                                <View
+                                  key={sm.userId}
+                                  style={{
+                                    width: 15,
+                                    height: 15,
+                                    borderRadius: 7.5,
+                                    borderWidth: 1.2,
+                                    borderColor: isDark ? '#0F172A' : '#FFFFFF',
+                                    backgroundColor: '#D1FAE5',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    overflow: 'hidden',
+                                    marginLeft: smIdx > 0 ? -5 : 0,
+                                  }}
+                                >
+                                  {smAvatar ? (
+                                    <Image source={{ uri: smAvatar }} style={{ width: '100%', height: '100%' }} />
+                                  ) : (
+                                    <Text style={{ fontSize: 8, fontWeight: '700', color: '#059669' }}>
+                                      {smName.charAt(0).toUpperCase()}
+                                    </Text>
+                                  )}
+                                </View>
+                              );
+                            })}
+                          </View>
+                        )}
                       </React.Fragment>
                     );
                   })}
@@ -1907,10 +2001,10 @@ export function FloatingChatIcons({
           {/* Ảnh xem toàn màn hình */}
           {lightboxImageUrl && (
             <View style={styles.lightboxImageWrapper}>
-              <Image
-                source={{ uri: lightboxImageUrl }}
+              <PrivateMediaImage
+                uri={lightboxImageUrl}
                 style={styles.lightboxFullImage}
-                resizeMode="contain"
+                contentFit="contain"
               />
             </View>
           )}

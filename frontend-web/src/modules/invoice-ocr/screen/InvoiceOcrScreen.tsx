@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { DatePicker } from '../../core/components/DatePicker';
 import { ocrApi, type OcrReceiptResult } from '../api/ocrApi';
@@ -118,21 +119,11 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   const [historySearch, setHistorySearch] = useState('');
   const [historyTab, setHistoryTab] = useState<'ALL' | 'PAID' | 'DRAFT'>('ALL');
 
-  // Clean state when leaving OCR screen
   useEffect(() => {
-    return () => {
-      setScanResult(null);
-      setPreviewUrl((prev) => {
-        if (prev && prev.startsWith('blob:')) {
-          URL.revokeObjectURL(prev);
-        }
-        return null;
-      });
-      setMerchant('');
-      setAmount('');
-      setNote('');
-    };
-  }, []);
+    if (previewUrl?.startsWith('blob:')) {
+      return () => URL.revokeObjectURL(previewUrl);
+    }
+  }, [previewUrl]);
 
   // Load accounts, categories & receipts history
   const loadInitialData = async () => {
@@ -220,10 +211,8 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
       return;
     }
 
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
-    }
     const newPreviewUrl = URL.createObjectURL(file);
+    setScanResult(null);
     setPreviewUrl(newPreviewUrl);
     setActiveRightTab('FORM');
 
@@ -247,7 +236,6 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
       }
 
       // --- Hóa đơn hợp lệ: điền form ---
-      if (result.imageUrl) setPreviewUrl(result.imageUrl);
       setMerchant(result.merchantName || 'Hóa đơn mua sắm');
       if (result.transactionDate) setDate(result.transactionDate);
       if (result.transactionTime) setTime(result.transactionTime.slice(0, 5));
@@ -311,9 +299,6 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
   const resetCurrentScan = () => {
     setScanResult(null);
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
-    }
     setPreviewUrl(null);
     setMerchant('');
     setAmount('');
@@ -432,10 +417,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   // Populate form & preview from a historical receipt
   const handleSelectRecentReceipt = (r: OcrReceiptResult) => {
     setScanResult(r);
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
+    if (r.id !== scanResult?.id || !previewUrl?.startsWith('blob:')) {
+      setPreviewUrl(r.imageUrl || null);
     }
-    setPreviewUrl(r.imageUrl || null);
     setMerchant(r.merchantName || 'Hóa đơn');
     if (r.transactionDate) setDate(r.transactionDate);
     if (r.transactionTime) setTime(r.transactionTime.slice(0, 5));
@@ -1129,8 +1113,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                           <div className="flex items-center gap-2.5 min-w-0">
                             {/* Receipt Image Thumbnail */}
                             {r.imageUrl ? (
-                              <img
-                                src={r.imageUrl}
+                              <LazyMediaImage
+                                src={r.id === scanResult?.id && previewUrl?.startsWith('blob:')
+                                  ? previewUrl : r.thumbnailUrl || r.imageUrl}
                                 alt={r.merchantName || 'Hóa đơn'}
                                 className="ocr-history-thumb"
                               />
@@ -1156,7 +1141,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setPreviewUrl(r.imageUrl || null);
+                                  if (r.id !== scanResult?.id || !previewUrl?.startsWith('blob:')) {
+                                    setPreviewUrl(r.imageUrl || null);
+                                  }
                                   setLightboxOpen(true);
                                 }}
                                 className="size-7 rounded-lg text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-slate-800 grid place-items-center transition"

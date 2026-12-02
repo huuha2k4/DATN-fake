@@ -17,6 +17,7 @@ import com.finance.finance.modules.transaction.dto.request.CreateTransactionRequ
 import com.finance.finance.modules.transaction.dto.response.TransactionResponse;
 import com.finance.finance.modules.transaction.service.TransactionService;
 import com.finance.finance.common.upload.FileUploadValidator;
+import com.finance.finance.common.upload.MediaThumbnails;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +60,7 @@ public class OcrService {
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
     private final FileUploadValidator fileUploadValidator;
+    private final MediaThumbnails mediaThumbnails;
     private final PlatformTransactionManager transactionManager;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -253,6 +255,8 @@ public class OcrService {
 
         OcrReceiptResponse response = new TransactionTemplate(transactionManager).execute(transaction ->
                 toResponse(receiptRepository.save(receipt)));
+        Path thumbnailSource = MediaThumbnails.receiptSource(receipt.getImageUrl());
+        if (thumbnailSource != null) mediaThumbnails.afterCommit(thumbnailSource);
         checkAndSendOcrLimitWarning(userId);
         com.finance.finance.modules.admin.monitoring.RequestObservation.ocrResult(
                 result.getConfidence(), result.getNeedsReview(), true);
@@ -443,14 +447,8 @@ public class OcrService {
         Receipt receipt = receiptRepository.findByIdAndUserId(receiptId, userId)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Không tìm thấy receipt: " + receiptId));
-        if (receipt.getImageUrl() != null) {
-            try {
-                Path filePath = Paths.get(receipt.getImageUrl().replaceFirst("^/", ""));
-                Files.deleteIfExists(filePath);
-            } catch (Exception e) {
-                log.warn("Could not delete receipt file: {}", receipt.getImageUrl());
-            }
-        }
+        // A legacy image can also be referenced by a different receipt, transaction or spend request.
+        // Deleting the receipt revokes its grants while retaining the shared source file.
         receiptRepository.delete(receipt);
     }
 
@@ -465,6 +463,9 @@ public class OcrService {
         return OcrReceiptResponse.builder()
                 .id(r.getId())
                 .imageUrl(signedImageUrl)
+                .thumbnailUrl(attachmentUrlSigner != null
+                        && MediaThumbnails.existing(MediaThumbnails.receiptSource(r.getImageUrl())).isPresent()
+                        ? attachmentUrlSigner.createReceiptUrl(r.getImageUrl(), r.getUserId(), true) : null)
                 .kind(r.getKind())
                 .merchantName(r.getMerchantName())
                 .transactionDate(r.getTransactionDate())

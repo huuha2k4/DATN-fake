@@ -31,7 +31,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.Locale;
-import java.util.regex.Pattern;
 import java.util.UUID;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -52,8 +51,6 @@ public class UserService {
     
     private static final String UPLOAD_DIR = "uploads/avatars";
     private static final Path AVATAR_ROOT = Paths.get(UPLOAD_DIR).toAbsolutePath().normalize();
-    private static final Pattern UPLOADED_AVATAR_SUFFIX =
-            Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(jpg|jpeg|png|gif|webp)");
 
     
     @Transactional(readOnly = true)
@@ -162,17 +159,14 @@ public class UserService {
                 fileUploadValidator.validate(file, FileUploadValidator.Policy.AVATAR);
         
         User user = lockUser(userId);
-        String oldAvatar = user.getAvatarUrl();
         ImageCompressionHelper.SavedImage savedImage = imageCompressionHelper.saveCompressed(
                 file, AVATAR_ROOT, userId + "_" + UUID.randomUUID(), validated, 512, 0.82f);
 
         // Update user avatar URL (relative path)
         String avatarUrl = "/" + UPLOAD_DIR + "/" + savedImage.filename();
-        cleanAvatarAfterTransaction(userId, oldAvatar, avatarUrl);
+        deleteAvatarOnRollback(AVATAR_ROOT.resolve(savedImage.filename()));
         user.setAvatarUrl(avatarUrl);
         User savedUser = userRepository.save(user);
-        
-        log.info("Avatar uploaded for user: {} at path: {}", userId, avatarUrl);
         
         return userMapper.toResponse(savedUser);
     }
@@ -186,10 +180,8 @@ public class UserService {
     public void deleteAvatar(UUID userId) {
         User user = lockUser(userId);
         if (user.getAvatarUrl() != null) {
-            cleanAvatarAfterTransaction(userId, user.getAvatarUrl(), null);
             user.setAvatarUrl(null);
             userRepository.save(user);
-            log.info("Avatar deleted for user: {}", userId);
         }
     }
 
@@ -258,28 +250,18 @@ public class UserService {
                 .orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
     }
 
-    private void cleanAvatarAfterTransaction(UUID userId, String oldAvatar, String newAvatar) {
+    private void deleteAvatarOnRollback(Path file) {
+        // Published avatars can also be referenced by another profile or wallet.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
-                deleteManagedAvatar(userId, status == STATUS_COMMITTED ? oldAvatar : newAvatar);
+                if (status != STATUS_ROLLED_BACK) return;
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException e) {
+                    log.warn("Avatar rollback cleanup failed ({})", e.getClass().getSimpleName());
+                }
             }
         });
-    }
-
-    private void deleteManagedAvatar(UUID userId, String avatarUrl) {
-        String directory = "/" + UPLOAD_DIR + "/";
-        String prefix = directory + userId + "_";
-        if (avatarUrl == null || !avatarUrl.startsWith(prefix)
-                || !UPLOADED_AVATAR_SUFFIX.matcher(avatarUrl.substring(prefix.length())).matches()) return;
-        Path file = AVATAR_ROOT.resolve(avatarUrl.substring(directory.length())).normalize();
-        if (!AVATAR_ROOT.equals(file.getParent())) return;
-        try {
-            if (Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                Files.deleteIfExists(file);
-            }
-        } catch (IOException e) {
-            log.warn("Failed to clean managed avatar for user {}", userId, e);
-        }
     }
 }

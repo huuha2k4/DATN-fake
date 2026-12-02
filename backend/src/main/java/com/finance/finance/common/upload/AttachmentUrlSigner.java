@@ -34,22 +34,36 @@ public class AttachmentUrlSigner {
     }
 
     public String createUrl(UUID groupId, UUID attachmentId, UUID viewerId) {
-        long expires = Instant.now().getEpochSecond() + ttlSeconds;
-        String signature = signGroupAttachment(groupId, attachmentId, viewerId, expires);
+        return createUrl(groupId, attachmentId, viewerId, false);
+    }
+
+    public String createUrl(UUID groupId, UUID attachmentId, UUID viewerId, boolean thumbnail) {
+        long expires = nextExpiry();
+        String signature = signGroupAttachment(groupId, attachmentId, viewerId, expires, thumbnail);
         return "/api/v1/groups/" + groupId + "/messages/attachments/" + attachmentId
-                + "?viewer=" + viewerId + "&expires=" + expires + "&signature=" + signature;
+                + "?viewer=" + viewerId + "&expires=" + expires + "&signature=" + signature + variantQuery(thumbnail);
     }
 
     public boolean isValid(UUID groupId, UUID attachmentId, UUID viewerId, long expires, String signature) {
+        return isValid(groupId, attachmentId, viewerId, expires, signature, false);
+    }
+
+    public boolean isValid(UUID groupId, UUID attachmentId, UUID viewerId, long expires,
+                           String signature, boolean thumbnail) {
         if (signature == null || signature.length() != 64 || expires <= Instant.now().getEpochSecond()) {
             return false;
         }
-        byte[] expected = signGroupAttachment(groupId, attachmentId, viewerId, expires).getBytes(StandardCharsets.US_ASCII);
+        byte[] expected = signGroupAttachment(groupId, attachmentId, viewerId, expires, thumbnail)
+                .getBytes(StandardCharsets.US_ASCII);
         byte[] actual = signature.getBytes(StandardCharsets.US_ASCII);
         return MessageDigest.isEqual(expected, actual);
     }
 
     public String createReceiptUrl(String storedReceiptUrl, UUID ownerUserId) {
+        return createReceiptUrl(storedReceiptUrl, ownerUserId, false);
+    }
+
+    public String createReceiptUrl(String storedReceiptUrl, UUID ownerUserId, boolean thumbnail) {
         if (storedReceiptUrl == null || storedReceiptUrl.isBlank() || ownerUserId == null) {
             return storedReceiptUrl;
         }
@@ -62,21 +76,25 @@ public class AttachmentUrlSigner {
         if (filename.isBlank()) {
             return storedReceiptUrl;
         }
-        long expires = Instant.now().getEpochSecond() + ttlSeconds;
-        String signature = signPayload("receipt:" + filename + ":" + ownerUserId + ":" + expires);
+        long expires = nextExpiry();
+        String signature = signPayload(variantPrefix(thumbnail) + "receipt:" + filename + ":" + ownerUserId + ":" + expires);
         return "/uploads/receipts/" + filename
                 + "?uid=" + ownerUserId
                 + "&expires=" + expires
-                + "&signature=" + signature;
+                + "&signature=" + signature + variantQuery(thumbnail);
     }
 
     public boolean isValidReceipt(String filename, UUID ownerUserId, long expires, String signature) {
+        return isValidReceipt(filename, ownerUserId, expires, signature, false);
+    }
+
+    public boolean isValidReceipt(String filename, UUID ownerUserId, long expires, String signature, boolean thumbnail) {
         if (filename == null || filename.isBlank() || ownerUserId == null
                 || signature == null || signature.length() != 64
                 || expires <= Instant.now().getEpochSecond()) {
             return false;
         }
-        byte[] expected = signPayload("receipt:" + filename + ":" + ownerUserId + ":" + expires)
+        byte[] expected = signPayload(variantPrefix(thumbnail) + "receipt:" + filename + ":" + ownerUserId + ":" + expires)
                 .getBytes(StandardCharsets.US_ASCII);
         byte[] actual = signature.getBytes(StandardCharsets.US_ASCII);
         return MessageDigest.isEqual(expected, actual);
@@ -88,10 +106,54 @@ public class AttachmentUrlSigner {
         return q >= 0 ? url.substring(0, q) : url;
     }
 
-    private String signGroupAttachment(UUID groupId, UUID attachmentId, UUID viewerId, long expires) {
+    public String createChildSpendReceiptUrl(UUID requestId, UUID viewerId) {
+        return createChildSpendReceiptUrl(requestId, viewerId, false);
+    }
+
+    public String createChildSpendReceiptUrl(UUID requestId, UUID viewerId, boolean thumbnail) {
+        long expires = nextExpiry();
+        return "/uploads/receipts/child-spend/" + requestId
+                + "?viewer=" + viewerId + "&expires=" + expires
+                + "&signature=" + signPayload(variantPrefix(thumbnail) + childSpendReceiptClaim(requestId, viewerId, expires))
+                + variantQuery(thumbnail);
+    }
+
+    public boolean isValidChildSpendReceipt(UUID requestId, UUID viewerId, long expires, String signature) {
+        return isValidChildSpendReceipt(requestId, viewerId, expires, signature, false);
+    }
+
+    public boolean isValidChildSpendReceipt(UUID requestId, UUID viewerId, long expires, String signature, boolean thumbnail) {
+        if (viewerId == null || expires <= Instant.now().getEpochSecond()
+                || signature == null || signature.length() != 64) {
+            return false;
+        }
+        byte[] expected = signPayload(variantPrefix(thumbnail) + childSpendReceiptClaim(requestId, viewerId, expires))
+                .getBytes(StandardCharsets.US_ASCII);
+        return MessageDigest.isEqual(expected, signature.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private String childSpendReceiptClaim(UUID requestId, UUID viewerId, long expires) {
+        return "child-spend-receipt:" + requestId + ":" + viewerId + ":" + expires;
+    }
+
+    private long nextExpiry() {
+        long now = Instant.now().getEpochSecond();
+        long window = Math.min(60, ttlSeconds / 3);
+        return Math.floorDiv(now, window) * window + ttlSeconds;
+    }
+
+    private String variantPrefix(boolean thumbnail) {
+        return thumbnail ? "thumbnail:" : "";
+    }
+
+    private String variantQuery(boolean thumbnail) {
+        return thumbnail ? "&thumbnail=true" : "";
+    }
+
+    private String signGroupAttachment(UUID groupId, UUID attachmentId, UUID viewerId, long expires, boolean thumbnail) {
         // Legacy capabilities can only be redeemed by an authenticated current member.
-        return viewerId == null ? signPayload(groupId + ":" + attachmentId + ":" + expires)
-                : signPayload("group-attachment:" + groupId + ":" + attachmentId + ":" + viewerId + ":" + expires);
+        return viewerId == null ? signPayload(variantPrefix(thumbnail) + groupId + ":" + attachmentId + ":" + expires)
+                : signPayload(variantPrefix(thumbnail) + "group-attachment:" + groupId + ":" + attachmentId + ":" + viewerId + ":" + expires);
     }
 
     private String signPayload(String payload) {

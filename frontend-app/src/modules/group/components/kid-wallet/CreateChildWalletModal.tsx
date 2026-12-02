@@ -66,7 +66,7 @@ export const CreateChildWalletModal: React.FC<CreateChildWalletModalProps> = ({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -80,6 +80,8 @@ export const CreateChildWalletModal: React.FC<CreateChildWalletModalProps> = ({
           uri: asset.uri,
           name: fileName,
           type: mimeType,
+          width: asset.width,
+          height: asset.height,
         });
 
         if (avatarUrl) {

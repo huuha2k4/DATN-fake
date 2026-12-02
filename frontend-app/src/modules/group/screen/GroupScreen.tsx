@@ -2,6 +2,10 @@ import { compareMessages } from '../../../../../frontend-web/src/modules/core/re
 import { useGroupRevocation, useTypingReporter } from '../../core/realtime/hooks';
 import { realtime } from '../../core/realtime/client';
 import { useChatHistory } from '../api/useChatHistory';
+import { ChatAttachmentImage } from '../components/ChatAttachmentImage';
+import { useChatMediaScope } from '../api/useChatMediaScope';
+import { PublicAvatarImage } from '../../core/components/PublicAvatarImage';
+import { PrivateMediaImage } from '../../core/components/PrivateMediaImage';
 import { refreshResource, usePolledResource } from '../api/restPolling';
 import { randomUUID } from 'expo-crypto';
 import { AppAlert as Alert } from '../../../context/DialogContext';
@@ -99,53 +103,6 @@ function formatVND(val: number) {
   return new Intl.NumberFormat('vi-VN').format(val || 0);
 }
 
-// Bộ nhớ tạm tỷ lệ ảnh trong phiên hoạt động để tránh gọi lại Image.getSize
-const imageAspectRatioCache: Record<string, number> = {};
-
-// Component hiển thị ảnh đính kèm: Sử dụng width/height lưu sẵn trong DB để hiển thị tỷ lệ chuẩn ngay lập tức, không bị giật lag
-function ChatAttachmentImageItem({
-  uri,
-  width,
-  height,
-  onPress,
-  onLongPress,
-}: {
-  uri: string;
-  width?: number;
-  height?: number;
-  onPress: () => void;
-  onLongPress: () => void;
-}) {
-  useEffect(() => {
-    // Chỉ prefetch URL công khai; bỏ qua signed URL riêng tư (no-store) để tránh tải trùng lặp
-    if (uri && !uri.includes('signature=')) {
-      Image.prefetch(uri).catch(() => {});
-    }
-  }, [uri]);
-
-  // Nếu có sẵn width & height từ DB: tính aspectRatio chuẩn (giới hạn từ 0.6 đến 1.8)
-  const computedAspectRatio = (width && height && width > 0 && height > 0)
-    ? Math.max(0.6, Math.min(1.8, width / height))
-    : (4 / 3);
-  const isSignedPrivate = uri.includes('signature=');
-
-  return (
-    <Pressable
-      onPress={onPress}
-      onLongPress={onLongPress}
-      style={[
-        styles.chatAttachmentImgContainer,
-        { aspectRatio: computedAspectRatio },
-      ]}
-    >
-      <Image
-        source={{ uri, cache: isSignedPrivate ? 'default' : 'force-cache' }}
-        style={styles.chatAttachmentImg}
-        resizeMode="cover"
-      />
-    </Pressable>
-  );
-}
 
 
 
@@ -821,8 +778,9 @@ export function GroupScreen({
       setTypingUsers([]);
     }
   }, () => { setGroups([]); setSelectedGroup(null); setMessages([]); setNewMessageText(''); });
-  const loadOlderMessages = useChatHistory(currentUser?.id,
-    detailTab === 'CHAT' ? selectedGroup?.id : undefined, 4000, setMessages);
+  const mediaRoom = detailTab === 'CHAT' ? selectedGroup?.id : undefined;
+  const loadOlderMessages = useChatHistory(currentUser?.id, mediaRoom, 4000, setMessages);
+  const chatMedia = useChatMediaScope(mediaRoom);
   const summaryKey = currentUser?.id ? `chat-summary:${currentUser.id}` : undefined;
   useEffect(() => { setLastMessageMap({}); }, [summaryKey]);
   usePolledResource(summaryKey, 15000, groupApi.getChatSummary, (rows) => {
@@ -859,7 +817,7 @@ export function GroupScreen({
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -907,17 +865,14 @@ export function GroupScreen({
       if (image && !draft.attachments) {
         setUploadingAttachment(true);
         const uploaded = await groupApi.uploadMessageAttachment(group, image);
-        draft.attachments = [{
-          ...uploaded,
-          width: image.width || uploaded.width,
-          height: image.height || uploaded.height,
-        }];
+        draft.attachments = [uploaded];
       }
 
       shouldAutoScrollRef.current = true;
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
       const msg = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      if (image) chatMedia.remember(group, msg.attachments?.[0]?.id, image.uri);
       draftSendRef.current = null;
       setNewMessageText((current) => current.trim() === text ? '' : current);
       setSelectedImageAttachment((current) => current === image ? null : current);
@@ -1771,7 +1726,7 @@ export function GroupScreen({
                           style={[
                             styles.chatRowWrapper,
                             isMe ? styles.chatRowMe : styles.chatRowOther,
-                            !isSameSenderAsPrev || showDateDivider ? { marginTop: 12 } : { marginTop: 2 },
+                            !isSameSenderAsPrev || showDateDivider ? { marginTop: 10 } : { marginTop: 1, marginBottom: 1 },
                           ]}
                         >
                           {/* Avatar người khác ở bên trái (chỉ hiển thị ở tin nhắn cuối của cụm để gọn đẹp) */}
@@ -1780,7 +1735,7 @@ export function GroupScreen({
                               {isLastInCluster ? (
                                 <View style={styles.chatAvatarCircleWeb}>
                                   {avatarUri ? (
-                                    <Image source={{ uri: avatarUri }} style={styles.chatAvatarImgWeb} />
+                                    <PublicAvatarImage uri={avatarUri} style={styles.chatAvatarImgWeb} />
                                   ) : (
                                     <Text style={styles.chatAvatarCharWeb}>
                                       {senderName.slice(0, 1).toUpperCase()}
@@ -1825,16 +1780,23 @@ export function GroupScreen({
                               style={{ gap: 6 }}
                             >
                               {msg.attachments.map((att, aIdx) => {
-                                const fileUri = userProfileApi.formatAvatarUrl(att.fileKey) || att.fileKey;
+                                const previewKey = att.thumbnailKey || att.fileKey;
+                                const fileUri = userProfileApi.formatAvatarUrl(previewKey) || previewKey;
                                 return (
-                                  <ChatAttachmentImageItem
-                                    key={aIdx}
-                                    uri={fileUri}
+                                  <ChatAttachmentImage
+                                    key={att.id || aIdx}
+                                    uri={chatMedia.preview(msg.groupId, att.id) || fileUri}
+                                    fallbackUri={userProfileApi.formatAvatarUrl(att.fileKey) || att.fileKey}
+                                    visible={receipts.isImageVisible(msg.id)}
                                     width={att.width}
                                     height={att.height}
-                                    onPress={() => {
+                                    containerStyle={styles.chatAttachmentImgContainer}
+                                    imageStyle={styles.chatAttachmentImg}
+                                    onPress={async () => {
+                                      const key = await chatMedia.open(msg.groupId, msg.id, att);
+                                      if (!key) return;
                                       shouldAutoScrollRef.current = false;
-                                      setLightboxImageUrl(fileUri);
+                                      setLightboxImageUrl(userProfileApi.formatAvatarUrl(key) || key);
                                       setLightboxImageInfo({
                                         timeStr: detailedTimeStr || 'Vừa xong',
                                         senderName: senderName,
@@ -2026,56 +1988,93 @@ export function GroupScreen({
                             </Pressable>
                           )}
 
-                          {/* Khi ấn vào tin nhắn 1 lần: hiện thời gian gửi (giờ/ngày) và dòng "ai đã xem" chuẩn Messenger */}
-                          {isSelected && !isRecalled && (
-                            <View style={[styles.chatClickedDetailContainer, isMe ? { alignSelf: 'flex-end', marginRight: 4 } : { alignSelf: 'flex-start', marginLeft: 4 }]}>
-                              {/* Dòng thời gian gửi: ví dụ "14:30" (hôm nay) hoặc "Hôm qua lúc 14:30" hoặc "05/11/2026 lúc 14:30" */}
-                              {detailedTimeStr ? (
-                                <Text style={[styles.chatClickedDetailTimeText, isMe ? { textAlign: 'right' } : { textAlign: 'left' }]}>
-                                  {detailedTimeStr}
-                                </Text>
-                              ) : null}
-
-                              {/* Danh sách ai đã xem tin nhắn */}
-                              <View style={styles.chatClickedSeenBox}>
-                                <View style={styles.chatClickedSeenHeader}>
-                                  <FinanceIcon name="seen-eye" size={12} color="#059669" />
-                                  <Text style={styles.chatClickedSeenTitle}>
-                                    {allReadersOfMessage.length > 0
-                                      ? `Đã xem (${allReadersOfMessage.length}):`
-                                      : 'Chưa có ai xem'}
-                                  </Text>
-                                </View>
-                                {allReadersOfMessage.length > 0 && (
-                                  <View style={styles.chatClickedSeenAvatarsList}>
-                                    {allReadersOfMessage.map((sm) => {
-                                      const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
-                                      const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
-                                      const smAvatar = rawUrl ? userProfileApi.formatAvatarUrl(rawUrl) : null;
-                                      return (
-                                        <View key={sm.userId} style={styles.chatClickedSeenUserChip}>
-                                          <View style={styles.chatSeenAvatarCircle}>
-                                            {smAvatar ? (
-                                              <Image source={{ uri: smAvatar }} style={styles.chatSeenAvatarImg} />
-                                            ) : (
-                                              <Text style={styles.chatSeenAvatarChar}>{smName.slice(0, 1).toUpperCase()}</Text>
-                                            )}
-                                          </View>
-                                          <Text style={styles.chatClickedSeenUserName} numberOfLines={1}>{smName}</Text>
-                                        </View>
-                                      );
-                                    })}
-                                  </View>
-                                )}
-                              </View>
-                            </View>
-                          )}
-
                           {/* Action Bar nhanh khi bấm chọn tin nhắn (Thả cảm xúc + 3 chấm thao tác) - Chuyển sang Modal chuẩn iOS/Messenger */}
                           {/* (Đã được chuyển ra Modal overlay toàn màn hình để chạm bất cứ đâu bên ngoài đều tự tắt) */}
 
                         </View>
                       </View>
+
+                      {/* Khi ấn vào tin nhắn 1 lần: hiện avatar đã xem (trước giờ) + thời gian gửi, tách khỏi hàng [avatar + bubble] */}
+                      {isSelected && !isRecalled && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 6,
+                            marginTop: 2,
+                            marginBottom: 4,
+                            alignSelf: isMe ? 'flex-end' : 'flex-start',
+                            marginRight: isMe ? 4 : 0,
+                            marginLeft: isMe ? 0 : 40,
+                          }}
+                        >
+                          {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                              {allReadersOfMessage.map((sm, smIdx) => {
+                                const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                                const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                                const smAvatar = rawUrl ? userProfileApi.formatAvatarUrl(rawUrl) : null;
+                                return (
+                                  <View
+                                    key={sm.userId}
+                                    style={[
+                                      styles.chatSeenAvatarCircle,
+                                      smIdx > 0 && { marginLeft: -5 },
+                                    ]}
+                                  >
+                                    {smAvatar ? (
+                                      <Image source={{ uri: smAvatar }} style={styles.chatSeenAvatarImg} />
+                                    ) : (
+                                      <Text style={styles.chatSeenAvatarChar}>{smName.slice(0, 1).toUpperCase()}</Text>
+                                    )}
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          )}
+                          {detailedTimeStr ? (
+                            <Text style={[styles.chatClickedDetailTimeText, { marginBottom: 0 }, isMe ? { textAlign: 'right' } : { textAlign: 'left' }]}>
+                              {detailedTimeStr}
+                            </Text>
+                          ) : null}
+                        </View>
+                      )}
+
+                      {/* Avatar "đã xem" mặc định dưới tin nhắn mới nhất mỗi thành viên đã đọc (tách khỏi hàng [avatar + bubble]) */}
+                      {seenByMembers.length > 0 && !isRecalled && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            marginTop: 3,
+                            alignSelf: isMe ? 'flex-end' : 'flex-start',
+                            marginRight: isMe ? 4 : 0,
+                            marginLeft: isMe ? 0 : 40,
+                          }}
+                        >
+                          {seenByMembers.map((sm, smIdx) => {
+                            const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                            const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                            const smAvatar = rawUrl ? userProfileApi.formatAvatarUrl(rawUrl) : null;
+                            return (
+                              <View
+                                key={sm.userId}
+                                style={[
+                                  styles.chatSeenAvatarCircle,
+                                  smIdx > 0 && { marginLeft: -5 },
+                                ]}
+                              >
+                                {smAvatar ? (
+                                  <Image source={{ uri: smAvatar }} style={styles.chatSeenAvatarImg} />
+                                ) : (
+                                  <Text style={styles.chatSeenAvatarChar}>{smName.slice(0, 1).toUpperCase()}</Text>
+                                )}
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
                     </View>
                   );
                 })}
@@ -5928,10 +5927,10 @@ export function GroupScreen({
             {/* Vùng hiển thị toàn bộ ảnh vừa vặn màn hình */}
             {lightboxImageUrl && (
               <View style={styles.lightboxImageWrapper}>
-                <Image
-                  source={{ uri: lightboxImageUrl }}
+                <PrivateMediaImage
+                  uri={lightboxImageUrl}
                   style={styles.lightboxFullImage}
-                  resizeMode="contain"
+                  contentFit="contain"
                 />
               </View>
             )}

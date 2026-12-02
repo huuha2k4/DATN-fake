@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios';
 import { api } from '../../core/api/api';
+import { postMedia } from '../../core/api/mediaApi';
 import { getStoredUser } from '../../auth/api/authApi';
-import { compressImageForUpload } from '../../core/utils/imageCompress';
 import { invalidateQueryCache } from '../../core/utils/queryCache';
 
 export type GroupType = 'FAMILY' | 'ROOMMATE' | 'TRAVEL' | 'PROJECT' | 'COUPLE' | 'OTHER';
@@ -448,6 +448,7 @@ export interface SpendRequestItem {
   description: string;
   notes?: string;
   imageKey?: string;
+  thumbnailKey?: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   respondedByUserId?: string;
   respondedByUserName?: string;
@@ -993,35 +994,17 @@ export const groupApi = {
   },
 
   async uploadChildWalletAvatar(groupId: string, file: File): Promise<string> {
-    const compressedFile = await compressImageForUpload(file, {
-      maxDimension: 512,
-      quality: 0.82,
-      skipIfSmallerThanBytes: 80 * 1024,
-    });
-    const formData = new FormData();
-    formData.append('file', compressedFile);
-    const res = await api.post(`/groups/${groupId}/child-wallets/avatar`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return res.data?.avatarUrl || res.data?.fileKey || res.data?.data?.avatarUrl || '';
+    const response = await postMedia<{ avatarUrl?: string; fileKey?: string; data?: { avatarUrl?: string } }>(
+      `/groups/${groupId}/child-wallets/avatar`, file, 'avatar',
+    );
+    return response?.avatarUrl || response?.fileKey || response?.data?.avatarUrl || '';
   },
 
   async uploadMessageAttachment(groupId: string, file: File): Promise<MessageAttachmentItem> {
-    const compressedFile = await compressImageForUpload(file, {
-      maxDimension: 1600,
-      quality: 0.82,
-      skipIfSmallerThanBytes: 200 * 1024,
-    });
-    const formData = new FormData();
-    formData.append('file', compressedFile);
-    const res = await api.post(`/groups/${groupId}/messages/upload`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return res.data?.data || res.data;
+    const response = await postMedia<MessageAttachmentItem & { data?: MessageAttachmentItem }>(
+      `/groups/${groupId}/messages/upload`, file, 'attachment',
+    );
+    return response?.data || response;
   },
 
   // 7. Yêu cầu chi tiêu của bé (Xin tiền bố mẹ)

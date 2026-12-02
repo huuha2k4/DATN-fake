@@ -17,6 +17,7 @@ public class OcrReceiptResponse {
 
     private UUID id;
     private String imageUrl;
+    private String thumbnailUrl;
     private String kind;
     private String merchantName;
     private LocalDate transactionDate;

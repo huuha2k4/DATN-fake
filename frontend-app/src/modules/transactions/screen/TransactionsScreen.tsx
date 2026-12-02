@@ -1,5 +1,6 @@
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import React, { useEffect, useMemo, useState } from 'react';
+import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
   Dimensions,
@@ -32,6 +33,7 @@ import { findBankOrWalletPreset } from '../../accounts/constants/banksData';
 import { exportTransactionHistoryToExcel } from '../utils/exportTransactionHistoryHelper';
 import { ocrApi } from '../../scan-invoice/api';
 import { useAppTheme } from '../../../context/ThemeContext';
+import { PrivateMediaImage } from '../../core/components/PrivateMediaImage';
 import { useMobileQueryRevalidation } from '../../core/utils/useMobileQueryRevalidation';
 
 type Props = {
@@ -53,6 +55,8 @@ export interface TransactionItem {
   transactionTime?: string;
   receiptId?: string;
   receiptUrl?: string;
+  receiptThumbnailUrl?: string;
+  receiptImageStatus?: 'AVAILABLE' | 'UNVERIFIED' | 'MISSING' | 'NONE';
   note?: string;
   notes?: string;
   balanceBefore?: number;
@@ -101,6 +105,29 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   const [monthModalVisible, setMonthModalVisible] = useState(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
   const [selectedTxDetail, setSelectedTxDetail] = useState<TransactionItem | null>(null);
+  const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
+
+  const replaceReceipt = async (transactionId: string) => {
+    setUploadingReceiptId(transactionId);
+    try {
+      const selection = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
+      if (selection.canceled) return;
+      const asset = selection.assets[0];
+      const result = await transactionApi.uploadAttachment(transactionId, {
+        uri: asset.uri,
+        name: asset.fileName || 'receipt.jpg',
+        type: asset.mimeType || 'image/jpeg',
+        width: asset.width,
+        height: asset.height,
+      });
+      setSelectedTxDetail(current => current?.id === transactionId ? { ...current, ...result } : current);
+      setTransactions(current => current.map(item => item.id === transactionId ? { ...item, ...result } : item));
+    } catch (error) {
+      Alert.alert('Tải ảnh thất bại', error instanceof Error ? error.message : 'Vui lòng thử lại.');
+    } finally {
+      setUploadingReceiptId(null);
+    }
+  };
   const [fullReceiptUri, setFullReceiptUri] = useState<string | null>(null);
 
   // Chế độ chỉnh sửa & xóa giao dịch ngay trong Modal Chi tiết
@@ -505,6 +532,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               balanceBefore,
               balanceAfter,
               receiptUrl: item.imageKey || undefined,
+              receiptThumbnailUrl: item.thumbnailKey || undefined,
               category: {
                 id: item.categoryId || 'child_cat',
                 name: catName,
@@ -1183,7 +1211,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                                   },
                                 ]}
                               >
-                                <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />
+                                {tx.receiptThumbnailUrl ? (
+                                  <PrivateMediaImage uri={ocrApi.formatReceiptImageUrl(tx.receiptThumbnailUrl) || ''}
+                                    style={{ width: 24, height: 24, borderRadius: 4 }} contentFit="cover" />
+                                ) : <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />}
                                 <Text
                                   style={[
                                     styles.txReceiptBadgeText,
@@ -2141,6 +2172,28 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
 
                   {/* Ảnh hóa đơn đính kèm (nếu có) */}
                   {(() => {
+                    const status = selectedTxDetail.receiptImageStatus;
+                    if (!isChildAccount && (status === 'UNVERIFIED' || status === 'MISSING')) {
+                      return (
+                        <View style={[styles.receiptContainer, { borderColor: themeColors.cardBorder }]}>
+                          <Text style={{ color: themeColors.textPrimary }}>
+                            {status === 'UNVERIFIED'
+                              ? 'Ảnh đính kèm chưa được xác minh.'
+                              : 'Không tìm thấy tệp ảnh đính kèm.'}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={uploadingReceiptId !== null}
+                            onPress={() => void replaceReceipt(selectedTxDetail.id)}
+                            style={styles.receiptZoomBtn}
+                          >
+                            <Text style={[styles.receiptZoomBtnText, { color: themeColors.accentGreen }]}>
+                              {uploadingReceiptId === selectedTxDetail.id ? 'Đang tải ảnh lên…' : 'Tải lại ảnh đính kèm'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      );
+                    }
                     const resolvedReceiptUri = ocrApi.formatReceiptImageUrl(selectedTxDetail.receiptUrl);
                     if (!resolvedReceiptUri) return null;
                     return (
@@ -2205,10 +2258,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                             },
                           ]}
                         >
-                          <Image
-                            source={{ uri: resolvedReceiptUri }}
+                          <PrivateMediaImage
+                            uri={resolvedReceiptUri}
                             style={styles.receiptImage}
-                            resizeMode="contain"
+                            contentFit="contain"
                           />
                         </Pressable>
                       </View>
@@ -2605,10 +2658,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                     style={styles.fullReceiptBackdropPress}
                     onPress={() => setFullReceiptUri(null)}
                   >
-                    <Image
-                      source={{ uri: fullReceiptUri }}
+                    <PrivateMediaImage
+                      uri={fullReceiptUri}
                       style={styles.fullReceiptImage}
-                      resizeMode="contain"
+                      contentFit="contain"
                     />
                   </Pressable>
                 </View>

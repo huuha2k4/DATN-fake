@@ -65,6 +65,7 @@ public class TransactionService {
     private final CategoryRepository categoryRepository;
     private final FileUploadValidator fileUploadValidator;
     private final com.finance.finance.common.upload.ImageCompressionHelper imageCompressionHelper;
+    private final com.finance.finance.common.upload.MediaThumbnails mediaThumbnails;
     private final com.finance.finance.modules.notification.engine.BudgetAlerts budgetAlerts;
     private final com.finance.finance.modules.notification.engine.GoalMilestones goalMilestones;
     private final ChildWalletRepository childWalletRepository;
@@ -91,6 +92,7 @@ public class TransactionService {
         
         // Validate request based on transaction type
         validateTransactionRequest(request);
+        String receiptPath = resolveReceiptPath(userId, request);
         
         // Validate primary account
         Account account = accountRepository.findByIdAndUserId(request.getAccountId(), userId)
@@ -137,7 +139,7 @@ public class TransactionService {
         }
         
         // Build transaction entity
-        Transaction transaction = buildTransaction(userId, request);
+        Transaction transaction = buildTransaction(userId, request, receiptPath);
         transaction.setBalanceBefore(balanceBefore);
         transaction.setBalanceAfter(balanceAfter);
         
@@ -1120,7 +1122,27 @@ public class TransactionService {
         }
     }
     
-    private Transaction buildTransaction(UUID userId, CreateTransactionRequest request) {
+    private String resolveReceiptPath(UUID userId, CreateTransactionRequest request) {
+        String requestedPath = com.finance.finance.common.upload.AttachmentUrlSigner.stripQuery(request.getReceiptUrl());
+        if (request.getReceiptId() != null) {
+            var receipt = receiptRepository.findByIdAndUserId(request.getReceiptId(), userId)
+                    .orElseThrow(() -> new BusinessException("Receipt is unavailable"));
+            if (requestedPath != null && !requestedPath.isBlank() && !Objects.equals(requestedPath, receipt.getImageUrl())) {
+                throw new BusinessException("Receipt image does not match the selected receipt");
+            }
+            return receipt.getImageUrl();
+        }
+        if (requestedPath == null || requestedPath.isBlank()) {
+            return null;
+        }
+        if (!requestedPath.startsWith("/uploads/receipts/")
+                || !receiptRepository.existsByImageUrlAndUserId(requestedPath, userId)) {
+            throw new BusinessException("Receipt image is unavailable");
+        }
+        return requestedPath;
+    }
+
+    private Transaction buildTransaction(UUID userId, CreateTransactionRequest request, String receiptPath) {
         LocalTime time = request.getTransactionTime() != null ? 
                 request.getTransactionTime() : LocalTime.now();
         
@@ -1146,7 +1168,7 @@ public class TransactionService {
                 .toAccountId(request.getToAccountId())
                 .categoryId(request.getCategoryId())
                 .receiptId(request.getReceiptId())
-                .receiptUrl(com.finance.finance.common.upload.AttachmentUrlSigner.stripQuery(request.getReceiptUrl()))
+                .receiptUrl(receiptPath)
                 .type(request.getTransactionType())
                 .amount(request.getAmount())
                 .currencyCode(request.getCurrencyCode())
@@ -1308,26 +1330,53 @@ public class TransactionService {
         return transaction.getType() == TransactionType.EXPENSE ? transaction.getCategoryId() : null;
     }
 
+    private void discardRolledBackReceipt(java.nio.file.Path directory, String uploadId) {
+        for (String extension : List.of(".jpg", ".png", ".webp")) {
+            try {
+                java.nio.file.Files.deleteIfExists(directory.resolve(uploadId + extension));
+            } catch (java.io.IOException error) {
+                log.warn("Receipt rollback cleanup failed ({})", error.getClass().getSimpleName());
+            }
+        }
+    }
+
     /**
      * Upload an attachment/receipt image for a transaction.
      */
-    @Transactional
+    @Transactional(rollbackFor = java.io.IOException.class)
     public TransactionResponse uploadAttachment(UUID userId, UUID transactionId, org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
         Transaction transaction = transactionRepository.findByIdAndUserId(transactionId, userId)
-                .orElseThrow(() -> new TransactionNotFoundException("Transaction not found: " + transactionId));
+                .orElseThrow(() -> new BusinessException(
+                        "Transaction not found", "TRANSACTION_NOT_FOUND", org.springframework.http.HttpStatus.NOT_FOUND));
 
         FileUploadValidator.ValidatedUpload validated =
                 fileUploadValidator.validate(file, FileUploadValidator.Policy.RECEIPT);
 
         java.nio.file.Path uploadDir = java.nio.file.Paths.get("uploads", "receipts");
+        String uploadId = UUID.randomUUID().toString();
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == STATUS_ROLLED_BACK) {
+                            discardRolledBackReceipt(uploadDir, uploadId);
+                        }
+                    }
+                });
         com.finance.finance.common.upload.ImageCompressionHelper.SavedImage savedImage =
                 imageCompressionHelper.saveCompressed(
-                        file, uploadDir, UUID.randomUUID().toString(), validated, 1600, 0.85f);
+                        file, uploadDir, uploadId, validated, 1600, 0.85f);
 
         String receiptUrl = "/uploads/receipts/" + savedImage.filename();
         transaction.setReceiptUrl(receiptUrl);
-        transactionRepository.save(transaction);
-        log.info("Attached receipt image {} to transaction {}", receiptUrl, transactionId);
+        transaction.setUploadedReceiptPath(receiptUrl);
+        try {
+            transactionRepository.saveAndFlush(transaction);
+        } catch (org.springframework.dao.OptimisticLockingFailureException error) {
+            throw new BusinessException("The transaction changed during upload. Retry with the latest version.",
+                    "TRANSACTION_VERSION_CONFLICT", org.springframework.http.HttpStatus.CONFLICT);
+        }
+        mediaThumbnails.afterCommit(uploadDir.resolve(savedImage.filename()));
 
         Account account = transaction.getAccountId() != null ?
                 accountRepository.findById(transaction.getAccountId()).orElse(null) : null;
