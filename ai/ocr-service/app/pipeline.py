@@ -1,4 +1,7 @@
 # app/pipeline.py
+import logging
+from pathlib import Path
+
 import numpy as np
 
 from app.ocr_engine import OCREngine
@@ -9,13 +12,25 @@ from app.extractor import (
     extract_datetime, extract_merchant, strip_accents,
 )
 
-# Load ML extractor nếu model đã train
+logger = logging.getLogger("uvicorn.error")
+
+# Load the receipt line model and keep the existing rule-based fallback.
 try:
     from ml.predictor import MLExtractor
     _ml_extractor = MLExtractor()
     USE_ML = True
-except Exception:
+except Exception as error:
     USE_ML = False
+    logger.warning(
+        "OCR line ML unavailable | artifact=%s | reason=%s: %s | fallback=rules",
+        Path(__file__).resolve().parents[1] / "ml" / "line_classifier.pkl",
+        type(error).__name__, error,
+    )
+else:
+    logger.info(
+        "OCR line ML loaded | artifact=%s | model=%s",
+        Path(__file__).resolve().parents[1] / "ml" / "line_classifier.pkl", _ml_extractor.model_name,
+    )
 
 # ---------------------------------------------------------------------------
 # Keyword phân loại loại hóa đơn

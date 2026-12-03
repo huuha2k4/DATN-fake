@@ -1,4 +1,5 @@
 # app/main.py
+import logging
 import os
 from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
@@ -38,6 +39,7 @@ TAXONOMY_NAMES = {
 MAX_SIZE = 10 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png"}
 state: dict = {}
+logger = logging.getLogger("uvicorn.error")
 ocr_scan_slots = BoundedSemaphore(max(1, int(os.getenv("OCR_MAX_CONCURRENT_SCANS", "1"))))
 
 
@@ -54,9 +56,13 @@ async def reserve_scan_slot():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # --- OCR ---
-    engine = OCREngine()
+    try:
+        engine = OCREngine()
+    except (Exception, SystemExit) as error:
+        logger.error("PaddleOCR initialization failed | reason=%s: %s", type(error).__name__, error)
+        raise
     state["pipeline"] = ReceiptPipeline(engine, resize=True, contrast=True)
-    print("✅ OCR model loaded.")
+    logger.info("PaddleOCR loaded | api=%s | lang=vi", engine.version)
 
     # --- UserMemory ---
     from app.classify.memory import UserMemory
@@ -68,10 +74,21 @@ async def lifespan(app: FastAPI):
     try:
         from app.classify.predictor import CategoryPredictor
         state["classifier"] = CategoryPredictor(memory=memory)
-        print("✅ Classify model loaded.")
-    except Exception as e:
+    except Exception as error:
         state["classifier"] = None
-        print(f"[WARN] Classify model not loaded: {e}")
+        logger.warning("OCR category classifier unavailable | reason=%s: %s | fallback=no local category",
+                       type(error).__name__, error)
+
+    vision_mode = "gateway" if os.getenv("AI_GATEWAY_ENABLED") == "1" else "direct"
+    try:
+        vision_configured = is_gemini_vision_available()
+    except Exception as error:
+        # Report only the exception type because configuration may contain credentials.
+        logger.warning("Gemini Vision configuration check failed | mode=%s | reason=%s",
+                       vision_mode, type(error).__name__)
+    else:
+        logger.info("Gemini Vision | mode=%s | configuration=%s",
+                    vision_mode, "available" if vision_configured else "unavailable")
 
     yield
     state.clear()

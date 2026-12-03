@@ -1,4 +1,4 @@
-FROM python:3.10-slim AS base
+FROM python:3.11-slim AS base
 
 # Thư viện hệ thống cần cho OpenCV và PaddleOCR
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,9 +13,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy source code và dữ liệu classify
-COPY app ./app
-COPY classify_data ./classify_data
+# Runtime code, trained models and the existing classification data used at startup.
+COPY app/ ./app/
+COPY ml/__init__.py ml/predictor.py ml/train_line_classifier.py ml/line_classifier.pkl ./ml/
+COPY models/category_clf.joblib ./models/
+COPY classify_data/brands.csv classify_data/taxonomy.json classify_data/user_memory.db ./classify_data/
+
+# Check the packaged artifacts and dependency versions without initializing PaddleOCR weights.
+RUN python -c "from app.pipeline import USE_ML; from app.classify.predictor import CategoryPredictor; assert USE_ML, 'Receipt line model did not load'; assert CategoryPredictor()._model_loaded, 'Category model did not load'"
 
 # Model PaddleOCR sẽ được tải lần đầu khi container start
 # và được cache vào volume ocr_models (/root/.paddleocr)

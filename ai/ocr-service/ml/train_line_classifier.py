@@ -36,7 +36,6 @@ from sklearn.model_selection import GroupKFold, cross_val_score
 from sklearn.svm import LinearSVC
 
 ML_DIR = Path("ml")
-ML_DIR.mkdir(exist_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +255,7 @@ def build_dataset(csv_path: str, dev_filenames: set) -> tuple:
 # ---------------------------------------------------------------------------
 
 def train():
+    ML_DIR.mkdir(exist_ok=True)
     csv_path = "data/mcocr_train_df.csv/mcocr_train_df.csv"
     labels_path = "data/labels.csv"
 

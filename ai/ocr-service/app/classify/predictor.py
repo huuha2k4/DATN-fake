@@ -14,6 +14,7 @@ Cải tiến v2:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Optional
@@ -24,6 +25,9 @@ import numpy as np
 from .normalize import normalize, strip_legal_prefix
 from .dictionary import BrandDictionary
 from .memory import UserMemory
+
+logger = logging.getLogger("uvicorn.error")
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
 
 EXPENSE_CLASSES = {
     "food", "transport", "shopping", "bills",
@@ -108,14 +112,23 @@ class CategoryPredictor:
 
     def __init__(
         self,
-        model_path:    str = "models/category_clf.joblib",
-        brands_path:   str = "classify_data/brands.csv",
-        taxonomy_path: str = "classify_data/taxonomy.json",
+        model_path:    str | Path = SERVICE_ROOT / "models" / "category_clf.joblib",
+        brands_path:   str | Path = SERVICE_ROOT / "classify_data" / "brands.csv",
+        taxonomy_path: str | Path = SERVICE_ROOT / "classify_data" / "taxonomy.json",
         memory: Optional[UserMemory] = None,
         t_auto: float = 0.95,
         t_min:  float = 0.30,
     ):
-        self.brand_dict = BrandDictionary(brands_path)
+        brands_path = Path(brands_path).resolve()
+        model_path = Path(model_path).resolve()
+        try:
+            self.brand_dict = BrandDictionary(brands_path)
+        except Exception as error:
+            logger.warning("OCR brand dictionary unavailable | path=%s | reason=%s: %s",
+                           brands_path, type(error).__name__, error)
+            raise
+        logger.info("OCR brand dictionary loaded | path=%s | aliases=%s",
+                    brands_path, len(self.brand_dict.items))
         self.memory     = memory  # UserMemory — tầng cá nhân hóa
 
         self._model_loaded = False
@@ -133,14 +146,21 @@ class CategoryPredictor:
                 self.t_auto = bundle.get("t_auto", t_auto)
                 self.t_min  = bundle.get("t_min",  t_min)
                 self._model_loaded = True
-                print(f"Classify model loaded: {model_path} "
-                      f"({bundle.get('model_name','?')}) "
-                      f"t_auto={self.t_auto} t_min={self.t_min}")
-            except Exception as e:
-                print(f"[WARN] Không load được classify model: {e}")
+                logger.info(
+                    "OCR category ML loaded | artifact=%s | model=%s | t_auto=%s | t_min=%s",
+                    model_path, bundle.get("model_name", "?"), self.t_auto, self.t_min,
+                )
+            except Exception as error:
+                logger.warning(
+                    "OCR category ML unavailable | artifact=%s | reason=%s: %s | fallback=dictionary/rules/other",
+                    model_path, type(error).__name__, error,
+                )
                 self.t_auto, self.t_min = t_auto, t_min
         else:
-            print(f"[WARN] Classify model chưa có: {model_path}")
+            logger.warning(
+                "OCR category ML unavailable | artifact=%s | reason=file missing | fallback=dictionary/rules/other",
+                model_path,
+            )
             self.t_auto, self.t_min = t_auto, t_min
 
         self.taxonomy: dict = {}

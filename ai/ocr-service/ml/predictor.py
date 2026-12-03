@@ -25,7 +25,7 @@ from app.extractor import (
     EXCLUDE_KEYWORDS, TOTAL_KEYWORDS,
 )
 
-MODEL_PATH = Path("ml/line_classifier.pkl")
+MODEL_PATH = Path(__file__).resolve().with_name("line_classifier.pkl")
 
 
 class MLExtractor:
@@ -56,7 +56,6 @@ class MLExtractor:
             self.model = payload
             self.model_name = "unknown"
             self.feature_names = []
-        print(f"ML model loaded: {MODEL_PATH} ({self.model_name})")
 
     def predict_lines(self, lines: List[str]) -> List[str]:
         """Dự đoán nhãn cho từng dòng text (dùng context features)."""

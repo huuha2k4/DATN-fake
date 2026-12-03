@@ -37,7 +37,7 @@ venv\Scripts\activate        # Windows
 pip install -r requirements.txt
 ```
 
-> **Lưu ý:** Python 3.9–3.11 được khuyến nghị. PaddlePaddle có thể chưa hỗ trợ Python 3.12+.
+> Dùng Python 3.11 để khớp môi trường Docker và các phiên bản inference đã xác minh.
 
 ## Chạy service
 
@@ -74,10 +74,26 @@ streamlit run demo/streamlit_app.py
 
 ## Docker
 
-```bash
-docker build -t ocr-service .
-docker run -p 8001:8001 ocr-service
+Từ thư mục gốc repository, dựng riêng image OCR bằng cấu hình Compose.
+
+```powershell
+docker compose build ocr-service
 ```
+
+Image chứa mô hình dòng `ml/line_classifier.pkl` (GradientBoosting), mô hình danh mục `models/category_clf.joblib` (TF-IDF ký tự và Logistic Regression), `classify_data/brands.csv` và `classify_data/taxonomy.json`. Môi trường inference dùng Python 3.11 với scikit-learn 1.9.1 theo metadata của cả hai artifact, NumPy 1.26.4, SciPy 1.11.4 và joblib 1.5.1. Bước build kiểm tra hai artifact có thể nạp được. Các bộ dữ liệu huấn luyện và đánh giá nằm ngoài build context.
+
+Compose hiện chỉ gắn volume cache PaddleOCR. Nếu SQLite của container đã thay đổi so với dữ liệu gốc trong image, sao lưu nhất quán và chuẩn bị khôi phục trước khi thay container.
+
+```powershell
+$finoraOcrBackup = Join-Path $env:TEMP 'finora-ocr-user-memory.backup.db'
+docker cp ocr-service:/app/classify_data/user_memory.db $finoraOcrBackup
+docker compose up -d --no-deps ocr-service
+docker compose logs --tail 60 ocr-service
+docker compose exec -T ocr-service python -c "from app.pipeline import USE_ML; from app.classify.predictor import CategoryPredictor; print('line_ml=', USE_ML, 'category_ml=', CategoryPredictor()._model_loaded)"
+docker compose exec -T ocr-service python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/internal-health').read().decode())"
+```
+
+Dòng `OCR line ML loaded` và `OCR category ML loaded` xác nhận nạp model. Dòng `unavailable` cho biết lý do và nhánh dự phòng. Trạng thái cấu hình Gemini ở log khởi động chỉ phản ánh cấu hình; việc gọi Vision phụ thuộc kết quả audit.
 
 ## JSON trả về
 
