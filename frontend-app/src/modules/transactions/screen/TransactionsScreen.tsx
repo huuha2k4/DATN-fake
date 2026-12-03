@@ -1211,10 +1211,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                                   },
                                 ]}
                               >
-                                {tx.receiptThumbnailUrl ? (
-                                  <PrivateMediaImage uri={ocrApi.formatReceiptImageUrl(tx.receiptThumbnailUrl) || ''}
-                                    style={{ width: 24, height: 24, borderRadius: 4 }} contentFit="cover" />
-                                ) : <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />}
+                                <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />
                                 <Text
                                   style={[
                                     styles.txReceiptBadgeText,

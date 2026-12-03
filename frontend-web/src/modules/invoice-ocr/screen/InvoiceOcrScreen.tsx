@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { FinanceIcon, resolveCategoryIconName } from '../../core/components/FinanceIcon';
 import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { DatePicker } from '../../core/components/DatePicker';
 import { TimePicker24h } from '../../core/components/TimePicker24h';
 import { ocrApi, type OcrReceiptResult } from '../api/ocrApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
+import { findBankOrWalletPreset } from '../../account-management/constants/banksData';
 import { transactionApi, type CategoryItem } from '../../cash-flow-management/api/transactionApi';
 import { groupApi, type GroupFundResponse, type GroupResponse } from '../../group/api/groupApi';
 import { getStoredUser } from '../../auth/api/authApi';
@@ -767,13 +768,20 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                         isSelectedReceiptPaid ? 'cursor-default opacity-80' : 'cursor-pointer'
                       } ${
                         isCategoryDropdownOpen
-                          ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:bg-[#1F2937] ring-2 ring-[#007F53]/20'
-                          : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] hover:bg-white dark:hover:bg-[#1F2937] hover:border-[#c4dacf]'
+                          ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:!bg-[#1F2937] ring-2 ring-[#007F53]/20'
+                          : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:!bg-[#111827] hover:bg-white dark:hover:!bg-[#1F2937] hover:border-[#c4dacf]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="size-6 rounded-lg bg-emerald-100/80 dark:bg-emerald-950 text-[#007F53] dark:text-emerald-300 grid place-items-center shrink-0">
-                          <FinanceIcon name="shopping-bag" size={13} />
+                        <div
+                          className="size-6 rounded-lg grid place-items-center shrink-0"
+                          style={{ backgroundColor: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e' }}
+                        >
+                          <FinanceIcon
+                            name={resolveCategoryIconName(selectedCategoryObj?.icon, 'EXPENSE', selectedCategoryObj?.name)}
+                            size={13}
+                            color="#f43f5e"
+                          />
                         </div>
                         <span className="truncate text-xs font-bold text-gray-800 dark:text-white">
                           {selectedCategoryObj?.name || 'Chọn danh mục'}
@@ -810,7 +818,16 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                                 }`}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <span className={`size-2 rounded-full ${isSelected ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-slate-600'}`} />
+                                  <span
+                                    className="grid size-5 shrink-0 place-items-center rounded-md"
+                                    style={{ backgroundColor: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e' }}
+                                  >
+                                    <FinanceIcon
+                                      name={resolveCategoryIconName(c.icon, 'EXPENSE', c.name)}
+                                      size={11}
+                                      color="#f43f5e"
+                                    />
+                                  </span>
                                   <span className="truncate">{c.name}</span>
                                 </div>
                                 {isAiRecommended && (
@@ -853,14 +870,35 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                         isSelectedReceiptPaid || isChildAccount ? 'cursor-default opacity-80' : 'cursor-pointer'
                       } ${
                         isAccountDropdownOpen
-                          ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:bg-[#1F2937] ring-2 ring-[#007F53]/20'
-                          : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#111827] hover:bg-white dark:hover:bg-[#1F2937] hover:border-[#c4dacf]'
+                          ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:!bg-[#1F2937] ring-2 ring-[#007F53]/20'
+                          : 'border-[#e1ece4] dark:border-white/10 bg-[#F8FAFC] dark:!bg-[#111827] hover:bg-white dark:hover:!bg-[#1F2937] hover:border-[#c4dacf]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="size-6 rounded-lg bg-emerald-100/80 dark:bg-emerald-950 text-[#007F53] dark:text-emerald-300 grid place-items-center shrink-0">
-                          <FinanceIcon name={selectedGroupFund ? 'users' : 'wallet'} size={13} />
-                        </div>
+                        {(() => {
+                          if (selectedGroupFund) {
+                            return (
+                              <div className="size-6 rounded-lg bg-emerald-100/80 dark:bg-emerald-950 text-[#007F53] dark:text-emerald-300 grid place-items-center shrink-0">
+                                <FinanceIcon name="users" size={13} />
+                              </div>
+                            );
+                          }
+                          const preset = selectedAccountObj
+                            ? findBankOrWalletPreset(selectedAccountObj.bank?.id || selectedAccountObj.name)
+                            : undefined;
+                          if (preset?.logoUrl) {
+                            return (
+                              <span className="flex size-6 shrink-0 items-center justify-center rounded-lg !bg-white dark:!bg-white p-0.5 border border-gray-200 dark:border-white/20 overflow-hidden">
+                                <img src={preset.logoUrl} alt={preset.shortName} className="size-full object-contain scale-110" />
+                              </span>
+                            );
+                          }
+                          return (
+                            <div className="size-6 rounded-lg bg-emerald-100/80 dark:bg-emerald-950 text-[#007F53] dark:text-emerald-300 grid place-items-center shrink-0">
+                              <FinanceIcon name="wallet" size={13} />
+                            </div>
+                          );
+                        })()}
                         <div className="min-w-0 truncate">
                           <span className="text-xs font-bold text-gray-800 dark:text-white">
                             {selectedGroupFund
@@ -900,7 +938,17 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                                 }`}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <FinanceIcon name="bank" size={13} className="text-gray-400 shrink-0" />
+                                  {(() => {
+                                    const preset = findBankOrWalletPreset(a.bank?.id || a.name);
+                                    if (preset?.logoUrl) {
+                                      return (
+                                        <span className="flex size-5 shrink-0 items-center justify-center rounded-md !bg-white dark:!bg-white p-0.5 border border-gray-200 dark:border-white/20 overflow-hidden">
+                                          <img src={preset.logoUrl} alt={preset.shortName} className="size-full object-contain scale-110" />
+                                        </span>
+                                      );
+                                    }
+                                    return <FinanceIcon name="wallet" size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />;
+                                  })()}
                                   <span className="truncate font-semibold">{a.name}</span>
                                 </div>
                                 <span className="text-[11px] font-bold text-[#007F53] dark:text-emerald-400 shrink-0">
