@@ -91,12 +91,14 @@ const INACTIVITY_LIMIT_MS = 3 * 24 * 60 * 60 * 1000; // 3 ngày không vào app 
 interface StoredSession {
   user: User;
   lastActiveTime: number; // Timestamp ms
+  tokens?: AuthTokens; // Fallback only if SecureStore fails on device/Expo Go
 }
 
 // Memory cache token phục vụ phiên đăng nhập
 let currentAccessToken: string | null = null;
 let currentRefreshToken: string | null = null;
 let currentUser: User | null = null;
+let usedFileFallback = false;
 
 let onSessionExpiredCallback: (() => void) | null = null;
 
@@ -173,10 +175,14 @@ async function deleteSecureCredentials() {
   await SecureStore.deleteItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
 }
 
-async function saveSessionMetadata(user: User) {
+async function saveSessionMetadata(user: User, fallbackTokens?: AuthTokens) {
   const dir = FileSystem.documentDirectory;
   if (dir) {
-    const session: StoredSession = { user, lastActiveTime: Date.now() };
+    const session: StoredSession = {
+      user,
+      lastActiveTime: Date.now(),
+      ...(fallbackTokens ? { tokens: fallbackTokens } : {}),
+    };
     await FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session));
   }
 }
@@ -206,8 +212,16 @@ export const authStorage = {
     announce();
 
     void writeSession(async () => {
-      await saveSecureCredentials(JSON.stringify({ userId: user.id, tokens }));
-      await saveSessionMetadata(user);
+      let secureSaved = false;
+      try {
+        await saveSecureCredentials(JSON.stringify({ userId: user.id, tokens }));
+        const verified = await readSecureCredentials();
+        secureSaved = Boolean(verified);
+      } catch (err) {
+        console.warn('[Auth] SecureStore save failed, using FileSystem fallback:', err);
+      }
+      usedFileFallback = !secureSaved;
+      await saveSessionMetadata(user, secureSaved ? undefined : tokens);
     });
   },
 
@@ -242,7 +256,11 @@ export const authStorage = {
     if (!currentUser) return;
     currentUser = { ...currentUser, ...partial };
     const user = currentUser;
-    if (currentAccessToken) void writeSession(() => saveSessionMetadata(user));
+    const fallbackTokens =
+      usedFileFallback && currentAccessToken && currentRefreshToken
+        ? { access_token: currentAccessToken, refresh_token: currentRefreshToken, token_type: 'Bearer', expires_in: 900 }
+        : undefined;
+    if (currentAccessToken) void writeSession(() => saveSessionMetadata(user, fallbackTokens));
   },
 
   /**
@@ -310,7 +328,11 @@ export const authStorage = {
 
   touchActivity() {
     const user = currentUser;
-    if (user && currentAccessToken) void writeSession(() => saveSessionMetadata(user));
+    const fallbackTokens =
+      usedFileFallback && currentAccessToken && currentRefreshToken
+        ? { access_token: currentAccessToken, refresh_token: currentRefreshToken, token_type: 'Bearer', expires_in: 900 }
+        : undefined;
+    if (user && currentAccessToken) void writeSession(() => saveSessionMetadata(user, fallbackTokens));
   },
 
   async loadPersistedSession(): Promise<{ user: User; tokens: AuthTokens } | null> {
@@ -326,25 +348,40 @@ export const authStorage = {
       const content = await FileSystem.readAsStringAsync(path);
       if (!content) return null;
 
-      const session: StoredSession & { tokens?: unknown } = JSON.parse(content);
+      const session: StoredSession = JSON.parse(content);
       if (epoch !== sessionEpoch) return null;
-      // Sessions from older app versions contain plaintext tokens. Remove them and require sign-in.
-      if (session.tokens || !session.user?.id || Date.now() - (session.lastActiveTime || 0) > INACTIVITY_LIMIT_MS) {
+      if (!session.user?.id || Date.now() - (session.lastActiveTime || 0) > INACTIVITY_LIMIT_MS) {
         await writeSession(deletePersistedSession);
         return null;
       }
 
-      const stored = await readSecureCredentials();
-      if (epoch !== sessionEpoch) return null;
-      if (!stored) return null;
-      const credentials: { userId: string; tokens: AuthTokens } = JSON.parse(stored);
-      if (credentials.userId !== session.user.id || !credentials.tokens?.access_token || !credentials.tokens.refresh_token) {
+      let tokens: AuthTokens | null = null;
+      try {
+        const stored = await readSecureCredentials();
+        if (epoch !== sessionEpoch) return null;
+        if (stored) {
+          const credentials: { userId: string; tokens: AuthTokens } = JSON.parse(stored);
+          if (credentials.userId === session.user.id && credentials.tokens?.access_token && credentials.tokens.refresh_token) {
+            tokens = credentials.tokens;
+          }
+        }
+      } catch (err) {
+        console.warn('[Auth] SecureStore read failed:', err);
+      }
+
+      if (!tokens && session.tokens?.access_token && session.tokens?.refresh_token) {
+        tokens = session.tokens;
+      }
+
+      if (!tokens) {
         await writeSession(deletePersistedSession);
         return null;
       }
-      this.setAuth(session.user, credentials.tokens);
-      return { user: session.user, tokens: credentials.tokens };
-    } catch {
+
+      this.setAuth(session.user, tokens);
+      return { user: session.user, tokens };
+    } catch (err) {
+      console.warn('[Auth] loadPersistedSession error:', err);
       return null;
     }
   },

@@ -187,6 +187,7 @@ export function AiGatewayHistoryTab({
             onChange={(e) => onChangeFilters({ ...filters, window: e.target.value })}
             className="admin-input h-8 text-xs"
           >
+            <option value="all">Thời gian: Tất cả</option>
             <option value="1h">1 giờ gần nhất</option>
             <option value="24h">24 giờ gần nhất</option>
             <option value="7d">7 ngày gần nhất</option>

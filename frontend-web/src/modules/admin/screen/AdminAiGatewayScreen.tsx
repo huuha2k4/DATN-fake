@@ -37,7 +37,7 @@ const TABS: readonly { id: TabKey; name: string; icon: IconName }[] = [
 export function AdminAiGatewayScreen() {
   const outletCtx = useOutletContext<{ onNotify?: (msg: string) => void } | null>();
   const [tab, setTab] = useState<TabKey>('overview');
-  const [windowRange, setWindowRange] = useState('24h');
+  const [windowRange, setWindowRange] = useState('all');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,7 +60,7 @@ export function AdminAiGatewayScreen() {
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyPage, setHistoryPage] = useState(0);
   const [historyFilters, setHistoryFilters] = useState({
-    window: '24h',
+    window: 'all',
     service: '',
     alias: '',
     eventType: '',

@@ -50,18 +50,27 @@ class GatewayHistory {
     static Filter filter(Map<String,String> query) {
         try {
             Instant to = query.containsKey("to") ? Instant.parse(query.get("to")) : Instant.now();
-            Duration span = switch (query.getOrDefault("window", "24h")) {
-                case "1h" -> Duration.ofHours(1);
-                case "24h" -> Duration.ofDays(1);
-                case "7d" -> Duration.ofDays(7);
-                case "30d" -> Duration.ofDays(30);
-                default -> throw new IllegalArgumentException();
-            };
-            Instant from = query.containsKey("from") ? Instant.parse(query.get("from")) : to.minus(span);
-            if (!from.isBefore(to) || Duration.between(from,to).compareTo(Duration.ofDays(31)) > 0
-                    || to.isAfter(Instant.now().plusSeconds(300))) throw new IllegalArgumentException();
-            var args = new MapSqlParameterSource().addValue("from", Timestamp.from(from)).addValue("to", Timestamp.from(to));
-            var predicates = new StringBuilder(" WHERE completed_at>=:from AND completed_at<:to");
+            if (to.isAfter(Instant.now().plusSeconds(300))) throw new IllegalArgumentException();
+            String window = query.getOrDefault("window", "24h");
+            var args = new MapSqlParameterSource().addValue("to", Timestamp.from(to));
+            var predicates = new StringBuilder(" WHERE completed_at<:to");
+            Instant from;
+            if ("all".equals(window)) {
+                from = Instant.EPOCH;
+            } else {
+                Duration span = switch (window) {
+                    case "1h" -> Duration.ofHours(1);
+                    case "24h" -> Duration.ofDays(1);
+                    case "7d" -> Duration.ofDays(7);
+                    case "30d" -> Duration.ofDays(30);
+                    default -> throw new IllegalArgumentException();
+                };
+                from = query.containsKey("from") ? Instant.parse(query.get("from")) : to.minus(span);
+                if (!from.isBefore(to) || Duration.between(from,to).compareTo(Duration.ofDays(31)) > 0)
+                    throw new IllegalArgumentException();
+                args.addValue("from", Timestamp.from(from));
+                predicates.append(" AND completed_at>=:from");
+            }
             boolean tests = "true".equals(query.get("includeTests"))
                     || query.containsKey("testMode") || List.of("HEALTH_CHECK","LOAD_TEST").contains(query.getOrDefault("service",""))
                     || List.of("HEALTH_CHECK","LOAD_TEST").contains(query.getOrDefault("eventType",""));
@@ -111,7 +120,13 @@ class GatewayHistory {
         long success = ((Number) result.get("successes")).longValue();
         result.put("success_rate", count == 0 ? null : success * 100.0 / count);
         result.put("error_rate", count == 0 ? null : (count - success) * 100.0 / count);
-        result.put("throughput_per_second", (double) count / Math.max(1, Duration.between(filter.from, filter.to).toSeconds()));
+        long spanSeconds = filter.from.equals(Instant.EPOCH)
+                ? Math.max(1, Duration.between(
+                        Optional.ofNullable(sql.queryForObject("SELECT min(completed_at) FROM" + TABLE + filter.where, filter.arguments, Timestamp.class))
+                                .map(Timestamp::toInstant).orElse(filter.to),
+                        filter.to).toSeconds())
+                : Math.max(1, Duration.between(filter.from, filter.to).toSeconds());
+        result.put("throughput_per_second", (double) count / spanSeconds);
         result.put("peak_throughput_per_second", sql.queryForObject("SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM"
                 + TABLE + filter.where + " AND " + ATTEMPT + " GROUP BY date_trunc('second',completed_at)) t", filter.arguments, Long.class));
         result.put("average_logical_elapsed_ms", sql.queryForObject("SELECT avg(elapsed) FROM (SELECT max(request_elapsed_ms) elapsed FROM"

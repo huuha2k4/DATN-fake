@@ -57,11 +57,27 @@ export function formatPct(val: number | null | undefined, digits = 1): string {
   return `${Number(val).toFixed(digits)}%`;
 }
 
-export function formatTimeShort(iso: string | null | undefined): string {
+export function formatTimeShort(iso: string | null | undefined, includeDate = false): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  if (!includeDate) return time;
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  return `${day}/${month} ${time}`;
+}
+
+function seriesSpansMultipleDays(series: Record<string, any>[]): boolean {
+  if (series.length < 2) return false;
+  const first = new Date(pBucket(series[0]) || '');
+  const last = new Date(pBucket(series[series.length - 1]) || '');
+  if (Number.isNaN(first.getTime()) || Number.isNaN(last.getTime())) return false;
+  return (
+    first.getFullYear() !== last.getFullYear() ||
+    first.getMonth() !== last.getMonth() ||
+    first.getDate() !== last.getDate()
+  );
 }
 
 export function formatDateTime(iso: string | number | null | undefined): string {
@@ -158,10 +174,11 @@ export function TrafficAreaChart({
   const failures = series.map((p) => Number(p.failures ?? 0));
   const maxVal = Math.max(10, ...totals);
 
+  const multiDay = seriesSpansMultipleDays(series);
   const pts = totals.map((val, idx) => {
     const x = padL + (series.length === 1 ? innerW / 2 : (idx / (series.length - 1)) * innerW);
     const y = padT + innerH - (val / maxVal) * innerH;
-    return { x, y, val, label: formatTimeShort(pBucket(series[idx])) };
+    return { x, y, val, label: formatTimeShort(pBucket(series[idx]), multiDay) };
   });
 
   const failPts = failures.map((val, idx) => {
@@ -264,6 +281,7 @@ export function QuotaUsageChart({
   const hasLimits = Boolean(rpmLimit || tpmLimit || rpdLimit);
   let cumulativeReq = 0;
 
+  const multiDay = seriesSpansMultipleDays(series);
   const pointsData = series.map((row) => {
     const reqs = Number(row.provider_attempts ?? row.logical_requests ?? 0);
     const toks = Number(row.input_tokens ?? 0) + Number(row.output_tokens ?? 0);
@@ -271,16 +289,17 @@ export function QuotaUsageChart({
     const avgTpm = toks / bucketMinutes;
     cumulativeReq += reqs;
     return {
-      label: formatTimeShort(pBucket(row)),
+      label: formatTimeShort(pBucket(row), multiDay),
       rpmVal: rpmLimit ? Math.min(100, (avgRpm * 100) / rpmLimit) : avgRpm,
       tpmVal: tpmLimit ? Math.min(100, (avgTpm * 100) / tpmLimit) : avgTpm / 1000,
       rpdVal: rpdLimit ? Math.min(100, (cumulativeReq * 100) / rpdLimit) : cumulativeReq,
     };
   });
 
+  const peakPct = Math.max(0, ...pointsData.flatMap((d) => [d.rpmVal, d.tpmVal, d.rpdVal]));
   const maxY = hasLimits
-    ? 100
-    : Math.max(10, ...pointsData.flatMap((d) => [d.rpmVal, d.tpmVal, d.rpdVal]));
+    ? ([2, 5, 10, 20, 50, 100].find((cap) => peakPct <= cap * 0.9) ?? 100)
+    : Math.max(10, peakPct);
 
   const buildPath = (getter: (d: (typeof pointsData)[0]) => number) =>
     pointsData
@@ -291,10 +310,14 @@ export function QuotaUsageChart({
       })
       .join(' ');
 
-  const ticks = [0, 0.2, 0.4, 0.6, 0.8, 1].map((r) => ({
-    y: padT + innerH - r * innerH,
-    label: hasLimits ? `${Math.round(r * 100)}%` : `${Math.round(r * maxY)}`,
-  }));
+  const ticks = [0, 0.2, 0.4, 0.6, 0.8, 1].map((r) => {
+    const val = r * maxY;
+    const pctLabel = maxY < 10 ? `${Number(val.toFixed(1))}%` : `${Math.round(val)}%`;
+    return {
+      y: padT + innerH - r * innerH,
+      label: hasLimits ? pctLabel : `${Math.round(val)}`,
+    };
+  });
 
   const labelStep = Math.max(1, Math.floor(pointsData.length / 5));
 

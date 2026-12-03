@@ -158,6 +158,7 @@ export function AiGatewayOverviewTab({
                 onChange={(e) => onChangeWindow(e.target.value)}
                 className="admin-input h-8 px-2.5 text-xs"
               >
+                <option value="all">Tất cả</option>
                 <option value="1h">1 giờ</option>
                 <option value="24h">24 giờ</option>
                 <option value="7d">7 ngày</option>
