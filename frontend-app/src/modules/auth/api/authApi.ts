@@ -84,6 +84,7 @@ import { clearMobileQueryCache, setMobileCacheScopeResolver } from '../../core/u
 
 const AUTH_FILE_NAME = 'finora_auth_session.json';
 const CREDENTIALS_KEY = 'finora.auth.credentials';
+const SECURE_CHUNK_SIZE = 1800;
 const SECURE_OPTIONS = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const INACTIVITY_LIMIT_MS = 3 * 24 * 60 * 60 * 1000; // 3 ngày không vào app mới thu hồi
 
@@ -111,10 +112,66 @@ export function subscribeMobileAuth(listener: () => void) {
 const announce = () => authListeners.forEach(listener => listener());
 let persistedSessionWork = Promise.resolve();
 function writeSession(operation: () => Promise<void>) {
-  persistedSessionWork = persistedSessionWork.then(operation).catch(() => {});
+  persistedSessionWork = persistedSessionWork.then(operation).catch((err) => {
+    console.warn('[Auth] writeSession error:', err);
+  });
   return persistedSessionWork;
 }
 
+async function saveSecureCredentials(payload: string) {
+  const chunks: string[] = [];
+  for (let i = 0; i < payload.length; i += SECURE_CHUNK_SIZE) {
+    chunks.push(payload.slice(i, i + SECURE_CHUNK_SIZE));
+  }
+  const prevRaw = await SecureStore.getItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS).catch(() => null);
+  let prevCount = 0;
+  if (prevRaw) {
+    try {
+      const parsed = JSON.parse(prevRaw);
+      if (typeof parsed?.count === 'number') prevCount = parsed.count;
+    } catch { /* ignore */ }
+  }
+  for (let i = 0; i < chunks.length; i++) {
+    await SecureStore.setItemAsync(`${CREDENTIALS_KEY}.chunk.${i}`, chunks[i], SECURE_OPTIONS);
+  }
+  await SecureStore.setItemAsync(CREDENTIALS_KEY, JSON.stringify({ count: chunks.length }), SECURE_OPTIONS);
+  for (let i = chunks.length; i < prevCount; i++) {
+    await SecureStore.deleteItemAsync(`${CREDENTIALS_KEY}.chunk.${i}`, SECURE_OPTIONS).catch(() => {});
+  }
+}
+
+async function readSecureCredentials(): Promise<string | null> {
+  const raw = await SecureStore.getItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
+  if (!raw) return null;
+  try {
+    const meta = JSON.parse(raw);
+    if (typeof meta?.count === 'number' && meta.count > 0) {
+      const parts: string[] = [];
+      for (let i = 0; i < meta.count; i++) {
+        const chunk = await SecureStore.getItemAsync(`${CREDENTIALS_KEY}.chunk.${i}`, SECURE_OPTIONS);
+        if (chunk == null) return null;
+        parts.push(chunk);
+      }
+      return parts.join('');
+    }
+  } catch { /* fallback to raw */ }
+  return raw;
+}
+
+async function deleteSecureCredentials() {
+  const raw = await SecureStore.getItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS).catch(() => null);
+  if (raw) {
+    try {
+      const meta = JSON.parse(raw);
+      if (typeof meta?.count === 'number') {
+        for (let i = 0; i < meta.count; i++) {
+          await SecureStore.deleteItemAsync(`${CREDENTIALS_KEY}.chunk.${i}`, SECURE_OPTIONS).catch(() => {});
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  await SecureStore.deleteItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
+}
 
 async function saveSessionMetadata(user: User) {
   const dir = FileSystem.documentDirectory;
@@ -127,7 +184,7 @@ async function saveSessionMetadata(user: User) {
 async function deletePersistedSession() {
   const dir = FileSystem.documentDirectory;
   try {
-    await SecureStore.deleteItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
+    await deleteSecureCredentials();
   } finally {
     if (dir) await FileSystem.deleteAsync(`${dir}${AUTH_FILE_NAME}`, { idempotent: true });
   }
@@ -149,7 +206,7 @@ export const authStorage = {
     announce();
 
     void writeSession(async () => {
-      await SecureStore.setItemAsync(CREDENTIALS_KEY, JSON.stringify({ userId: user.id, tokens }), SECURE_OPTIONS);
+      await saveSecureCredentials(JSON.stringify({ userId: user.id, tokens }));
       await saveSessionMetadata(user);
     });
   },
@@ -277,7 +334,7 @@ export const authStorage = {
         return null;
       }
 
-      const stored = await SecureStore.getItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
+      const stored = await readSecureCredentials();
       if (epoch !== sessionEpoch) return null;
       if (!stored) return null;
       const credentials: { userId: string; tokens: AuthTokens } = JSON.parse(stored);
