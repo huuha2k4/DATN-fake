@@ -1,13 +1,23 @@
 import { compareMessages } from '../../core/realtime/history';
+import { MediaUploadBusyError } from '../../core/utils/mediaUploadRetry';
 import { useGroupRevocation, useTypingReporter } from '../../core/realtime/hooks';
 import { realtime } from '../../core/realtime/client';
 import { useLayoutEffect } from 'react';
 import { useChatHistory } from '../api/useChatHistory';
+import { getUsableChatAttachmentUrl } from '../api/chatAttachmentUrls';
+import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { refreshResource, usePolledResource } from '../../core/utils/restPolling';
 import type { ChatSummary } from '../api/groupApi';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { isAxiosError } from 'axios';
+import {
+  Users,
+  Search,
+  X,
+  Check,
+  UserPlus,
+} from 'lucide-react';
 import { FinanceIcon, resolveCategoryIconName, type IconName } from '../../core/components/FinanceIcon';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { DatePicker } from '../../core/components/DatePicker';
@@ -182,6 +192,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   // File / Image Attachment State
   const [selectedAttachment, setSelectedAttachment] = useState<File | null>(null);
   const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null);
+  const sentImagePreviews = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (attachmentPreviewUrl) return () => URL.revokeObjectURL(attachmentPreviewUrl);
+  }, [attachmentPreviewUrl]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -684,10 +698,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
 
   const handleClearAttachment = () => {
     setSelectedAttachment(null);
-    if (attachmentPreviewUrl) {
-      URL.revokeObjectURL(attachmentPreviewUrl);
-      setAttachmentPreviewUrl(null);
-    }
+    setAttachmentPreviewUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
@@ -725,6 +736,19 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
       const sent = await groupApi.sendMessage(group, text, undefined, draft.attachments, draft.key);
       if (sendEpoch !== realtime.generation || realtime.isRevoked(group)) return;
+      const sentAttachmentId = sent.attachments?.[0]?.id;
+      if (file?.type.startsWith('image/') && sentAttachmentId && mediaRoomRef.current === group) {
+        const previews = sentImagePreviews.current;
+        const oldest = previews.keys().next().value;
+        if (previews.size >= 8 && oldest) {
+          const oldUrl = previews.get(oldest);
+          if (oldUrl) URL.revokeObjectURL(oldUrl);
+          previews.delete(oldest);
+        }
+        const previous = previews.get(sentAttachmentId);
+        if (previous) URL.revokeObjectURL(previous);
+        previews.set(sentAttachmentId, URL.createObjectURL(file));
+      }
       draftSendRef.current = null;
       setNewMessageText((current) => current.trim() === text ? '' : current);
       if (attachmentDraftRef.current === file) handleClearAttachment();
@@ -732,8 +756,9 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       setTimeout(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 50);
-    } catch {
-      onNotify('Không thể gửi tin nhắn hoặc tệp đính kèm');
+    } catch (error) {
+      onNotify(error instanceof MediaUploadBusyError
+        ? error.message : 'Không thể gửi tin nhắn hoặc tệp đính kèm');
     } finally {
       setIsSendingMessage(false);
       setIsUploadingAttachment(false);
@@ -794,6 +819,16 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   }, [searchParams, childWallets, selectedGroup?.groupType]);
 
   const roomId = activeTab === 'CHAT' ? selectedGroup?.id : undefined;
+  const mediaRoomRef = useRef(roomId);
+  mediaRoomRef.current = roomId;
+  const mediaEpoch = getWebSessionEpoch();
+  useLayoutEffect(() => {
+    const previews = sentImagePreviews.current;
+    return () => {
+      previews.forEach(url => URL.revokeObjectURL(url));
+      previews.clear();
+    };
+  }, [roomId, mediaEpoch]);
   useTypingReporter(roomId, newMessageText, groupApi.reportTyping);
   useGroupRevocation((group) => {
     setGroups(rows => rows.filter(item => item.id !== group));
@@ -1532,8 +1567,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       } else {
         onNotify('Không thể tải ảnh đại diện lên máy chủ');
       }
-    } catch {
-      onNotify('Lỗi khi tải ảnh đại diện lên');
+    } catch (error) {
+      onNotify(error instanceof MediaUploadBusyError ? error.message : 'Lỗi khi tải ảnh đại diện lên');
     } finally {
       if (isEdit) {
         setIsUploadingEditAvatar(false);
@@ -2302,9 +2337,19 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                         <span>← Danh sách</span>
                       </button>
                     )}
-                    <span className="rounded-md bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-[#007F53] dark:text-emerald-400">
-                      {getGroupTypeLabel(selectedGroup.groupType).label}
-                    </span>
+                    {(() => {
+                      const typeMeta = getGroupTypeLabel(selectedGroup.groupType);
+                      return (
+                        <span
+                          title={typeMeta.label}
+                          aria-label={typeMeta.label}
+                          className="grid size-9 shrink-0 place-items-center rounded-xl border border-transparent bg-[var(--type-bg)] text-[var(--type-color)] dark:bg-slate-800/90 dark:border-slate-700/80 dark:brightness-125"
+                          style={{ '--type-bg': typeMeta.bg, '--type-color': typeMeta.color } as React.CSSProperties}
+                        >
+                          <FinanceIcon name={typeMeta.icon} size={18} color="currentColor" />
+                        </span>
+                      );
+                    })()}
                     <h2 className="text-xl font-bold text-[#0F172A] dark:text-slate-100 m-0">
                       {selectedGroup.name}
                     </h2>
@@ -2347,29 +2392,29 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
               </div>
 
               {/* Sub-tabs Navigation */}
-              <div className="flex border-b border-[#E2E8F0] dark:border-slate-800 gap-2 sm:gap-4 overflow-x-auto no-scrollbar shrink-0">
+              <div className="flex items-center border-b border-[#E2E8F0] dark:border-slate-800 gap-1 overflow-x-auto no-scrollbar shrink-0">
                 {!isChildAccount && (
                   <>
                     <button
                       type="button"
                       onClick={() => setActiveTab('OVERVIEW')}
-                      className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'OVERVIEW'
-                        ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                        : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'OVERVIEW'
+                        ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                        : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                         }`}
                     >
-                      <FinanceIcon name="chart" size={15} />
+                      <FinanceIcon name="chart" size={17} />
                       <span>Tổng quan</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveTab('EXPENSES')}
-                      className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'EXPENSES'
-                        ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                        : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'EXPENSES'
+                        ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                        : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                         }`}
                     >
-                      <FinanceIcon name="file-text" size={15} />
+                      <FinanceIcon name="file-text" size={17} />
                       <span>Thu & chi</span>
                     </button>
                   </>
@@ -2377,12 +2422,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                 <button
                   type="button"
                   onClick={() => setActiveTab('CHAT')}
-                  className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'CHAT'
-                    ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                    : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'CHAT'
+                    ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                    : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                     }`}
                 >
-                  <FinanceIcon name="message-square" size={15} />
+                  <FinanceIcon name="message-square" size={17} />
                   <span>Trò chuyện</span>
                   {unreadCount > 0 && (
                     <span className="px-1.5 py-0.2 min-w-[18px] text-[10px] font-semibold bg-red-500 text-white rounded-full grid place-items-center animate-pulse shadow-xs">
@@ -2393,24 +2438,24 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                 <button
                   type="button"
                   onClick={() => setActiveTab('MEMBERS')}
-                  className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'MEMBERS'
-                    ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                    : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'MEMBERS'
+                    ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                    : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                     }`}
                 >
-                  <FinanceIcon name="users" size={15} />
+                  <FinanceIcon name="users" size={17} />
                   <span>Thành viên</span>
                 </button>
                 {!isChildAccount && selectedGroup.groupType === 'FAMILY' && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('CHILD_WALLETS')}
-                    className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'CHILD_WALLETS'
-                      ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'CHILD_WALLETS'
+                      ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                      : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                       }`}
                   >
-                    <FinanceIcon name="wallet" size={15} />
+                    <FinanceIcon name="wallet" size={17} />
                     <span>Ví trẻ em</span>
                   </button>
                 )}
@@ -2419,12 +2464,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                     <button
                       type="button"
                       onClick={() => setActiveTab('BALANCES')}
-                      className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'BALANCES'
-                        ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                        : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'BALANCES'
+                        ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                        : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                         }`}
                     >
-                      <FinanceIcon name="refresh" size={15} />
+                      <FinanceIcon name="refresh" size={17} />
                       <span>Cân đối & bù trừ</span>
                     </button>
                   </>
@@ -2433,12 +2478,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                   <button
                     type="button"
                     onClick={() => setActiveTab('SETTINGS')}
-                    className={`pb-3 text-xs font-bold transition border-b-2 flex items-center gap-1.5 whitespace-nowrap ${activeTab === 'SETTINGS'
-                      ? 'border-[#007F53] text-[#007F53] dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    className={`flex-1 min-w-fit justify-center py-3 px-3 rounded-t-xl text-[13.5px] font-semibold transition border-b-2 flex items-center gap-2 whitespace-nowrap ${activeTab === 'SETTINGS'
+                      ? 'border-[#059669] text-[#059669] bg-emerald-50/50 dark:border-emerald-400 dark:text-emerald-400 dark:bg-emerald-950/25'
+                      : 'border-transparent text-[#64748B] hover:text-[#0F172A] hover:bg-slate-50/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800/40'
                       }`}
                   >
-                    <FinanceIcon name="settings" size={15} />
+                    <FinanceIcon name="settings" size={17} />
                     <span>Cài đặt</span>
                   </button>
                 )}
@@ -2456,16 +2501,28 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                   {/* Tab 0: Tổng quan (Overview) */}
                   {activeTab === 'OVERVIEW' && (
                     <div className="flex flex-col gap-6">
-                      <GroupOverviewHeaderAndPeriod
-                        currentUserId={currentUser?.id}
-                        groupType={selectedGroup.groupType}
-                        useContributionPeriods={Boolean(financeConfig?.useContributionPeriods)}
-                        isLeader={isLeader}
-                        periodActionBusy={periodActionBusy}
-                        activeContributionPeriod={activeContributionPeriod}
-                        fundBalance={groupFund?.balance || 0}
-                        totalExpenses={balances?.totalGroupExpenses || selectedGroup.totalExpenses || 0}
-                        expensesCount={expenses.length}
+                      {(() => {
+                        const now = new Date();
+                        const curYear = now.getFullYear();
+                        const curMonth = now.getMonth();
+                        const monthlyExpenses = expenses.filter((exp) => {
+                          const raw = exp.expenseDate || exp.createdAt;
+                          if (!raw) return false;
+                          const d = new Date(raw);
+                          return !Number.isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth;
+                        });
+                        const monthlyExpenseTotal = monthlyExpenses.reduce((sum, exp) => sum + Number(exp.amount || 0), 0);
+                        return (
+                          <GroupOverviewHeaderAndPeriod
+                            currentUserId={currentUser?.id}
+                            groupType={selectedGroup.groupType}
+                            useContributionPeriods={Boolean(financeConfig?.useContributionPeriods)}
+                            isLeader={isLeader}
+                            periodActionBusy={periodActionBusy}
+                            activeContributionPeriod={activeContributionPeriod}
+                            fundBalance={groupFund?.balance || 0}
+                            totalExpenses={monthlyExpenseTotal}
+                            expensesCount={monthlyExpenses.length}
                         members={members}
                         memberName={memberName}
                         childWalletsCount={childWallets.length}
@@ -2525,6 +2582,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                           });
                         }}
                       />
+                        );
+                      })()}
 
                       {financeConfig?.useContributionPeriods && (
                         <>
@@ -3321,17 +3380,28 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                                       if (isImg) {
                                                         return (
                                                           <div
-                                                            key={attIdx}
+                                                            key={att.id || attIdx}
                                                             className={`block overflow-hidden ${roundedClasses} border border-black/10 max-w-[260px] shadow-xs cursor-pointer hover:opacity-95 transition`}
-                                                            onClick={(e) => {
+                                                            onClick={async (e) => {
                                                               e.stopPropagation();
-                                                              setLightboxImageUrl(fileUrl);
+                                                              const key = await getUsableChatAttachmentUrl(msg.groupId, msg.id, att);
+                                                              if (key && mediaRoomRef.current === msg.groupId) {
+                                                                setLightboxImageUrl(userApi.getAvatarUrl(key));
+                                                              }
                                                             }}
                                                             title="Bấm để phóng to ảnh"
                                                           >
-                                                            <img
-                                                              src={fileUrl}
+                                                            <LazyMediaImage
+                                                              src={(att.id && sentImagePreviews.current.get(att.id))
+                                                                || (att.thumbnailKey ? userApi.getAvatarUrl(att.thumbnailKey) : fileUrl)}
+                                                              fallbackSrc={fileUrl || undefined}
                                                               alt={att.fileName || 'Attached Image'}
+                                                              width={att.width}
+                                                              height={att.height}
+                                                              placeholderStyle={{
+                                                                width: Math.min(att.width || 260, 260),
+                                                                aspectRatio: att.width && att.height ? att.width / att.height : 4 / 3,
+                                                              }}
                                                               className="w-full max-h-64 object-cover"
                                                             />
                                                           </div>
@@ -3505,50 +3575,15 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                             </span>
                                           </button>
                                         )}
+                                      </div>
+                                    </div>
 
-                                        {/* Timestamp & Clicked details: Shown ONLY when this message is clicked */}
-                                        {selectedMessageTimeId === msg.id && (
-                                          <div className={`flex items-center gap-1.5 mt-1 px-1 animate-fadeIn ${isMe ? 'self-end' : 'self-start'}`}>
-                                            <span className="text-[9px] text-[#8fa397] dark:text-slate-500">
-                                              {timeStr}
-                                            </span>
-                                            {/* If clicked on an older message where seenByMembers is empty, show who read this message */}
-                                            {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
-                                              <div className="flex items-center -space-x-1 ml-1" title="Những người đã xem tin nhắn này">
-                                                {allReadersOfMessage.map((sm) => {
-                                                  const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
-                                                  const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
-                                                  const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
-                                                  return (
-                                                    <div
-                                                      key={sm.userId}
-                                                      className="size-3.5 rounded-full border border-white dark:border-slate-900 overflow-hidden bg-emerald-100 dark:bg-slate-700 text-[#007F53] dark:text-emerald-300 text-[7px] font-bold flex items-center justify-center shadow-xs"
-                                                      title={`${smName} đã xem`}
-                                                    >
-                                                      {smAvatar ? (
-                                                        <img
-                                                          src={smAvatar}
-                                                          alt={smName}
-                                                          className="size-full object-cover"
-                                                          onError={(e) => {
-                                                            (e.target as HTMLElement).style.display = 'none';
-                                                          }}
-                                                        />
-                                                      ) : (
-                                                        smName.charAt(0).toUpperCase()
-                                                      )}
-                                                    </div>
-                                                  );
-                                                })}
-                                              </div>
-                                            )}
-                                          </div>
-                                        )}
-
-                                        {/* Default Seen status / Read receipts (Shown automatically on the LATEST read message) */}
-                                        {seenByMembers.length > 0 && (
-                                          <div className={`flex items-center -space-x-1.5 mt-0.5 ${isMe ? 'self-end' : 'self-start'} px-0.5`}>
-                                            {seenByMembers.map((sm) => {
+                                    {/* Timestamp & Clicked details: Avatar đã xem trước giờ, tách khỏi hàng [avatar + bubble] */}
+                                    {selectedMessageTimeId === msg.id && (
+                                      <div className={`flex items-center gap-1.5 mt-1 animate-fadeIn ${isMe ? 'self-end pr-10' : 'self-start pl-10'}`}>
+                                        {seenByMembers.length === 0 && allReadersOfMessage.length > 0 && (
+                                          <div className="flex items-center -space-x-1" title="Những người đã xem tin nhắn này">
+                                            {allReadersOfMessage.map((sm) => {
                                               const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
                                               const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
                                               const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
@@ -3575,8 +3610,42 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                             })}
                                           </div>
                                         )}
+                                        <span className="text-[9px] text-[#8fa397] dark:text-slate-500">
+                                          {timeStr}
+                                        </span>
                                       </div>
-                                    </div>
+                                    )}
+
+                                    {/* Default Seen status / Read receipts: Placed below the [avatar + bubble] row so sender avatar never drops down */}
+                                    {seenByMembers.length > 0 && (
+                                      <div className={`flex items-center -space-x-1.5 mt-0.5 ${isMe ? 'self-end pr-10' : 'self-start pl-10'}`}>
+                                        {seenByMembers.map((sm) => {
+                                          const smName = sm.user?.fullName || sm.nickname || sm.user?.email || 'Thành viên';
+                                          const rawUrl = sm.userId === currentUser?.id ? currentUser?.avatarUrl : (sm.user?.avatarUrl || sm.user?.avatarKey);
+                                          const smAvatar = rawUrl ? userApi.getAvatarUrl(rawUrl) : null;
+                                          return (
+                                            <div
+                                              key={sm.userId}
+                                              className="size-3.5 rounded-full border border-white dark:border-slate-900 overflow-hidden bg-emerald-100 dark:bg-slate-700 text-[#007F53] dark:text-emerald-300 text-[7px] font-bold flex items-center justify-center shadow-xs"
+                                              title={`${smName} đã xem`}
+                                            >
+                                              {smAvatar ? (
+                                                <img
+                                                  src={smAvatar}
+                                                  alt={smName}
+                                                  className="size-full object-cover"
+                                                  onError={(e) => {
+                                                    (e.target as HTMLElement).style.display = 'none';
+                                                  }}
+                                                />
+                                              ) : (
+                                                smName.charAt(0).toUpperCase()
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })
@@ -5342,84 +5411,267 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
       {/* Modal 1: Create Group Modal */}
       {isCreateModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
           onClick={() => setIsCreateModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 p-6 shadow-2xl border border-[#E2E8F0] dark:border-slate-800"
+            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-bold text-[#0F172A] dark:text-slate-100 m-0">
-              Tạo nhóm chi tiêu mới
-            </h3>
-            <p className="text-xs text-[#64748B] mt-1 mb-4">
-              Dành cho gia đình, bạn bè đi du lịch, phòng trọ chia hóa đơn...
-            </p>
+            {/* Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] px-6 py-4 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-[#059669] dark:bg-emerald-950/60 dark:text-emerald-400">
+                  <Users size={20} strokeWidth={2} />
+                </span>
+                <div>
+                  <h3 className="m-0 text-base font-semibold text-[#0F172A] dark:text-slate-100">
+                    Tạo nhóm chi tiêu mới
+                  </h3>
+                  <p className="m-0 mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                    Dành cho gia đình, bạn bè đi du lịch, phòng trọ chia hóa đơn...
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                aria-label="Đóng"
+                className="grid size-8 shrink-0 place-items-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-            <form onSubmit={handleCreateGroup} className="flex flex-col gap-3.5">
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A] dark:text-slate-300 block mb-1">
-                  Tên nhóm *
-                </label>
-                <input
-                  type="text"
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="VD: Gia đình Hạnh Phúc, Chuyến đi Đà Lạt..."
-                  className="w-full h-10 px-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
-                  required
-                />
+            <form onSubmit={handleCreateGroup} className="flex flex-1 flex-col overflow-hidden">
+              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+                {/* Tên nhóm */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#334155] dark:text-slate-300">
+                    Tên nhóm <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    placeholder="VD: Gia đình Hạnh Phúc, Chuyến đi Đà Lạt..."
+                    className="h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-sm font-medium text-[#0F172A] placeholder:text-[#94A3B8] transition focus:border-[#059669] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500 dark:focus:bg-slate-800"
+                    required
+                  />
+                </div>
+
+                {/* Loại nhóm (Dùng đúng bộ icon & màu của sidebar nhóm trên Web) */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#334155] dark:text-slate-300">
+                    Loại nhóm
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { value: 'FAMILY' as GroupType, label: 'Gia đình', hint: 'Hỗ trợ ví con cái, việc nhà' },
+                      { value: 'ROOMMATE' as GroupType, label: 'Bạn cùng phòng', hint: 'Chia tiền phòng, điện nước' },
+                      { value: 'TRAVEL' as GroupType, label: 'Du lịch / Dã ngoại', hint: 'Chi phí ăn chơi, di chuyển' },
+                      { value: 'PROJECT' as GroupType, label: 'Dự án / Quỹ chung', hint: 'Quản lý quỹ nhóm, team' },
+                      { value: 'COUPLE' as GroupType, label: 'Cặp đôi', hint: 'Chi tiêu & tích lũy chung' },
+                      { value: 'OTHER' as GroupType, label: 'Khác', hint: 'Nhóm mục đích linh hoạt' },
+                    ].map(({ value, label, hint }) => {
+                      const active = newGroupType === value;
+                      const meta = getGroupTypeLabel(value);
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setNewGroupType(value)}
+                          className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                            active
+                              ? 'border-[#059669] bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-950/40'
+                              : 'border-[#E2E8F0] bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-700/80 dark:bg-slate-800/60 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          <span
+                            className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl"
+                            style={{ backgroundColor: meta.bg, color: meta.color }}
+                          >
+                            <FinanceIcon name={meta.icon} size={16} color={meta.color} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`truncate text-xs font-semibold ${
+                                  active
+                                    ? 'text-[#065F46] dark:text-emerald-300'
+                                    : 'text-[#0F172A] dark:text-slate-200'
+                                }`}
+                              >
+                                {label}
+                              </span>
+                              {active && (
+                                <Check size={13} className="shrink-0 text-[#059669] dark:text-emerald-400" />
+                              )}
+                            </div>
+                            <p className="m-0 mt-0.5 truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                              {hint}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Mời thành viên */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#334155] dark:text-slate-300">
+                    Mời thành viên <span className="font-normal text-[#94A3B8]">(tùy chọn)</span>
+                  </label>
+                  <div className="relative">
+                    <Search
+                      size={15}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8]"
+                    />
+                    <input
+                      type="email"
+                      value={createInviteQuery}
+                      onChange={(e) => setCreateInviteQuery(e.target.value)}
+                      placeholder="Nhập chính xác email người muốn mời..."
+                      className="h-10 w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-9 pr-3.5 text-xs font-medium text-[#0F172A] placeholder:text-[#94A3B8] transition focus:border-[#059669] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500"
+                    />
+                  </div>
+
+                  {isSearchingCreateInvitees && (
+                    <p className="m-0 mt-1.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                      Đang tìm người dùng...
+                    </p>
+                  )}
+
+                  {createInviteResults.length > 0 && (
+                    <div className="mt-1.5 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-md dark:border-slate-700 dark:bg-slate-800">
+                      {createInviteResults.map((user) => {
+                        const displayName = user.fullName || user.username || user.email;
+                        const initial = (displayName || '?').trim().charAt(0).toUpperCase();
+                        return (
+                          <button
+                            key={user.id}
+                            type="button"
+                            onClick={() => {
+                              setCreateInvitees((items) => [...items, { user, role: 'MEMBER' }]);
+                              setCreateInviteQuery('');
+                              setCreateInviteResults([]);
+                            }}
+                            className="flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition hover:bg-emerald-50/80 dark:hover:bg-slate-700/60"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-100 text-xs font-semibold text-[#065F46] dark:bg-emerald-900/60 dark:text-emerald-300">
+                                {initial}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                                  {displayName}
+                                </div>
+                                <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                                  {user.email}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-[#059669] dark:bg-emerald-950/60 dark:text-emerald-400">
+                              <UserPlus size={12} />
+                              Mời
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {createInvitees.length > 0 && (
+                    <div className="mt-2 space-y-1.5">
+                      {createInvitees.map((item) => {
+                        const displayName = item.user.fullName || item.user.email;
+                        const initial = (displayName || '?').trim().charAt(0).toUpperCase();
+                        return (
+                          <div
+                            key={item.user.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-2 dark:border-emerald-800/50 dark:bg-emerald-950/30"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#059669] text-xs font-semibold text-white">
+                                {initial}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                                  {displayName}
+                                </div>
+                                {item.user.fullName && (
+                                  <div className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                                    {item.user.email}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <select
+                                value={item.role}
+                                onChange={(e) =>
+                                  setCreateInvitees((items) =>
+                                    items.map((x) =>
+                                      x.user.id === item.user.id
+                                        ? { ...x, role: e.target.value as 'MEMBER' | 'ADMIN' }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="h-7 rounded-lg border border-[#CBD5E1] bg-white px-2 text-[11px] font-medium text-[#334155] focus:border-[#059669] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                <option value="MEMBER">Thành viên</option>
+                                <option value="ADMIN">Quản trị viên</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCreateInvitees((items) =>
+                                    items.filter((x) => x.user.id !== item.user.id)
+                                  )
+                                }
+                                aria-label="Xóa khỏi danh sách mời"
+                                className="grid size-7 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Mô tả */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#334155] dark:text-slate-300">
+                    Mô tả <span className="font-normal text-[#94A3B8]">(tùy chọn)</span>
+                  </label>
+                  <textarea
+                    value={newGroupDesc}
+                    onChange={(e) => setNewGroupDesc(e.target.value)}
+                    placeholder="Ghi chú ngắn về mục đích sử dụng quỹ nhóm..."
+                    rows={2}
+                    className="w-full resize-none rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3 text-xs font-medium text-[#0F172A] placeholder:text-[#94A3B8] transition focus:border-[#059669] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-emerald-500"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A] dark:text-slate-300 block mb-1">
-                  Loại nhóm
-                </label>
-                <select
-                  value={newGroupType}
-                  onChange={(e) => setNewGroupType(e.target.value as GroupType)}
-                  className="w-full h-10 px-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"
-                >
-                  <option value="FAMILY">Gia đình (hỗ trợ ví con cái, việc nhà)</option>
-                  <option value="ROOMMATE">Bạn cùng phòng trọ (chia tiền điện nước, nhà)</option>
-                  <option value="TRAVEL">Chuyến đi du lịch / Dã ngoại</option>
-                  <option value="PROJECT">Dự án / Quỹ chung</option>
-                  <option value="COUPLE">Cặp đôi</option>
-                  <option value="OTHER">Khác</option>
-                </select>
-              </div>
-
-              <div className="order-3">
-                <label className="text-xs font-semibold text-[#0F172A] dark:text-slate-300 block mb-1">
-                  Mô tả (tùy chọn)
-                </label>
-                <textarea
-                  value={newGroupDesc}
-                  onChange={(e) => setNewGroupDesc(e.target.value)}
-                  placeholder="Mô tả mục đích nhóm..."
-                  rows={2}
-                  className="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium resize-none"
-                />
-              </div>
-
-              <div className="order-2">
-                <label className="text-xs font-semibold text-[#0F172A] dark:text-slate-300 block mb-1">Mời thành viên (tuỳ chọn)</label>
-                <input type="email" value={createInviteQuery} onChange={(e) => setCreateInviteQuery(e.target.value)} placeholder="Nhập email chính xác để tìm" className="w-full h-10 px-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
-                {isSearchingCreateInvitees && <p className="text-[11px] text-gray-400 mt-1">Đang tìm...</p>}
-                {createInviteResults.map((user) => <button key={user.id} type="button" onClick={() => { setCreateInvitees((items) => [...items, { user, role: 'MEMBER' }]); setCreateInviteQuery(''); setCreateInviteResults([]); }} className="w-full mt-1 p-2 text-left rounded-lg hover:bg-emerald-50 text-xs"><strong>{user.fullName || user.username}</strong> — {user.email}</button>)}
-                {createInvitees.length > 0 && <div className="mt-2 flex flex-col gap-1">{createInvitees.map((item) => <div key={item.user.id} className="flex items-center gap-2 rounded-lg bg-emerald-50 p-2 text-xs"><span className="flex-1 truncate">{item.user.fullName || item.user.email}</span><select value={item.role} onChange={(e) => setCreateInvitees((items) => items.map((x) => x.user.id === item.user.id ? { ...x, role: e.target.value as 'MEMBER' | 'ADMIN' } : x))}><option value="MEMBER">Thành viên</option><option value="ADMIN">Quản trị viên</option></select><button type="button" onClick={() => setCreateInvitees((items) => items.filter((x) => x.user.id !== item.user.id))} className="text-rose-600">×</button></div>)}</div>}
-              </div>
-
-              <div className="order-4 flex items-center justify-end gap-2.5 mt-2">
-                <button type="button" onClick={() => setIsCreateModalOpen(false)}
-                  className="h-9 px-4 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-semibold text-gray-700 dark:text-slate-300"
+              {/* Footer */}
+              <div className="flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC]/80 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-900/80">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="h-9 rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#475569] transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingGroup}
-                  className="h-9 px-5 rounded-xl bg-[#007F53] text-xs font-bold text-white hover:bg-[#004D3B] transition"
+                  className="h-9 rounded-xl bg-[#059669] px-5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#047857] disabled:opacity-50"
                 >
                   {isSubmittingGroup ? 'Đang tạo...' : 'Tạo nhóm'}
                 </button>
@@ -6893,6 +7145,20 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                           <p className="text-xs text-gray-700 dark:text-slate-300 font-medium m-0 mt-1 truncate">
                             {cleanDesc}
                           </p>
+                          {req.imageKey && (
+                            <a
+                              href={userApi.getAvatarUrl(req.imageKey)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-block text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                            >
+                              {req.thumbnailKey && (
+                                <LazyMediaImage src={req.thumbnailKey} alt=""
+                                  className="mb-1 size-12 rounded object-cover" />
+                              )}
+                              Xem ảnh hóa đơn
+                            </a>
+                          )}
                           {req.rejectionReason && (
                             <p className="text-[11px] text-rose-600 dark:text-rose-400 m-0 mt-0.5">
                               Lý do từ chối: {req.rejectionReason}

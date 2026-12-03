@@ -1639,7 +1639,7 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
               <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-white/5">
                 <div className="flex items-center gap-3">
                   {brandPreset?.logoUrl ? (
-                    <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-0.5 border border-gray-100 dark:border-slate-700 shadow-sm overflow-hidden">
+                    <span className="flex size-12 shrink-0 items-center justify-center rounded-xl !bg-white dark:!bg-white p-0.5 border border-gray-100 dark:border-white/20 shadow-sm overflow-hidden">
                       <img src={brandPreset.logoUrl} alt={brandPreset.shortName} className="size-full object-contain scale-110" />
                     </span>
                   ) : (

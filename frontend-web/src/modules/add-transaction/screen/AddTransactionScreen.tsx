@@ -7,6 +7,7 @@ import {
   type TransactionItem
 } from '../../cash-flow-management/api/transactionApi'
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi'
+import { findBankOrWalletPreset } from '../../account-management/constants/banksData'
 import { formatDate } from '../../core/utils/dateUtils'
 import { DatePicker } from '../../core/components/DatePicker'
 import { groupApi, type GroupFundResponse, type GroupMemberResponse, type GroupResponse, type ChildWalletResponse } from '../../group/api/groupApi'
@@ -78,6 +79,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
   const [recurring, setRecurring] = useState<boolean>(false)
   const [fileName, setFileName] = useState<string>('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [pendingReceipt, setPendingReceipt] = useState<{ transactionId: string; file: File } | null>(null)
   const [error, setError] = useState<string>('')
 
   const fileRef = useRef<HTMLInputElement>(null)
@@ -198,6 +200,23 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
   }, [isChildAccount])
 
   useEffect(() => {
+    if (type !== 'TRANSFER' || accounts.length === 0) return
+    if (selectedGroupFundId) {
+      setSelectedGroupFundId('')
+    }
+    const effectiveSourceId = selectedAccountId && accounts.some((a) => a.id === selectedAccountId)
+      ? selectedAccountId
+      : accounts[0].id
+    if (effectiveSourceId !== selectedAccountId) {
+      setSelectedAccountId(effectiveSourceId)
+    }
+    if (accounts.length > 1 && (!toAccountId || toAccountId === effectiveSourceId)) {
+      const nextTo = accounts.find((a) => a.id !== effectiveSourceId)
+      if (nextTo) setToAccountId(nextTo.id)
+    }
+  }, [type, accounts, selectedAccountId, toAccountId, selectedGroupFundId])
+
+  useEffect(() => {
     if (!selectedGroupFundId) {
       setSelectedGroupMembers([])
       return
@@ -242,9 +261,31 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
 
   const formatAmount = (val: number) => new Intl.NumberFormat('vi-VN').format(val)
 
-  const renderCategoryIcon = (iconName?: string, fallbackKind?: string, size = 16, categoryName?: string) => {
+  const renderCategoryIcon = (iconName?: string, fallbackKind?: string, size = 16, categoryName?: string, color?: string) => {
     const resolved = resolveCategoryIconName(iconName, fallbackKind, categoryName)
-    return <FinanceIcon name={resolved} size={size} />
+    return <FinanceIcon name={resolved} size={size} color={color} />
+  }
+
+  const renderAccountLogo = (
+    acc?: AccountItem | null,
+    sizeClass = 'size-8',
+    fallbackIcon: 'wallet' | 'arrows' = 'wallet',
+    fallbackSize = 16,
+    fallbackClass = 'bg-emerald-50 text-[#007F53] border border-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/40',
+  ) => {
+    const preset = acc ? findBankOrWalletPreset(acc.bank?.id || acc.name) : undefined
+    if (preset?.logoUrl) {
+      return (
+        <span className={`flex ${sizeClass} shrink-0 items-center justify-center rounded-lg !bg-white dark:!bg-white p-0.5 border border-gray-200 dark:border-white/20 overflow-hidden shadow-xs`}>
+          <img src={preset.logoUrl} alt={preset.shortName} className="size-full object-contain scale-110" />
+        </span>
+      )
+    }
+    return (
+      <span className={`grid ${sizeClass} shrink-0 place-items-center rounded-lg ${fallbackClass}`}>
+        <FinanceIcon name={fallbackIcon} size={fallbackSize} />
+      </span>
+    )
   }
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -264,6 +305,21 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
   }
 
   const handleSaveTransaction = async (continueAdding = false) => {
+    if (submitting) return
+    if (pendingReceipt) {
+      setSubmitting(true)
+      setError('')
+      try {
+        await transactionApi.uploadAttachment(pendingReceipt.transactionId, pendingReceipt.file)
+        onNotify('Đã tải ảnh đính kèm cho giao dịch.')
+        onCancel()
+      } catch (uploadError) {
+        setError(uploadError instanceof Error ? uploadError.message : 'Không tải được ảnh đính kèm.')
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
     if (numericAmount <= 0) {
       setError('Vui lòng nhập số tiền lớn hơn 0.')
       return
@@ -352,8 +408,11 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
         if (fileToUpload && createdTx?.id) {
           try {
             await transactionApi.uploadAttachment(createdTx.id, fileToUpload);
-          } catch (uploadErr) {
-            console.error('Failed to upload attachment:', uploadErr);
+          } catch (uploadError) {
+            setPendingReceipt({ transactionId: createdTx.id, file: fileToUpload })
+            const message = uploadError instanceof Error ? uploadError.message : 'Không tải được ảnh đính kèm.'
+            setError(`Đã lưu giao dịch. ${message}`)
+            return
           }
         }
       }
@@ -514,61 +573,59 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
             {/* Top Bar: 3-Way Toggle on the Left, OCR Scanner on the Right */}
             <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
               {/* Segmented 3-Way Pill Switch on Left */}
-              <div className={`grid ${isChildAccount ? 'grid-cols-2' : 'grid-cols-3'} sm:flex h-9 w-full sm:w-auto sm:max-w-sm items-center rounded-xl bg-black/20 p-0.5 backdrop-blur-md border border-white/20 shadow-inner overflow-hidden`}>
+              <div className={`grid ${isChildAccount ? 'grid-cols-2' : 'grid-cols-3'} sm:flex h-9 w-full sm:w-auto items-center rounded-xl bg-black/20 p-0.5 backdrop-blur-md border border-white/20 shadow-inner`}>
                 <button
                   type="button"
                   onClick={() => setType('EXPENSE')}
-                  className={`h-full min-w-0 sm:flex-1 rounded-lg px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
+                  className={`h-full min-w-0 sm:flex-none rounded-lg px-2 sm:px-3.5 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
                     type === 'EXPENSE'
-                      ? 'bg-white text-rose-600 shadow-md'
-                      : 'text-white/85 hover:text-white hover:bg-white/10'
+                      ? '!bg-white !text-rose-600 shadow-md'
+                      : 'text-white/90 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <FinanceIcon name="expense" size={13} color={type === 'EXPENSE' ? '#e11d48' : 'currentColor'} />
-                  <span className="truncate">Tiền chi</span>
+                  <span>Tiền chi</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setType('INCOME')}
-                  className={`h-full min-w-0 sm:flex-1 rounded-lg px-1.5 sm:px-3 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
+                  className={`h-full min-w-0 sm:flex-none rounded-lg px-2 sm:px-3.5 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
                     type === 'INCOME'
-                      ? 'bg-white text-emerald-700 shadow-md'
-                      : 'text-white/85 hover:text-white hover:bg-white/10'
+                      ? '!bg-white !text-emerald-700 shadow-md'
+                      : 'text-white/90 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   <FinanceIcon name="income" size={13} color={type === 'INCOME' ? '#007F53' : 'currentColor'} />
-                  <span className="truncate">Tiền thu</span>
+                  <span>Tiền thu</span>
                 </button>
 
                 {!isChildAccount && (
                   <button
                     type="button"
                     onClick={() => setType('TRANSFER')}
-                    className={`h-full min-w-0 sm:flex-1 rounded-lg px-1.5 sm:px-3.5 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
+                    className={`h-full min-w-0 sm:flex-none rounded-lg px-2 sm:px-3.5 text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap ${
                       type === 'TRANSFER'
-                        ? 'bg-white text-sky-700 shadow-md'
-                        : 'text-white/85 hover:text-white hover:bg-white/10'
+                        ? '!bg-white !text-sky-700 shadow-md'
+                        : 'text-white/90 hover:text-white hover:bg-white/10'
                     }`}
                   >
                     <FinanceIcon name="arrows" size={13} color={type === 'TRANSFER' ? '#0284c7' : 'currentColor'} />
-                    <span className="truncate">Chuyển ví</span>
+                    <span>Chuyển ví</span>
                   </button>
                 )}
               </div>
 
               {/* OCR Scanner Button on Right */}
-              {!isChildAccount && (
-                <button
-                  type="button"
-                  onClick={onOpenInvoiceScanner}
-                  className="inline-flex h-9 items-center gap-2 rounded-xl bg-white/20 hover:bg-white/30 px-3.5 text-xs font-bold text-white backdrop-blur-md border border-white/25 active:scale-95 transition shadow-sm cursor-pointer"
-                  title="Tự động nhận diện số tiền, ngày và thông tin từ hóa đơn"
-                >
-                  <FinanceIcon name="scan" size={16} strokeWidth={2.2} />
-                  <span>Quét hóa đơn OCR</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onOpenInvoiceScanner}
+                className="inline-flex h-9 items-center gap-2 rounded-xl bg-white/20 hover:bg-white/30 px-3.5 text-xs font-bold !text-white backdrop-blur-md border border-white/30 active:scale-95 transition shadow-sm cursor-pointer"
+                title="Tự động nhận diện số tiền, ngày và thông tin từ hóa đơn"
+              >
+                <FinanceIcon name="scan" size={16} strokeWidth={2.2} />
+                <span>Quét hóa đơn OCR</span>
+              </button>
             </div>
 
             {/* Large Hero Amount Input ở chính giữa */}
@@ -617,12 +674,12 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                     key={preset.value}
                     type="button"
                     onClick={() => setAmount(String((Number(amount) || 0) + preset.value))}
-                    className={`rounded-full bg-white px-3.5 py-1 text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition cursor-pointer ${
+                    className={`rounded-full !bg-white px-3.5 py-1 text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition cursor-pointer ${
                       type === 'EXPENSE'
-                        ? 'text-rose-600 hover:bg-rose-50'
+                        ? '!text-rose-600 hover:bg-rose-50'
                         : type === 'INCOME'
-                          ? 'text-emerald-700 hover:bg-emerald-50'
-                          : 'text-sky-700 hover:bg-sky-50'
+                          ? '!text-emerald-700 hover:bg-emerald-50'
+                          : '!text-sky-700 hover:bg-sky-50'
                     }`}
                   >
                     {preset.label}
@@ -666,18 +723,22 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                       setIsCategoryPickerOpen(false)
                       setIsToAccountPickerOpen(false)
                     }}
-                    className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:bg-slate-800/80 px-3.5 text-left transition ${
+                    className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:!bg-white/5 px-3.5 text-left transition ${
                       isChildAccount
-                        ? 'border-[#CBD5E1] bg-[#F1F5F9] dark:bg-slate-800 cursor-default'
+                        ? 'border-[#CBD5E1] bg-[#F1F5F9] dark:border-white/10 dark:!bg-white/5 cursor-default'
                         : isAccountPickerOpen
-                        ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-emerald-500 dark:bg-slate-800 dark:ring-emerald-500/20'
-                        : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-slate-700 dark:hover:border-slate-600'
+                        ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-emerald-500 dark:!bg-white/10 dark:ring-emerald-500/20'
+                        : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-white/10 dark:hover:border-white/20 dark:hover:!bg-white/10'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-[#007F53] border border-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/40">
-                        <FinanceIcon name="wallet" size={16} />
-                      </span>
+                      {selectedGroupFund ? (
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-[#007F53] border border-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/40">
+                          <FinanceIcon name="users" size={16} />
+                        </span>
+                      ) : (
+                        renderAccountLogo(selectedAccountObj, 'size-8', 'wallet', 16)
+                      )}
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-[#0F172A] dark:text-slate-100">
                           {selectedGroupFund ? `Quỹ chung · ${selectedGroupFund.name}` : selectedAccountObj?.name || (isChildAccount ? 'Ví của bé' : 'Chọn nguồn tiền')}
@@ -705,15 +766,23 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                             onClick={() => {
                               setSelectedAccountId(acc.id)
                               setSelectedGroupFundId('')
+                              if (acc.id === toAccountId) {
+                                const alt = accounts.find((a) => a.id !== acc.id)
+                                setToAccountId(alt?.id || '')
+                              }
                               setIsAccountPickerOpen(false)
                             }}
                             className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition ${isSelected ? 'bg-emerald-50 text-[#007F53] dark:bg-emerald-950/60 dark:text-emerald-300' : 'hover:bg-[#F1F5F9] text-[#0F172A] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
                               }`}
                           >
                             <div className="flex items-center gap-2.5 truncate">
-                              <span className="grid size-7 place-items-center rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-700 dark:text-slate-300 shrink-0">
-                                <FinanceIcon name="wallet" size={14} />
-                              </span>
+                              {renderAccountLogo(
+                                acc,
+                                'size-7',
+                                'wallet',
+                                14,
+                                'bg-gray-100 dark:bg-slate-800 text-gray-700 dark:text-slate-300',
+                              )}
                               <div className="truncate">
                                 <p className="truncate text-xs font-bold">{acc.name}</p>
                                 <p className="text-[10px] text-gray-500 dark:text-slate-400">{formatAmount(acc.balance)} ₫</p>
@@ -757,15 +826,19 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                         setIsAccountPickerOpen(false)
                         setIsCategoryPickerOpen(false)
                       }}
-                      className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:bg-slate-800/80 px-3.5 text-left transition ${isToAccountPickerOpen
-                          ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-sky-500 dark:bg-slate-800 dark:ring-sky-500/20'
-                          : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-slate-700 dark:hover:border-slate-600'
+                      className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:!bg-white/5 px-3.5 text-left transition ${isToAccountPickerOpen
+                          ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-sky-500 dark:!bg-white/10 dark:ring-sky-500/20'
+                          : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-white/10 dark:hover:border-white/20 dark:hover:!bg-white/10'
                         }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-50 text-sky-700 border border-sky-100 dark:bg-sky-950/60 dark:text-sky-400 dark:border-sky-800/40">
-                          <FinanceIcon name="arrows" size={16} />
-                        </span>
+                        {renderAccountLogo(
+                          toAccountObj,
+                          'size-8',
+                          'arrows',
+                          16,
+                          'bg-sky-50 text-sky-700 border border-sky-100 dark:bg-sky-950/60 dark:text-sky-400 dark:border-sky-800/40',
+                        )}
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-[#0F172A] dark:text-slate-100">
                             {toAccountObj?.name || 'Chọn ví nhận'}
@@ -796,9 +869,13 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                                 }`}
                             >
                               <div className="flex items-center gap-2.5 truncate">
-                                <span className="grid size-7 place-items-center rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400 shrink-0">
-                                  <FinanceIcon name="wallet" size={14} />
-                                </span>
+                                {renderAccountLogo(
+                                  acc,
+                                  'size-7',
+                                  'wallet',
+                                  14,
+                                  'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400',
+                                )}
                                 <div className="truncate">
                                   <p className="truncate text-xs font-bold">{acc.name}</p>
                                   <p className="text-[10px] text-gray-500 dark:text-slate-400">{formatAmount(acc.balance)} ₫</p>
@@ -826,20 +903,30 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                         setIsAccountPickerOpen(false)
                         setIsToAccountPickerOpen(false)
                       }}
-                      className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:bg-slate-800/80 px-3.5 text-left transition ${isCategoryPickerOpen
-                          ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-emerald-500 dark:bg-slate-800 dark:ring-emerald-500/20'
-                          : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-slate-700 dark:hover:border-slate-600'
+                      className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#F8FAFC] dark:!bg-white/5 px-3.5 text-left transition ${isCategoryPickerOpen
+                          ? 'border-[#007F53] bg-white ring-2 ring-[#007F53]/20 dark:border-emerald-500 dark:!bg-white/10 dark:ring-emerald-500/20'
+                          : 'border-[#CBD5E1] hover:border-[#94A3B8] dark:border-white/10 dark:hover:border-white/20 dark:hover:!bg-white/10'
                         }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className="grid size-8 shrink-0 place-items-center rounded-lg"
+                          className={`grid size-8 shrink-0 place-items-center rounded-lg ${type === 'INCOME' ? '' : '!text-[#f43f5e]'}`}
                           style={{
-                            backgroundColor: selectedCategoryObj?.color ? `${selectedCategoryObj.color}15` : '#f0f4f1',
-                            color: selectedCategoryObj?.color || (type === 'INCOME' ? '#10b981' : '#f43f5e'),
+                            backgroundColor: type === 'INCOME'
+                              ? (selectedCategoryObj?.color ? `${selectedCategoryObj.color}15` : 'rgba(16, 185, 129, 0.15)')
+                              : 'rgba(244, 63, 94, 0.15)',
+                            color: type === 'INCOME'
+                              ? (selectedCategoryObj?.color || '#10b981')
+                              : '#f43f5e',
                           }}
                         >
-                          {renderCategoryIcon(selectedCategoryObj?.icon, type, 16, selectedCategoryObj?.name)}
+                          {renderCategoryIcon(
+                            selectedCategoryObj?.icon,
+                            type,
+                            16,
+                            selectedCategoryObj?.name,
+                            type === 'INCOME' ? (selectedCategoryObj?.color || '#10b981') : '#f43f5e',
+                          )}
                         </span>
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-[#0F172A] dark:text-slate-100">
@@ -874,13 +961,23 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                                   }`}
                               >
                                 <span
-                                  className="grid size-7 place-items-center rounded-lg text-sm shrink-0"
+                                  className={`grid size-7 place-items-center rounded-lg text-sm shrink-0 ${cat.kind === 'INCOME' ? '' : '!text-[#f43f5e]'}`}
                                   style={{
-                                    backgroundColor: cat.color ? `${cat.color}15` : '#f0f4f1',
-                                    color: cat.color || (cat.kind === 'INCOME' ? '#10b981' : '#f43f5e'),
+                                    backgroundColor: cat.kind === 'INCOME'
+                                      ? (cat.color ? `${cat.color}15` : 'rgba(16, 185, 129, 0.15)')
+                                      : 'rgba(244, 63, 94, 0.15)',
+                                    color: cat.kind === 'INCOME'
+                                      ? (cat.color || '#10b981')
+                                      : '#f43f5e',
                                   }}
                                 >
-                                  {renderCategoryIcon(cat.icon, cat.kind, 14, cat.name)}
+                                  {renderCategoryIcon(
+                                    cat.icon,
+                                    cat.kind,
+                                    14,
+                                    cat.name,
+                                    cat.kind === 'INCOME' ? (cat.color || '#10b981') : '#f43f5e',
+                                  )}
                                 </span>
                                 <span className="truncate text-xs">{cat.name}</span>
                               </button>
@@ -1017,6 +1114,7 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                       <span className="max-w-[170px] truncate" title={fileName}>{fileName}</span>
                       <button
                         type="button"
+                        disabled={pendingReceipt !== null || submitting}
                         onClick={() => {
                           setSelectedFile(null);
                           setFileName('');
@@ -1057,11 +1155,11 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                 onClick={onCancel}
                 className="h-10 rounded-xl bg-gray-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 px-6 text-xs font-bold text-gray-700 hover:bg-gray-200 transition"
               >
-                Hủy
+                {pendingReceipt ? 'Đóng' : 'Hủy'}
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || pendingReceipt !== null}
                 onClick={() => handleSaveTransaction(true)}
                 className="h-10 rounded-xl bg-[#E6F4EA] dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60 dark:border dark:border-emerald-800/50 px-6 text-xs font-bold text-[#007F53] hover:bg-[#D1FAE5] transition"
               >
@@ -1073,7 +1171,9 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#007F53] hover:bg-[#009663] px-8 text-xs font-bold text-white shadow-md transition disabled:opacity-50"
               >
                 <FinanceIcon name="plus" size={15} />
-                <span>{submitting ? 'Đang lưu vào ví...' : 'Lưu giao dịch ngay'}</span>
+                <span>{pendingReceipt
+                  ? (submitting ? 'Đang tải ảnh...' : 'Thử tải lại ảnh')
+                  : (submitting ? 'Đang lưu vào ví...' : 'Lưu giao dịch ngay')}</span>
               </button>
             </div>
           </form>
@@ -1161,23 +1261,29 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
                           className="grid size-8 shrink-0 place-items-center rounded-xl border text-xs"
                           style={{
                             backgroundColor: isInc
-                              ? (tx.category?.color ? `${tx.category.color}15` : '#ecfdf5')
+                              ? (tx.category?.color ? `${tx.category.color}15` : 'rgba(16, 185, 129, 0.15)')
                               : isTrf
                               ? '#eff6ff'
-                              : (tx.category?.color ? `${tx.category.color}15` : '#f0f4f1'),
+                              : 'rgba(244, 63, 94, 0.15)',
                             borderColor: isInc
                               ? (tx.category?.color ? `${tx.category.color}30` : '#a7f3d0')
                               : isTrf
                               ? '#bfdbfe'
-                              : (tx.category?.color ? `${tx.category.color}30` : 'transparent'),
+                              : 'rgba(244, 63, 94, 0.3)',
                             color: isInc
                               ? (tx.category?.color || '#15803d')
                               : isTrf
                               ? '#2563eb'
-                              : (tx.category?.color || '#f43f5e')
+                              : '#f43f5e'
                           }}
                         >
-                          {renderCategoryIcon(tx.category?.icon, tx.transactionType, 15, tx.category?.name)}
+                          {renderCategoryIcon(
+                            tx.category?.icon,
+                            tx.transactionType,
+                            15,
+                            tx.category?.name,
+                            isInc ? (tx.category?.color || '#15803d') : isTrf ? '#2563eb' : '#f43f5e',
+                          )}
                         </span>
                         <div className="min-w-0">
                           <p className="truncate text-xs font-bold text-[#0F172A] dark:text-slate-200">

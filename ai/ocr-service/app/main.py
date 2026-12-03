@@ -1,10 +1,12 @@
 # app/main.py
+import os
 from contextlib import asynccontextmanager
+from threading import BoundedSemaphore
 from typing import List, Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -36,6 +38,17 @@ TAXONOMY_NAMES = {
 MAX_SIZE = 10 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png"}
 state: dict = {}
+ocr_scan_slots = BoundedSemaphore(max(1, int(os.getenv("OCR_MAX_CONCURRENT_SCANS", "1"))))
+
+
+async def reserve_scan_slot():
+    if not ocr_scan_slots.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="OCR is busy. Please try again shortly.",
+                            headers={"Retry-After": "5"})
+    try:
+        yield
+    finally:
+        ocr_scan_slots.release()
 
 
 @asynccontextmanager
@@ -120,7 +133,7 @@ def _run_classify(text: str, raw_text: str = "",
 
 
 @app.post("/ocr/receipt", response_model=ReceiptResult, tags=["OCR"],
-          summary="Quét hóa đơn")
+          summary="Quét hóa đơn", dependencies=[Depends(reserve_scan_slot)])
 async def scan_receipt(
     request: Request,
     file: UploadFile = File(...),
@@ -128,7 +141,7 @@ async def scan_receipt(
 ):
     if file.content_type not in ALLOWED_TYPES:
         raise HTTPException(status_code=415, detail="Chỉ hỗ trợ JPG hoặc PNG.")
-    data = await file.read()
+    data = await file.read(MAX_SIZE + 1)
     if len(data) > MAX_SIZE:
         raise HTTPException(status_code=413, detail="Ảnh vượt quá 10MB.")
     img = fix_exif_rotation(data)

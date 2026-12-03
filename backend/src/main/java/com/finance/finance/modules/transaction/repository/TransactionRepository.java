@@ -371,5 +371,6 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID> 
                                         @Param("fromInstant") Instant fromInstant,
                                         @Param("toInstant") Instant toInstant);
 
-    boolean existsByReceiptUrlAndUserIdAndDeletedAtIsNull(String receiptUrl, UUID userId);
+    boolean existsByUploadedReceiptPathAndReceiptUrlAndUserIdAndDeletedAtIsNull(
+            String uploadedReceiptPath, String receiptUrl, UUID userId);
 }

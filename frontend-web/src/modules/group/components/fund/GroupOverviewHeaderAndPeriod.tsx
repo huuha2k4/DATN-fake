@@ -150,7 +150,7 @@ export function GroupOverviewHeaderAndPeriod({
           </span>
           <div className="min-w-0">
             <span className="block truncate text-[11px] font-medium text-[#475569] dark:text-rose-200/80">
-              Tổng chi tiêu
+              Tổng chi tiêu tháng này
             </span>
             <strong className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums text-rose-600 dark:text-rose-400">
               {totalExpenses.toLocaleString('vi-VN')} đ

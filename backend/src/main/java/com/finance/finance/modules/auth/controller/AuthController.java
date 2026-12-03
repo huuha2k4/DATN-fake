@@ -24,7 +24,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -101,7 +100,7 @@ public class AuthController {
         boolean web = isWebSession(httpRequest);
         log.info("Register request received for email: {}", request.getEmail());
         
-        AuthResponse authResponse = authService.register(request);
+        AuthResponse authResponse = authService.register(request, httpRequest);
         
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -184,13 +183,15 @@ public class AuthController {
      * GET /api/v1/auth/devices
      */
     @GetMapping("/devices")
-    public ResponseEntity<Map<String, Object>> getActiveDevices(@AuthenticationPrincipal User user) {
-        List<Map<String, Object>> devices = authService.getActiveDevices(user);
+    public ResponseEntity<Map<String, Object>> getActiveDevices(@AuthenticationPrincipal User user,
+            @RequestAttribute(JwtAuthenticationFilter.AUTH_SESSION_ID) UUID sessionId) {
+        var overview = authService.getSessionOverview(user, sessionId);
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("totalDevices", devices.size());
-        response.put("devices", devices);
-        return ResponseEntity.ok(response);
+        response.put("totalDevices", overview.devices().size());
+        response.put("devices", overview.devices());
+        response.put("history", overview.history());
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(response);
     }
 
     /**
@@ -329,6 +330,10 @@ public class AuthController {
      */
     private Map<String, Object> buildAuthData(AuthResponse authResponse, boolean web) {
         Map<String, Object> data = new HashMap<>();
+        if (Boolean.TRUE.equals(authResponse.getRequires2fa())) {
+            data.put("requires2fa", true);
+            return data;
+        }
         data.put("user", authResponse.getUser());
         data.put("tokens", buildTokenMap(authResponse, web));
         if (authResponse.getIsNewUser() != null) {

@@ -3,12 +3,15 @@ import { groupApi, type GroupMessageResponse } from './groupApi';
 import { singleFlight, usePolledResource } from './restPolling';
 import { compareMessages, HISTORY_LIMIT, reconcileHistory, type HistoryState } from '../../../../../frontend-web/src/modules/core/realtime/history';
 import { realtime } from '../../core/realtime/client';
+import { reuseChatAttachmentUrls } from './chatAttachmentUrls';
+import { authStorage } from '../../auth/api/authApi';
 
 export function useChatHistory(
   userId: string | undefined, groupId: string | undefined, interval: number,
   setMessages: Dispatch<SetStateAction<GroupMessageResponse[]>>,
 ) {
   const key = userId && groupId ? `room:${userId}:${groupId}` : undefined;
+  const sessionEpoch = authStorage.sessionEpoch();
   const latest = useRef<HistoryState & { key?: string } | undefined>(undefined);
   const olderRequest = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => {
@@ -17,7 +20,7 @@ export function useChatHistory(
     // Clear the previous room before the new screen can render its messages.
     setMessages([]);
     return () => { olderRequest.current?.abort(); latest.current = undefined; };
-  }, [key, setMessages]);
+  }, [key, sessionEpoch, setMessages]);
 
   usePolledResource(key, interval, (request) => {
     const view = latest.current;
@@ -40,14 +43,15 @@ export function useChatHistory(
     }
     const oldest = page.items[0];
     setMessages(current => {
+      const previous = new Map(current.map(item => [item.id, item]));
       const merged = new Map<string, GroupMessageResponse>();
       if (!replace) {
         current.filter(item => item.groupId === groupId && oldest && compareMessages(item, oldest) < 0)
           .forEach(item => merged.set(item.id, item));
       }
-      page.items.forEach(item => merged.set(item.id, item));
+      page.items.forEach(item => merged.set(item.id, reuseChatAttachmentUrls(item, previous.get(item.id), userId)));
       for (const [id, patch] of page.patches) {
-        if (patch && merged.has(id)) merged.set(id, patch);
+        if (patch && merged.has(id)) merged.set(id, reuseChatAttachmentUrls(patch, previous.get(id), userId));
         if (!patch) merged.delete(id);
       }
       return [...merged.values()].sort(compareMessages).slice(-HISTORY_LIMIT);

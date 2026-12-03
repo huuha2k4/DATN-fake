@@ -1,6 +1,7 @@
 package com.finance.finance.common.upload;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -11,6 +12,8 @@ import java.util.Set;
 
 @Component
 public class FileUploadValidator {
+    @Autowired(required = false)
+    private MediaMetrics metrics;
 
     public enum Policy {
         AVATAR(5L * 1024 * 1024, Set.of("image/jpeg", "image/png", "image/gif", "image/webp")),
@@ -27,6 +30,15 @@ public class FileUploadValidator {
     }
 
     public ValidatedUpload validate(MultipartFile file, Policy policy) throws IOException {
+        long started = System.nanoTime();
+        try {
+            return validateFile(file, policy);
+        } finally {
+            if (metrics != null) metrics.time("validation", policy.name(), started);
+        }
+    }
+
+    private ValidatedUpload validateFile(MultipartFile file, Policy policy) throws IOException {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("File must not be empty");
         }
@@ -44,14 +56,19 @@ public class FileUploadValidator {
             throw new IllegalArgumentException("Declared file type does not match file content");
         }
 
-        return new ValidatedUpload(detectedType, extensionFor(detectedType));
+        try {
+            return new ValidatedUpload(detectedType, extensionFor(detectedType),
+                    ImageUploadMetadata.inspect(file::getInputStream, file.getSize(), detectedType));
+        } catch (IOException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException("Invalid or incomplete image data", error);
+        }
     }
 
     private String detectContentType(MultipartFile file) throws IOException {
         byte[] header = new byte[12];
         int read;
         try (InputStream input = file.getInputStream()) {
-            read = input.read(header);
+            read = input.readNBytes(header, 0, header.length);
         }
         if (read >= 3 && unsigned(header[0]) == 0xFF && unsigned(header[1]) == 0xD8 && unsigned(header[2]) == 0xFF) {
             return "image/jpeg";
@@ -103,6 +120,9 @@ public class FileUploadValidator {
         };
     }
 
-    public record ValidatedUpload(String contentType, String extension) {
+    public record ValidatedUpload(String contentType, String extension, ImageUploadMetadata metadata) {
+        public ValidatedUpload(String contentType, String extension) {
+            this(contentType, extension, null);
+        }
     }
 }

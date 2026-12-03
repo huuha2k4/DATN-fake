@@ -14,6 +14,8 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
 
     Optional<Receipt> findByIdAndUserId(UUID id, UUID userId);
 
+    Optional<Receipt> findFirstByImageUrlAndUserIdOrderById(String imageUrl, UUID userId);
+
     Optional<Receipt> findByTransactionId(UUID transactionId);
 
     Page<Receipt> findByUserIdOrderByCreatedAtDesc(UUID userId, Pageable pageable);

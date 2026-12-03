@@ -60,6 +60,8 @@ class AdminPhaseOneIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @MockitoSpyBean AuthService auth;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.finance.finance.common.service.EmailService mail;
 
     private MockMvc mvc;
     private User operator;
@@ -335,6 +337,22 @@ class AdminPhaseOneIntegrationTest {
     }
 
     @Test
+    void refreshTokensAreStoredAsHashesBeforeAndAfterRotation() throws Exception {
+        User member = newUser();
+        var issued = auth.login(login(member), null);
+        var rotated = auth.refreshToken(refresh(issued.getRefreshToken()), null);
+        var stored = jdbc.queryForList(
+                "SELECT token_hash FROM core.refresh_tokens WHERE user_id = ?", String.class, member.getId());
+
+        assertThat(stored).containsExactlyInAnyOrder(
+                jdbc.queryForObject("SELECT encode(sha256(convert_to(?, 'UTF8')), 'hex')",
+                        String.class, issued.getRefreshToken()),
+                jdbc.queryForObject("SELECT encode(sha256(convert_to(?, 'UTF8')), 'hex')",
+                        String.class, rotated.getRefreshToken()));
+        assertAccess(auth.refreshToken(refresh(rotated.getRefreshToken()), null).getAccessToken(), 200);
+    }
+
+    @Test
     void reusedRotatedTokenCommitsRevocationOfOnlyItsOwnSession() throws Exception {
         User member = newUser();
         var first = auth.login(login(member), null);
@@ -355,6 +373,47 @@ class AdminPhaseOneIntegrationTest {
         assertAccess(auth.refreshToken(refresh(second.getRefreshToken()), null).getAccessToken(), 200);
     }
 
+    @Test
+    void parentResetRevokesOnlyChildAccountSessions() throws Exception {
+        User parent = newUser();
+        User child = newUser();
+        UUID groupId = jdbc.queryForObject("""
+                INSERT INTO core.groups(name,group_type,owner_id,base_currency)
+                VALUES ('Test family','FAMILY',?,'VND') RETURNING id
+                """, UUID.class, parent.getId());
+        jdbc.update("INSERT INTO core.group_members(group_id,user_id,role) VALUES (?,?,'OWNER')",
+                groupId, parent.getId());
+        UUID walletId = jdbc.queryForObject("""
+                INSERT INTO core.child_wallets(group_id,child_name,date_of_birth,privacy_level,user_id)
+                VALUES (?,'Test child',DATE '2016-01-01','PARENT_SUPERVISED',?) RETURNING id
+                """, UUID.class, groupId, child.getId());
+        var parentSession = auth.login(login(parent), null);
+        var firstChildSession = auth.login(login(child), null);
+        var secondChildSession = auth.login(login(child), null);
+        assertAccess(firstChildSession.getAccessToken(), 200);
+        assertAccess(secondChildSession.getAccessToken(), 200);
+
+        String newPassword = "NewChild1!";
+        mvc.perform(put("/api/v1/groups/{groupId}/child-wallets/{walletId}/reset-password", groupId, walletId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + parentSession.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(java.util.Map.of("newPassword", newPassword))))
+                .andExpect(status().isOk());
+
+        assertAccess(firstChildSession.getAccessToken(), 401);
+        assertAccess(secondChildSession.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(firstChildSession.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(secondChildSession.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertAccess(parentSession.getAccessToken(), 200);
+        assertAccess(auth.refreshToken(refresh(parentSession.getRefreshToken()), null).getAccessToken(), 200);
+        assertThatThrownBy(() -> auth.login(login(child), null)).isInstanceOf(InvalidCredentialsException.class);
+        var newLogin = login(child);
+        newLogin.setPassword(newPassword);
+        assertAccess(auth.login(newLogin, null).getAccessToken(), 200);
+    }
+
     private void logout(String token, boolean allDevices) throws Exception {
         mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content(String.format("""
@@ -366,6 +425,189 @@ class AdminPhaseOneIntegrationTest {
     private void assertAccess(String token, int expectedStatus) throws Exception {
         mvc.perform(get("/api/v1/auth/devices").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().is(expectedStatus));
+    }
+
+    @Test
+    void resetOtpIsAccountBoundSingleUseAndAttemptsPersist() throws Exception {
+        User owner = newUser();
+        User other = newUser();
+        var previous = auth.login(login(owner), null);
+        String code = issueResetCode(owner);
+        resetPassword(other.getEmail(), code).andExpect(status().isUnauthorized());
+        resetPassword(null, code).andExpect(status().isUnauthorized());
+        resetPassword(owner.getEmail(), code).andExpect(status().isOk());
+        resetPassword(owner.getEmail(), code).andExpect(status().isUnauthorized());
+        assertAccess(previous.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(previous.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+        assertThat(encoder.matches("ResetExample1!", users.findById(owner.getId()).orElseThrow().getPasswordHash())).isTrue();
+
+        String limitedCode = issueResetCode(other);
+        String wrongCode = limitedCode.equals("123456") ? "123457" : "123456";
+        for (int i = 0; i < 5; i++) resetPassword(other.getEmail(), wrongCode).andExpect(status().isUnauthorized());
+        resetPassword(other.getEmail(), limitedCode).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginOtpUsesSeparatePurposeFromPasswordRecovery() throws Exception {
+        User member = newUser();
+        member.setMfaEnabled(true);
+        users.saveAndFlush(member);
+        String passwordResetCode = issueResetCode(member);
+        String body = json(java.util.Map.of("login", member.getEmail(), "password", "phase1-password"));
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requires2fa").value(true))
+                .andExpect(jsonPath("$.data.tokens").doesNotExist());
+
+        var otp = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(mail).sendVerificationOtpEmail(
+                org.mockito.ArgumentMatchers.eq(member.getEmail()), org.mockito.ArgumentMatchers.any(), otp.capture());
+        if (!passwordResetCode.equals(otp.getValue())) {
+            var wrongPurpose = login(member);
+            wrongPurpose.setOtp(passwordResetCode);
+            assertThatThrownBy(() -> auth.login(wrongPurpose, null)).isInstanceOf(InvalidTokenException.class);
+        }
+        var completion = login(member);
+        completion.setOtp(otp.getValue());
+        assertAccess(auth.login(completion, null).getAccessToken(), 200);
+        assertThatThrownBy(() -> auth.login(completion, null)).isInstanceOf(InvalidTokenException.class);
+    }
+
+    @Test
+    void profileCannotOverwritePasswordAndVerifiedChangeRevokesExistingSessions() throws Exception {
+        User member = newUser();
+        var first = auth.login(login(member), null);
+        var second = auth.login(login(member), null);
+        mvc.perform(put("/api/v1/users/me").header("Authorization", "Bearer " + first.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(java.util.Map.of("password", "NewExample1!"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("PASSWORD_CHANGE_REQUIRES_VERIFICATION"));
+
+        mvc.perform(post("/api/v1/users/me/change-password").header("Authorization", "Bearer " + first.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(java.util.Map.of(
+                                "currentPassword", "phase1-password", "newPassword", "NewExample1!"))))
+                .andExpect(status().isOk());
+        assertAccess(first.getAccessToken(), 401);
+        assertAccess(second.getAccessToken(), 401);
+        assertThatThrownBy(() -> auth.refreshToken(refresh(second.getRefreshToken()), null))
+                .isInstanceOf(InvalidTokenException.class);
+
+        User firstSetup = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test")
+                .emailVerified(true).build());
+        mvc.perform(put("/api/v1/users/me").header("Authorization", "Bearer " + issue(jwt, testSessions, firstSetup))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(java.util.Map.of("password", "NewExample1!"))))
+                .andExpect(status().isOk());
+        assertThat(encoder.matches("NewExample1!", users.findById(firstSetup.getId()).orElseThrow().getPasswordHash())).isTrue();
+    }
+
+    @Test
+    void avatarCleanupKeepsExternalAndOtherUsersFilesAndDeletesOwnedUpload() throws Exception {
+        User member = newUser();
+        String authHeader = "Bearer " + issue(jwt, testSessions, member);
+        var avatarRoot = java.nio.file.Files.createDirectories(java.nio.file.Path.of("uploads", "avatars"));
+        var outside = java.nio.file.Files.createTempFile("finora-avatar-review-", ".jpg");
+        var other = avatarRoot.resolve(UUID.randomUUID() + "_" + UUID.randomUUID() + ".jpg");
+        var owned = avatarRoot.resolve(member.getId() + "_" + UUID.randomUUID() + ".jpg");
+        try {
+            java.nio.file.Files.createFile(other);
+            java.nio.file.Files.createFile(owned);
+            for (String url : java.util.List.of(outside.toAbsolutePath().toString(), "/uploads/avatars/" + other.getFileName(),
+                    "/uploads/avatars/" + owned.getFileName())) {
+                mvc.perform(put("/api/v1/users/me").header("Authorization", authHeader)
+                                .contentType(MediaType.APPLICATION_JSON).content(json(java.util.Map.of("avatarUrl", url))))
+                        .andExpect(status().isOk());
+                mvc.perform(delete("/api/v1/users/me/avatar").header("Authorization", authHeader))
+                        .andExpect(status().isNoContent());
+            }
+            assertThat(outside).exists();
+            assertThat(other).exists();
+            assertThat(owned).doesNotExist();
+        } finally {
+            java.nio.file.Files.deleteIfExists(owned);
+            java.nio.file.Files.deleteIfExists(other);
+            java.nio.file.Files.deleteIfExists(outside);
+        }
+    }
+
+    @Test
+    void userSearchReturnsOnlyInvitationFields() throws Exception {
+        User member = newUser();
+        User target = newUser();
+        target.setDateOfBirth(java.time.LocalDate.of(1995, 1, 1));
+        target.setPhone("0900000000");
+        target.setMfaEnabled(true);
+        users.saveAndFlush(target);
+        mvc.perform(get("/api/v1/users/search").param("q", target.getEmail())
+                        .header("Authorization", "Bearer " + issue(jwt, testSessions, member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(target.getId().toString()))
+                .andExpect(jsonPath("$[0].email").value(target.getEmail()))
+                .andExpect(jsonPath("$[0].dateOfBirth").doesNotExist())
+                .andExpect(jsonPath("$[0].phone").doesNotExist())
+                .andExpect(jsonPath("$[0].mfaEnabled").doesNotExist());
+    }
+
+    private String issueResetCode(User user) throws Exception {
+        mvc.perform(post("/api/v1/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json(java.util.Map.of("email", user.getEmail()))))
+                .andExpect(status().isOk());
+        var code = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(mail).sendPasswordResetOtpEmail(
+                org.mockito.ArgumentMatchers.eq(user.getEmail()), org.mockito.ArgumentMatchers.any(), code.capture());
+        return code.getValue();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions resetPassword(String email, String code) throws Exception {
+        var body = new java.util.HashMap<String, String>();
+        if (email != null) body.put("email", email);
+        body.put("token", code);
+        body.put("newPassword", "ResetExample1!");
+        return mvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON).content(json(body)));
+    }
+
+    private String json(Object value) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+    }
+
+    @Test
+    void deviceListCountsDistinctActiveSessionsAndIdentifiesTheRequestSession() throws Exception {
+        User member = newUser();
+        var request = login(member);
+        request.setDeviceName("Finora Android");
+        var first = auth.login(request, null);
+        var second = auth.login(request, null);
+        var expired = auth.login(request, null);
+        UUID firstSession = jwt.verifyAccess(first.getAccessToken()).sessionId();
+        UUID secondSession = jwt.verifyAccess(second.getAccessToken()).sessionId();
+        UUID expiredSession = jwt.verifyAccess(expired.getAccessToken()).sessionId();
+        jdbc.update("UPDATE core.refresh_tokens SET expires_at = now() - interval '1 minute' WHERE session_id = ?", expiredSession);
+        var refreshed = auth.refreshToken(refresh(first.getRefreshToken()), null);
+
+        mvc.perform(get("/api/v1/auth/devices").header("Authorization", "Bearer " + second.getAccessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDevices").value(2))
+                .andExpect(jsonPath("$.devices[0].id").value(firstSession.toString()))
+                .andExpect(jsonPath("$.devices[0].deviceName").value("Finora Android"))
+                .andExpect(jsonPath("$.devices[0].current").value(false))
+                .andExpect(jsonPath("$.devices[1].id").value(secondSession.toString()))
+                .andExpect(jsonPath("$.devices[1].current").value(true))
+                .andExpect(jsonPath("$.history.length()").value(1))
+                .andExpect(jsonPath("$.history[0].id").value(expiredSession.toString()))
+                .andExpect(jsonPath("$.history[0].status").value("EXPIRED"));
+
+        logout(second.getAccessToken(), false);
+        mvc.perform(get("/api/v1/auth/devices").header("Authorization", "Bearer " + refreshed.getAccessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDevices").value(1))
+                .andExpect(jsonPath("$.devices[0].id").value(firstSession.toString()))
+                .andExpect(jsonPath("$.devices[0].current").value(true))
+                .andExpect(jsonPath("$.history.length()").value(2))
+                .andExpect(jsonPath("$.history[0].id").value(secondSession.toString()))
+                .andExpect(jsonPath("$.history[0].deviceName").value("Finora Android"))
+                .andExpect(jsonPath("$.history[0].status").value("LOGGED_OUT"))
+                .andExpect(jsonPath("$.history[0].endedAt").isString())
+                .andExpect(jsonPath("$.history[1].status").value("EXPIRED"));
     }
 
     private LoginRequest login(User user) {

@@ -237,8 +237,6 @@ public class TransactionController {
             @RequestParam("file") org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
 
         UUID userId = user.getId();
-        log.info("POST /transactions/{}/attachments - user: {}, file: {}", id, userId, file.getOriginalFilename());
-
         TransactionResponse response = transactionService.uploadAttachment(userId, id, file);
         return ResponseEntity.ok(response);
     }

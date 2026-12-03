@@ -1,9 +1,12 @@
+import asyncio
 import os
 import time
 import unittest
+from threading import BoundedSemaphore, Event
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from action_agent import GeminiNetworkError, GeminiQuotaError, GeminiRateLimitError, GeminiTimeoutError, ToolExecutionError, _model
 from main import app
@@ -157,3 +160,38 @@ class FinAiConnectionTests(unittest.TestCase):
         self.assertEqual(self.headers["X-Request-Id"], response.json()["requestId"])
         self.assertNotIn("private internal detail", response.text)
         backend.return_value.execute_read.assert_called_once()
+
+
+class FinAiAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_timed_out_work_keeps_the_slot_until_the_worker_finishes(self):
+        release_worker = Event()
+        slots = BoundedSemaphore(1)
+
+        def run_chat(**_):
+            if not release_worker.wait(timeout=3):
+                raise RuntimeError("Test did not release the worker")
+            return {"message": "Done", "proposals": []}
+
+        headers = FinAiConnectionTests.headers
+        with patch.dict(os.environ, {"FINAI_SERVICE_SECRET": headers["X-FinAI-Service-Secret"],
+                                     "FINAI_REQUEST_BUDGET_SECONDS": "0.05"}), \
+                patch("main.run_action_chat", side_effect=run_chat), patch("main.finai_chat_slots", slots):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                async def post():
+                    return await client.post("/api/v1/agent/chat", headers=headers, json=FinAiConnectionTests.request)
+
+                try:
+                    self.assertEqual(504, (await post()).status_code)
+                    rejected = await post()
+                    self.assertEqual(429, rejected.status_code)
+                    self.assertEqual("5", rejected.headers["Retry-After"])
+                finally:
+                    release_worker.set()
+
+                for _ in range(50):
+                    if slots.acquire(blocking=False):
+                        slots.release()
+                        break
+                    await asyncio.sleep(0.01)
+                with patch.dict(os.environ, {"FINAI_REQUEST_BUDGET_SECONDS": "1"}):
+                    self.assertEqual(200, (await post()).status_code)

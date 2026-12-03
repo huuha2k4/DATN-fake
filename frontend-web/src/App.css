@@ -1935,13 +1935,13 @@ html.dark .topbar p {
   color: #94A3B8;
 }
 
-html.dark .icon-button {
+html.dark .icon-button:not(.theme-toggle-btn) {
   background: #111827;
   border-color: #1E293B;
   color: #94A3B8;
 }
 
-html.dark .icon-button:hover {
+html.dark .icon-button:not(.theme-toggle-btn):hover {
   background: #1F2937;
   color: #38bdf8;
   border-color: #1E293B;
@@ -2315,7 +2315,6 @@ html.dark main .text-rose-600 {
 /* Chữ trắng trên banner và các nút preset chuyển sang màu xanh xám nhạt như chữ 'Tiền mặt' */
 html.dark .rounded-full.border.border-white\/20.bg-white\/10,
 html.dark .rounded-xl.bg-white\/10 button:not(.bg-white),
-html.dark button[title*="Tự động nhận diện"],
 html.dark .bg-white\/15 {
   color: #94A3B8 !important;
 }

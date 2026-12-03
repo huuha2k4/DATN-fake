@@ -42,6 +42,9 @@ public class ChildSpendRequest {
     @Column(name = "image_key")
     private String imageKey;
 
+    @Column(name = "receipt_id")
+    private UUID receiptId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     @Builder.Default

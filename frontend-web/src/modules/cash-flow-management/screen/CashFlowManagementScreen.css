@@ -294,6 +294,7 @@ html.dark form input.bg-\[\#f8faf8\]::placeholder {
 
 /* Các dropdown button (Danh mục, Nguồn tiền, Thời gian): đồng bộ nền tối #0B0F19, viền mảnh, chữ xanh xám dịu */
 html.dark button[class*="bg-[#f8faf8]"],
+html.dark button[class*="bg-[#F8FAFC]"],
 html.dark button[class*="bg-[#eef7f2]"] {
   background-color: #0B0F19 !important;
   border-color: #1F2937 !important;
@@ -302,11 +303,13 @@ html.dark button[class*="bg-[#eef7f2]"] {
 
 /* Đảm bảo toàn bộ chữ span bên trong cả 3 nút đều có màu #94A3B8 đồng bộ */
 html.dark button[class*="bg-[#f8faf8]"] span,
+html.dark button[class*="bg-[#F8FAFC]"] span,
 html.dark button[class*="bg-[#eef7f2]"] span {
   color: #94A3B8 !important;
 }
 
 html.dark button[class*="bg-[#f8faf8]"]:hover,
+html.dark button[class*="bg-[#F8FAFC]"]:hover,
 html.dark button[class*="bg-[#eef7f2]"]:hover {
   background-color: #111827 !important;
   border-color: #1E293B !important;
@@ -314,20 +317,24 @@ html.dark button[class*="bg-[#eef7f2]"]:hover {
 }
 
 html.dark button[class*="bg-[#f8faf8]"]:hover span,
+html.dark button[class*="bg-[#F8FAFC]"]:hover span,
 html.dark button[class*="bg-[#eef7f2]"]:hover span {
   color: #F8FAFC !important;
 }
 
 /* Icon (grid, credit-card, calendar) trong cả 3 nút: đồng bộ màu xanh ngọc dịu mát */
 html.dark button[class*="bg-[#f8faf8]"] svg,
+html.dark button[class*="bg-[#F8FAFC]"] svg,
 html.dark button[class*="bg-[#eef7f2]"] svg,
 html.dark button[class*="bg-[#f8faf8]"] .text-\[\#07543f\],
+html.dark button[class*="bg-[#F8FAFC]"] .text-\[\#007F53\],
 html.dark button[class*="bg-[#eef7f2]"] .text-\[\#07543f\] {
   color: #34d399 !important;
 }
 
 /* Mũi tên chevron xuống ở cuối cả 3 nút */
 html.dark button[class*="bg-[#f8faf8]"] > svg:last-child,
+html.dark button[class*="bg-[#F8FAFC]"] > svg:last-child,
 html.dark button[class*="bg-[#eef7f2]"] > svg:last-child {
   color: #64748b !important;
 }

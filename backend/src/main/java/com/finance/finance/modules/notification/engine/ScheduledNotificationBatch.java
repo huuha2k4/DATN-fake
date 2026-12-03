@@ -136,7 +136,7 @@ final class ScheduledNotificationBatch {
                 type=NotificationType.BUDGET_ALERT;
                 title=title(template,"Đầu tháng mới: Đặt hạn mức chi tiêu 🎯");
                 body=body(template,"Chào {user_name}, tháng mới đã bắt đầu! Hãy thiết lập ngân sách tháng để kiểm soát chi tiêu hợp lý.");
-                url="/budgets"; action="Thiết lập ngay";
+                url="/budget"; action="Thiết lập ngay";
                 key="MONTHLY_BUDGET:"+YearMonth.from(slot.date());
             }
             case VIP_EXPIRY -> {

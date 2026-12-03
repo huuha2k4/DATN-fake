@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { AppState, type LayoutRectangle, type NativeScrollEvent } from 'react-native';
 import { groupApi, type GroupMessageResponse } from './groupApi';
 
@@ -13,6 +13,7 @@ export function useVisibleMessageReceipts(
     rows: new Map<string, LayoutRectangle>(), submitted: new Set<string>(),
   }), [groupId, userId]);
   const frame = useRef<number | undefined>(undefined);
+  const [visibleImages, setVisibleImages] = useState(() => ({ viewport, ids: new Set<string>() }));
   const latest = useRef(messages);
   latest.current = messages;
 
@@ -20,14 +21,25 @@ export function useVisibleMessageReceipts(
     if (!groupId || !userId || frame.current !== undefined) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = undefined;
-      if (AppState.currentState !== 'active' || viewport.height <= 0 || viewport.paused) return;
+      const visibleRows = new Set<string>();
+      const canRead = AppState.currentState === 'active' && viewport.height > 0 && !viewport.paused;
+      if (canRead) {
+        viewport.rows.forEach((layout, id) => {
+          const top = viewport.rowsTop + layout.y;
+          if (layout.height > 0 && top < viewport.top + viewport.height && top + layout.height > viewport.top) {
+            visibleRows.add(id);
+          }
+        });
+      }
+      const images = new Set(latest.current.filter(message => message.groupId === groupId
+        && message.attachments?.length && visibleRows.has(message.id)).map(message => message.id));
+      setVisibleImages(previous => previous.viewport === viewport && previous.ids.size === images.size
+        && [...images].every(id => previous.ids.has(id)) ? previous : { viewport, ids: images });
+      if (!canRead) return;
       const ids = latest.current.filter((message) => {
         if (message.groupId !== groupId || message.senderId === userId ||
             message.readByUserIds?.includes(userId) || viewport.submitted.has(message.id)) return false;
-        const layout = viewport.rows.get(message.id);
-        if (!layout || layout.height <= 0) return false;
-        const top = viewport.rowsTop + layout.y;
-        return top < viewport.top + viewport.height && top + layout.height > viewport.top;
+        return visibleRows.has(message.id);
       }).slice(0, 100).map((message) => message.id);
       if (!ids.length) return;
       ids.forEach((id) => viewport.submitted.add(id));
@@ -41,9 +53,7 @@ export function useVisibleMessageReceipts(
   }
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') queueReceiptCheck();
-    });
+    const subscription = AppState.addEventListener('change', queueReceiptCheck);
     return () => {
       subscription.remove();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
@@ -59,7 +69,8 @@ export function useVisibleMessageReceipts(
   }, [messages, viewport]);
 
   return {
-    pauseUntilScroll() { viewport.paused = true; },
+    isImageVisible(id: string) { return visibleImages.viewport === viewport && visibleImages.ids.has(id); },
+    pauseUntilScroll() { viewport.paused = true; queueReceiptCheck(); },
     viewportLayout(layout: LayoutRectangle) {
       viewport.height = layout.height;
       queueReceiptCheck();

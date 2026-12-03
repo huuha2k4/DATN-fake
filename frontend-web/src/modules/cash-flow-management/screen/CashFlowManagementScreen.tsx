@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FinanceIcon, resolveCategoryIconName, getCategoryCanonicalKey } from '../../core/components/FinanceIcon';
 import { DatePicker } from '../../core/components/DatePicker';
+import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { subscribeFinAiActionCompleted } from '../../core/utils/finaiSyncEvents';
 import { subscribeQueryRevalidated } from '../../core/utils/queryCache';
 import {
@@ -10,6 +11,7 @@ import {
   type CategoryItem
 } from '../api/transactionApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
+import { findBankOrWalletPreset } from '../../account-management/constants/banksData';
 import { getStoredUser } from '../../auth/api/authApi';
 import { groupApi } from '../../group/api/groupApi';
 import { childWalletTransactions } from '../../group/utils/childWalletTransactions';
@@ -87,6 +89,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
   // Detail transaction modal state
   const [selectedTxDetail, setSelectedTxDetail] = useState<TransactionItem | null>(null);
+  const [receiptUploadPending, setReceiptUploadPending] = useState(false);
+  const [receiptUploadError, setReceiptUploadError] = useState('');
   const [viewingReceiptImage, setViewingReceiptImage] = useState<string | null>(null);
 
   // Edit transaction state inside Detail modal
@@ -632,7 +636,15 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
     if (!transactionToDelete) return;
     try {
       setIsDeletingTx(true);
-      await transactionApi.deleteTransaction(transactionToDelete.id, transactionToDelete.version);
+      if (isChildAccount && currentUser?.childWalletGroupId && currentUser?.childWalletId) {
+        await groupApi.deleteChildTransaction(
+          currentUser.childWalletGroupId,
+          currentUser.childWalletId,
+          transactionToDelete.id
+        );
+      } else {
+        await transactionApi.deleteTransaction(transactionToDelete.id, transactionToDelete.version);
+      }
       onNotify('Đã xóa giao dịch thành công!');
       setTransactionToDelete(null);
       loadTransactions();
@@ -696,6 +708,19 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
   // Render icon thẻ vuông/ví điện tử bo góc mềm mại viền sắc nét theo đúng ảnh mẫu
   const renderAccountBadgeIcon = (accountName?: string, accId?: string) => {
     const acc = accounts.find((a) => a.id === accId);
+    const brandPreset = findBankOrWalletPreset(acc?.bank?.id || accountName || acc?.name);
+    if (brandPreset?.logoUrl) {
+      return (
+        <span className="flex size-7.5 shrink-0 items-center justify-center rounded-lg !bg-white p-0.5 border border-gray-200 dark:border-slate-600 shadow-2xs overflow-hidden">
+          <img
+            src={brandPreset.logoUrl}
+            alt={brandPreset.shortName}
+            className="size-full object-contain"
+          />
+        </span>
+      );
+    }
+
     const nameLower = `${accountName || ''} ${acc?.name || ''}`.toLowerCase();
     const type = acc?.accountType;
 
@@ -1031,11 +1056,16 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                                   : 'text-[#1e293b] hover:bg-[#f8fafc]'
                                 }`}
                             >
-                              <div className="flex items-center gap-2 truncate">
+                              <div className="flex items-center gap-2.5 truncate">
                                 <span
-                                  className="size-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: c.color || (c.kind === 'INCOME' ? '#10b981' : '#f43f5e') }}
-                                />
+                                  className="grid size-6 shrink-0 place-items-center rounded-lg"
+                                  style={{
+                                    backgroundColor: c.color ? `${c.color}20` : (c.kind === 'INCOME' ? '#dcfce7' : '#fee2e2'),
+                                    color: c.color || (c.kind === 'INCOME' ? '#15803d' : '#dc2626'),
+                                  }}
+                                >
+                                  {renderCategoryIcon(c.icon, c.kind, 13, c.name)}
+                                </span>
                                 <span className="truncate">{c.name}</span>
                               </div>
                               {isSelected && <span className="text-[#007F53] ml-1 shrink-0">✓</span>}
@@ -1128,8 +1158,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                                 : 'text-[#1e293b] hover:bg-[#f8fafc]'
                               }`}
                           >
-                            <div className="flex items-center gap-2 truncate">
-                              <FinanceIcon name="wallet" size={14} className="text-[#64748b] shrink-0" />
+                            <div className="flex items-center gap-2.5 truncate">
+                              {renderAccountBadgeIcon(acc.name, acc.id)}
                               <span className="truncate">{acc.name}</span>
                             </div>
                             {isSelected && <span className="text-[#007F53] ml-1 shrink-0">✓</span>}
@@ -1336,7 +1366,10 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                               </p>
                               {tx.receiptUrl && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100/80 dark:bg-emerald-950 text-[10px] font-bold text-[#007F53] dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60 shrink-0" title="Có hóa đơn đính kèm">
-                                  <FinanceIcon name="receipt" size={10} />
+                                  {tx.receiptThumbnailUrl ? (
+                                    <LazyMediaImage src={tx.receiptThumbnailUrl} alt=""
+                                      className="size-6 rounded object-cover" />
+                                  ) : <FinanceIcon name="receipt" size={10} />}
                                   <span>Hóa đơn</span>
                                 </span>
                               )}
@@ -1714,11 +1747,13 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
       {/* 7. Custom Transaction Detail Modal (Xem & Chỉnh sửa chi tiết giao dịch - Hỗ trợ 2 cột khi có hóa đơn) */}
       {selectedTxDetail && (() => {
+        const needsReceiptUpload = selectedTxDetail.receiptImageStatus === 'UNVERIFIED'
+          || selectedTxDetail.receiptImageStatus === 'MISSING';
         const editCategories = categories.filter((c) => c.kind === selectedTxDetail.transactionType);
         const renderDetailOrEditBody = (isTwoCol: boolean) => (
           <>
             {/* Số tiền nổi bật */}
-            <div className={`${isTwoCol ? 'my-4 p-3.5' : 'my-5 p-4'} rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#e5eee8] dark:border-white/10 text-center shrink-0`}>
+            <div className={`${isTwoCol ? 'my-3 p-3' : 'my-5 p-4'} rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#e5eee8] dark:border-white/10 text-center shrink-0`}>
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-slate-400">Số tiền giao dịch</span>
               {isEditingTx ? (
                 <div className="mt-2 flex items-center justify-center">
@@ -1899,13 +1934,6 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                         {selectedTxDetail.balanceAfter != null ? formatVND(selectedTxDetail.balanceAfter) : '—'}
                       </span>
                     </div>
-                    {isChildAccount && (
-                      <p className="col-span-2 text-[11px] text-[#64748B] dark:text-slate-400">
-                        {selectedTxDetail.balanceAfter != null
-                          ? 'Tính từ số dư hiện tại và lịch sử đã ghi sổ.'
-                          : 'Chưa tải được số dư ví để tính lại.'}
-                      </p>
-                    )}
                   </div>
                 )}
 
@@ -1931,7 +1959,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
             )}
 
             {/* Nút tác vụ dưới cùng */}
-            <div className="mt-5 flex items-center justify-between pt-4 border-t border-[#E2E8F0] dark:border-white/10 shrink-0">
+            <div className={`${isTwoCol ? 'mt-3 pt-3' : 'mt-5 pt-4'} flex items-center justify-between border-t border-[#E2E8F0] dark:border-white/10 shrink-0`}>
               {isEditingTx ? (
                 <div className="flex w-full items-center justify-end gap-2.5">
                   <button
@@ -1953,7 +1981,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 w-full gap-2.5">
+                <div className={`grid ${isChildAccount ? 'grid-cols-2' : 'grid-cols-3'} w-full gap-2.5`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1967,14 +1995,16 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                     <FinanceIcon name="delete" size={14} color="#e11d48" />
                     <span>Xóa giao dịch</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStartEditTx(selectedTxDetail)}
-                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/60 hover:bg-emerald-100/80 transition cursor-pointer shadow-xs"
-                  >
-                    <FinanceIcon name="edit" size={14} color="#059669" />
-                    <span>Sửa giao dịch</span>
-                  </button>
+                  {!isChildAccount && (
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditTx(selectedTxDetail)}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/60 hover:bg-emerald-100/80 transition cursor-pointer shadow-xs"
+                    >
+                      <FinanceIcon name="edit" size={14} color="#059669" />
+                      <span>Sửa giao dịch</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -2006,7 +2036,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
             >
               {/* Modal Body: 2 Columns if receiptUrl exists, 1 Column if not */}
               {selectedTxDetail.receiptUrl ? (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 min-h-0 flex-1 overflow-hidden">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 min-h-0 flex-1 overflow-hidden p-4 sm:p-6">
                   {/* CỘT TRÁI: ẢNH HÓA ĐƠN GỐC TO RÕ (Tương tự OCR Scanner) */}
                   <div className="md:col-span-6 lg:col-span-6 flex flex-col min-h-0 rounded-2xl border border-[#d8e3dc] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#0B0F19] overflow-hidden">
                     {/* Thanh công cụ xem ảnh */}
@@ -2032,14 +2062,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
                     {/* Vùng hiển thị ảnh lớn */}
                     <div
-                      className="relative flex-1 p-3 flex items-center justify-center min-h-[320px] md:min-h-[440px] max-h-[68vh] overflow-hidden cursor-pointer group select-none"
+                      className="relative flex-1 p-4 bg-slate-100/80 dark:bg-slate-900/70 flex items-center justify-center min-h-[320px] md:min-h-[420px] max-h-[66vh] overflow-hidden cursor-pointer group select-none"
                       onClick={() => setViewingReceiptImage(selectedTxDetail.receiptUrl!)}
                       title="Bấm để xem ảnh kích thước đầy đủ"
                     >
                       <img
                         src={selectedTxDetail.receiptUrl}
                         alt="Hóa đơn giao dịch"
-                        className="max-h-[64vh] w-full object-contain rounded-xl transition-transform duration-200 group-hover:scale-[1.015]"
+                        className="max-h-[62vh] w-full object-contain rounded-xl shadow-sm transition-transform duration-200 group-hover:scale-[1.015]"
                       />
                       <div className="absolute inset-0 m-3 rounded-xl bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-2 backdrop-blur-xs">
                         <FinanceIcon name="eye" size={16} />
@@ -2049,7 +2079,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                   </div>
 
                   {/* CỘT PHẢI: CHI TIẾT THÔNG TIN GIAO DỊCH */}
-                  <div className="md:col-span-6 lg:col-span-6 flex flex-col min-h-0 overflow-y-auto pr-0.5">
+                  <div className="md:col-span-6 lg:col-span-6 flex flex-col min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {/* Header */}
                     <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-white/10 pb-3.5 shrink-0">
                       <div className="flex items-center gap-3">
@@ -2156,6 +2186,40 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                   </div>
 
                   <div className="overflow-y-auto px-5 sm:px-6 pb-5 sm:pb-6">
+                    {needsReceiptUpload && !isEditingTx && (
+                      <div className="mb-4 space-y-2 text-sm text-slate-700 dark:text-slate-200">
+                        <p>{selectedTxDetail.receiptImageStatus === 'UNVERIFIED'
+                          ? 'Ảnh đính kèm chưa được xác minh.'
+                          : 'Không tìm thấy tệp ảnh đính kèm.'}</p>
+                        <label className="block font-medium">
+                          {receiptUploadPending ? 'Đang tải ảnh lên…' : 'Tải lại ảnh đính kèm'}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={receiptUploadPending}
+                            className="mt-1 block max-w-full text-sm"
+                            onChange={async (event) => {
+                              const file = event.currentTarget.files?.[0];
+                              event.currentTarget.value = '';
+                              if (!file || receiptUploadPending) return;
+                              const id = selectedTxDetail.id;
+                              setReceiptUploadPending(true);
+                              setReceiptUploadError('');
+                              try {
+                                const result = await transactionApi.uploadAttachment(id, file);
+                                setSelectedTxDetail(current => current?.id === id ? { ...current, ...result } : current);
+                                await loadTransactions();
+                              } catch {
+                                setReceiptUploadError('Không tải được ảnh. Vui lòng thử lại.');
+                              } finally {
+                                setReceiptUploadPending(false);
+                              }
+                            }}
+                          />
+                        </label>
+                        {receiptUploadError && <p role="alert">{receiptUploadError}</p>}
+                      </div>
+                    )}
                     {renderDetailOrEditBody(false)}
                   </div>
                 </div>

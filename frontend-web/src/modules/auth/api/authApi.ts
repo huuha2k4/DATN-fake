@@ -15,6 +15,7 @@ export interface RegisterRequest {
 }
 
 export interface LoginRequest {
+  otp?: string;
   login: string; // Can be email or username
   password: string;
 }
@@ -54,6 +55,7 @@ export interface AuthResponse {
   data: {
     user: User;
     tokens: AuthTokens;
+    requires2fa?: boolean;
     isNewUser?: boolean;
   };
   message?: string;
@@ -220,6 +222,7 @@ async function openWebSession(path: string, payload: unknown, errorMessage: stri
       throw new Error(error.message || errorMessage);
     }
     const result: AuthResponse = await response.json();
+    if (result.data.requires2fa) return result;
     clearQueryCache();
     localStorage.setItem('user', JSON.stringify(result.data.user));
     localStorage.setItem(WEB_SESSION_KEY, globalThis.crypto?.randomUUID?.() ?? String(Date.now()));

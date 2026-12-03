@@ -35,6 +35,13 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
   
   const [avatarPreview, setAvatarPreview] = useState<string | null>(() => userApi.getAvatarUrl(user?.avatarUrl));
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [localAvatarPreview, setLocalAvatarPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (localAvatarPreview) {
+      return () => URL.revokeObjectURL(localAvatarPreview);
+    }
+  }, [localAvatarPreview]);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -100,11 +107,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
 
       setSelectedFile(file);
       
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatarPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      setLocalAvatarPreview(URL.createObjectURL(file));
       setError('');
     }
   };
@@ -114,6 +117,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
       setLoading(true);
       await userApi.deleteAvatar();
       setSelectedFile(null);
+      setLocalAvatarPreview(null);
       setAvatarPreview(null);
       if (user) {
         const updated: User = { ...user, avatarUrl: null };
@@ -144,7 +148,6 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
           latestAvatarUrl = avatarResponse.avatarUrl || null;
           setSelectedFile(null);
         } catch (uploadErr: any) {
-          console.error('Avatar upload failed:', uploadErr);
           const uploadMsg = uploadErr.response?.data?.message || uploadErr.message || 'Lỗi khi tải ảnh đại diện';
           setError(`Lỗi ảnh đại diện: ${uploadMsg}`);
           setLoading(false);
@@ -216,7 +219,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
           <div className="avatar-wrapper-relative">
             <div className="avatar-image-inner">
               <img
-                src={avatarPreview || '/default-avatar.png'}
+                src={localAvatarPreview || avatarPreview || '/default-avatar.png'}
                 alt={user.fullName || 'Avatar'}
                 onError={(e) => {
                   (e.target as HTMLImageElement).src = '/default-avatar.png';
@@ -262,7 +265,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
               <button type="button" className="btn-upload-text" onClick={handleAvatarClick}>
                 Tải ảnh mới
               </button>
-              {avatarPreview && (
+              {(localAvatarPreview || avatarPreview) && (
                 <button type="button" className="btn-remove-avatar" onClick={handleRemoveAvatar}>
                   Xóa ảnh đại diện
                 </button>
@@ -352,6 +355,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
                   language: user?.language || 'vi-VN',
                 });
                 setSelectedFile(null);
+                setLocalAvatarPreview(null);
                 setAvatarPreview(user?.avatarUrl ? userApi.getAvatarUrl(user.avatarUrl) : null);
                 setError('');
                 setSuccess('');

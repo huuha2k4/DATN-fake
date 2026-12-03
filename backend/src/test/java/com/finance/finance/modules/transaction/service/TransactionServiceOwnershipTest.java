@@ -18,7 +18,9 @@ import com.finance.finance.modules.group.repository.GroupFundContributionReposit
 import com.finance.finance.modules.group.repository.FundReimbursementPaymentRepository;
 import com.finance.finance.modules.group.repository.GroupSettlementRepository;
 import com.finance.finance.modules.notification.service.NotificationService;
+import com.finance.finance.modules.notification.engine.BudgetAlerts;
 import com.finance.finance.modules.ocr.repository.ReceiptRepository;
+import com.finance.finance.modules.transaction.dto.request.CreateTransactionRequest;
 import com.finance.finance.modules.schedule.repository.ScheduleOccurrenceRepository;
 import com.finance.finance.modules.transaction.dto.request.UpdateTransactionRequest;
 import com.finance.finance.modules.transaction.entity.Transaction;
@@ -29,6 +31,9 @@ import com.finance.finance.common.upload.ImageCompressionHelper;
 import com.finance.finance.modules.goal.entity.Goal;
 import com.finance.finance.modules.goal.entity.GoalContribution;
 import org.springframework.data.domain.Pageable;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -36,6 +41,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -57,6 +66,7 @@ class TransactionServiceOwnershipTest {
     @Mock ImageCompressionHelper imageCompressionHelper;
     @Mock BudgetItemRepository budgetItemRepository;
     @Mock NotificationService notificationService;
+    @Mock BudgetAlerts budgetAlerts;
     @Mock ChildWalletRepository childWalletRepository;
     @Mock ReceiptRepository receiptRepository;
     @Mock GoalContributionRepository goalContributionRepository;
@@ -70,6 +80,63 @@ class TransactionServiceOwnershipTest {
     @Mock ScheduleOccurrenceRepository scheduleOccurrenceRepository;
 
     @InjectMocks TransactionService service;
+
+    @Test
+    void requiresAnOwnedReceiptBeforeCreatingAnOcrLinkedTransaction() {
+        UUID userId = UUID.randomUUID();
+        UUID receiptId = UUID.randomUUID();
+        CreateTransactionRequest request = CreateTransactionRequest.builder()
+                .accountId(UUID.randomUUID())
+                .categoryId(UUID.randomUUID())
+                .transactionType(TransactionType.EXPENSE)
+                .transactionDate(LocalDate.now())
+                .amount(BigDecimal.ONE)
+                .receiptId(receiptId)
+                .build();
+
+        when(childWalletRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(receiptRepository.findByIdAndUserId(receiptId, userId)).thenReturn(Optional.empty());
+
+        assertThrows(BusinessException.class, () -> service.createTransaction(userId, request));
+
+        verify(accountRepository, never()).save(any());
+        verify(transactionRepository, never()).save(any());
+    }
+
+    @Test
+    void failedAttachmentPersistenceRemovesOnlyTheFileCreatedByThatAttempt() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        Transaction transaction = Transaction.builder().id(id).userId(owner).receiptUrl("/uploads/receipts/old.jpg").build();
+        var upload = new MockMultipartFile("file", "receipt.jpg", "image/jpeg", new byte[] {1});
+        var mime = new FileUploadValidator.ValidatedUpload("image/jpeg", ".jpg");
+        var generated = new AtomicReference<Path>();
+        when(transactionRepository.findByIdAndUserId(id, owner)).thenReturn(Optional.of(transaction));
+        when(fileUploadValidator.validate(upload, FileUploadValidator.Policy.RECEIPT)).thenReturn(mime);
+        when(imageCompressionHelper.saveCompressed(org.mockito.ArgumentMatchers.eq(upload), any(), any(),
+                org.mockito.ArgumentMatchers.eq(mime), org.mockito.ArgumentMatchers.eq(1600), org.mockito.ArgumentMatchers.eq(0.85f)))
+                .thenAnswer(call -> {
+                    Path path = ((Path) call.getArgument(1)).resolve(call.getArgument(2) + ".jpg");
+                    Files.createDirectories(path.getParent());
+                    Files.write(path, new byte[] {1});
+                    generated.set(path);
+                    return new ImageCompressionHelper.SavedImage(path.getFileName().toString(), "image/jpeg", 1, 1, 1);
+                });
+        when(transactionRepository.saveAndFlush(transaction)).thenThrow(new IllegalStateException("database write failed"));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThrows(IllegalStateException.class, () -> service.uploadAttachment(owner, id, upload));
+            org.junit.jupiter.api.Assertions.assertTrue(Files.exists(generated.get()));
+            TransactionSynchronizationManager.getSynchronizations().forEach(
+                    synchronization -> synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+            org.junit.jupiter.api.Assertions.assertFalse(Files.exists(generated.get()));
+            verify(accountRepository, never()).save(any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            if (generated.get() != null) Files.deleteIfExists(generated.get());
+        }
+    }
 
     @Test
     void rejectsForeignReplacementAccountBeforeRevertingBalance() {

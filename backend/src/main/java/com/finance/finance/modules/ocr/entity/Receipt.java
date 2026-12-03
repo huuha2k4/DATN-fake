@@ -75,6 +75,10 @@ public class Receipt {
     @Column(name = "transaction_id")
     private UUID transactionId;
 
+    @Column(name = "is_processed", nullable = false)
+    @Builder.Default
+    private Boolean isProcessed = false;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

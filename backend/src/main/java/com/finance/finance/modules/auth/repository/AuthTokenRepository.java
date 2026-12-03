@@ -16,7 +16,10 @@ import java.util.UUID;
 @Repository
 public interface AuthTokenRepository extends JpaRepository<AuthToken, UUID> {
     
-    Optional<AuthToken> findByToken(String token);
+    Optional<AuthToken> findFirstByUserIdAndTokenTypeOrderByCreatedAtDesc(UUID userId, TokenType tokenType);
+
+    @Query("SELECT at.user.id FROM AuthToken at WHERE at.token = :token AND at.tokenType = :type")
+    Optional<UUID> findTokenOwnerId(@Param("token") String token, @Param("type") TokenType type);
     
     Optional<AuthToken> findByTokenAndTokenType(String token, TokenType tokenType);
 

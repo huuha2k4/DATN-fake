@@ -5,6 +5,7 @@ import { FinAiActionCard } from './FinAiActionCard'
 import { FinAiChoices } from './FinAiChoices'
 import { FormattedMarkdown } from './FormattedMarkdown'
 import { notifyFinAiActionCompleted } from '../../core/utils/finaiSyncEvents'
+import { getStoredUser } from '../../auth/api/authApi'
 import './MiniAIChatWidget.css'
 
 interface Message {
@@ -55,12 +56,45 @@ const QUICK_QUESTIONS: QuickQuestion[] = [
   },
 ]
 
+const CHILD_QUICK_QUESTIONS: QuickQuestion[] = [
+  {
+    title: 'Số dư ví của em',
+    desc: 'Ví của em còn bao nhiêu và tuần này được cấp bao nhiêu?',
+    prompt: 'Ví của em hiện tại còn bao nhiêu tiền và tuần này được bố mẹ cấp bao nhiêu?',
+    icon: 'wallet',
+  },
+  {
+    title: 'Chi tiêu tháng này',
+    desc: 'Em đã tiêu bao nhiêu tiền và vào những gì?',
+    prompt: 'Tháng này em đã chi tiêu bao nhiêu tiền và đã mua những món gì?',
+    icon: 'receipt',
+  },
+  {
+    title: 'Ghi chép tiền tiêu vặt',
+    desc: 'Tạo giao dịch mua đồ dùng học tập 20k',
+    prompt: 'Em vừa mua bút thước hết 20000 tiền mặt, ghi giúp em nhé',
+    icon: 'trend',
+  },
+  {
+    title: 'Tiền tiết kiệm của em',
+    desc: 'Kiểm tra mục tiêu và số tiền đã tích lũy',
+    prompt: 'Em đã có bao nhiêu tiền tiết kiệm?',
+    icon: 'check',
+  },
+]
+
 export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChatWidgetProps) {
+  const storedUser = getStoredUser()
+  const isChildAccount = Boolean(storedUser?.childAccount && storedUser?.childWalletGroupId)
+  const quickQuestions = isChildAccount ? CHILD_QUICK_QUESTIONS : QUICK_QUESTIONS
+
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
       author: 'assistant',
-      text: 'Chào bạn! Mình là FinAI. Bạn cần tra cứu chi tiêu, phân tích tài chính hay thực hiện giao dịch nhanh nào không?',
+      text: isChildAccount
+        ? 'Chào em! FinAI đây 🌟 Em cần xem số dư ví, kiểm tra chi tiêu hay ghi chép tiền tiêu vặt nhanh không?'
+        : 'Chào bạn! Mình là FinAI. Bạn cần tra cứu chi tiêu, phân tích tài chính hay thực hiện giao dịch nhanh nào không?',
     },
   ])
   const [input, setInput] = useState('')
@@ -315,7 +349,7 @@ export function MiniAIChatWidget({ isOpen, onClose, onOpenFullPage }: MiniAIChat
                 {/* Gợi ý câu hỏi nhanh dạng thẻ chuyên nghiệp như bản App, tự động ẩn khi người dùng đã gửi tin nhắn */}
                 {m.id === 'welcome' && messages.length === 1 && (
                   <div className="mini-quick-grid">
-                    {QUICK_QUESTIONS.map((q, idx) => (
+                    {quickQuestions.map((q, idx) => (
                       <button
                         key={idx}
                         type="button"

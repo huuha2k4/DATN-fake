@@ -680,14 +680,14 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                           }}
                           className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
                             isSelected
-                              ? 'bg-[#ECFDF5] font-bold text-[#007F53]'
-                              : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                              ? 'bg-[#ECFDF5] dark:bg-emerald-950/60 font-bold text-[#007F53] dark:text-emerald-400'
+                              : 'text-[#475569] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 hover:text-[#0F172A] dark:hover:text-white'
                           }`}
                         >
                           <span>{m.label}</span>
                           {isSelected && (
-                            <span className="text-[#007F53]">
-                              <FinanceIcon name="check" size={13} color="#007F53" />
+                            <span className="text-[#007F53] dark:text-emerald-400">
+                              <FinanceIcon name="check" size={13} color="currentColor" />
                             </span>
                           )}
                         </button>
@@ -862,14 +862,14 @@ export function BudgetManagementScreen({ onNotify }: Props) {
 
             {/* Chuyển chế độ: Gộp danh mục vs Bảng cả tháng (giống App) */}
             <div className="px-6 pt-4 shrink-0">
-              <div className="grid grid-cols-2 p-1 bg-[#F1F5F9] rounded-xl gap-1">
+              <div className="grid grid-cols-2 p-1 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-xl gap-1">
                 <button
                   type="button"
                   onClick={() => setCreateMode('grouped')}
                   className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     createMode === 'grouped'
-                      ? 'bg-white text-[#007F53] shadow-xs'
-                      : 'text-[#475569] hover:text-[#007F53]'
+                      ? 'bg-white dark:bg-slate-900 text-[#007F53] dark:text-emerald-400 shadow-xs'
+                      : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400'
                   }`}
                 >
                   <FinanceIcon name="tag" size={14} />
@@ -880,8 +880,8 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                   onClick={() => setCreateMode('batch')}
                   className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     createMode === 'batch'
-                      ? 'bg-white text-[#007F53] shadow-xs'
-                      : 'text-[#475569] hover:text-[#007F53]'
+                      ? 'bg-white dark:bg-slate-900 text-[#007F53] dark:text-emerald-400 shadow-xs'
+                      : 'text-[#475569] dark:text-slate-300 hover:text-[#007F53] dark:hover:text-emerald-400'
                   }`}
                 >
                   <FinanceIcon name="chart" size={14} />
@@ -898,28 +898,28 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                     {/* Chọn các danh mục */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-semibold text-[#0F172A]">
+                        <label className="text-xs font-semibold text-[#0F172A] dark:text-slate-200">
                           Chọn danh mục chi tiêu ({selectedCatIds.length} đã chọn) *
                         </label>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={handleSelectAllCategories}
-                            className="text-[11px] font-bold text-[#007F53] hover:underline cursor-pointer"
+                            className="text-[11px] font-bold text-[#007F53] dark:text-emerald-400 hover:underline cursor-pointer"
                           >
                             Chọn tất cả
                           </button>
-                          <span className="text-[#CBD5E1]">|</span>
+                          <span className="text-[#CBD5E1] dark:text-slate-600">|</span>
                           <button
                             type="button"
                             onClick={handleDeselectAllCategories}
-                            className="text-[11px] font-medium text-[#64748B] hover:underline cursor-pointer"
+                            className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 hover:underline cursor-pointer"
                           >
                             Bỏ chọn
                           </button>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto p-2 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto p-2 bg-[#F8FAFC] dark:bg-slate-900/60 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80">
                         {categories.map((cat) => {
                           const isSelected = selectedCatIds.includes(cat.id);
                           const iconName = getCategoryIcon(cat.icon, cat.name);
@@ -931,15 +931,15 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                               onClick={() => handleToggleCategory(cat.id)}
                               className={`flex items-center gap-2 p-2 rounded-xl border text-left text-xs transition cursor-pointer select-none ${
                                 isSelected
-                                  ? 'border-[#007F53] bg-[#ECFDF5] font-bold text-[#007F53] shadow-xs'
-                                  : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#b4c8be] hover:bg-[#F8FAFC]'
+                                  ? 'border-[#007F53] dark:border-emerald-500 bg-[#ECFDF5] dark:bg-emerald-950/60 font-bold text-[#007F53] dark:text-emerald-300 shadow-xs'
+                                  : 'border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800/90 text-[#475569] dark:text-slate-200 hover:border-[#b4c8be] dark:hover:border-slate-500 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                               }`}
                             >
                               <span
                                 className={`grid size-4 shrink-0 place-items-center rounded border transition-colors ${
                                   isSelected
                                     ? 'border-[#007F53] bg-[#007F53] text-white'
-                                    : 'border-[#cbd5e1] bg-white'
+                                    : 'border-[#cbd5e1] dark:border-slate-600 bg-white dark:bg-slate-900'
                                 }`}
                               >
                                 {isSelected && (
@@ -960,12 +960,12 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                           );
                         })}
                       </div>
-                      <p className="mt-1 text-[11px] text-[#64748B]">Có thể chọn 1 hoặc nhiều danh mục để lập ngân sách chung.</p>
+                      <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">Có thể chọn 1 hoặc nhiều danh mục để lập ngân sách chung.</p>
                     </div>
 
                     {/* Tên ngân sách */}
                     <div>
-                      <label className="block text-xs font-semibold text-[#0F172A] mb-1">Tên ngân sách (tùy chọn)</label>
+                      <label className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-1">Tên ngân sách (tùy chọn)</label>
                       <input
                         type="text"
                         placeholder="Ví dụ: Ăn uống & Cà phê"
@@ -978,7 +978,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
 
                     {/* Số tiền hạn mức */}
                     <div>
-                      <label className="block text-xs font-semibold text-[#0F172A] mb-1">Số tiền hạn mức (VND) *</label>
+                      <label className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-1">Số tiền hạn mức (VND) *</label>
                       <input
                         type="text"
                         placeholder="Ví dụ: 2,500,000"
@@ -991,7 +991,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                         required
                       />
                       {selectedCatIds.length > 1 && newAmount && (
-                        <p className="mt-1 text-[11px] text-[#007F53]">
+                        <p className="mt-1 text-[11px] text-[#007F53] dark:text-emerald-400">
                           Phân bổ: ~{Math.round(Number(newAmount.replace(/\D/g, '')) / selectedCatIds.length).toLocaleString('vi-VN')} đ/danh mục
                         </p>
                       )}
@@ -999,7 +999,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
 
                     {/* Ngưỡng cảnh báo */}
                     <div>
-                      <label className="block text-xs font-semibold text-[#0F172A] mb-1">Ngưỡng cảnh báo chi tiêu (%)</label>
+                      <label className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-1">Ngưỡng cảnh báo chi tiêu (%)</label>
                       <input
                         type="number"
                         min="10"
@@ -1008,14 +1008,14 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                         onChange={(e) => setNewThreshold(e.target.value)}
                         className="w-full rounded-xl border border-[#CBD5E1] px-3.5 py-2.5 text-xs text-[#0F172A] focus:border-[#007F53] focus:outline-none"
                       />
-                      <p className="mt-1 text-[11px] text-[#64748B]">Hệ thống sẽ chuyển trạng thái sang &quot;Cần chú ý&quot; khi đạt đến ngưỡng này.</p>
+                      <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">Hệ thống sẽ chuyển trạng thái sang &quot;Cần chú ý&quot; khi đạt đến ngưỡng này.</p>
                     </div>
                   </>
                 ) : (
                   <>
                     {/* Chế độ Bảng cả tháng */}
                     <div>
-                      <p className="text-xs text-[#64748B] mb-3">
+                      <p className="text-xs text-[#64748B] dark:text-slate-400 mb-3">
                         Nhập trực tiếp số tiền hạn mức dự kiến cho từng danh mục chi tiêu của tháng này:
                       </p>
                       <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
@@ -1024,7 +1024,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                           const iconName = getCategoryIcon(cat.icon, cat.name);
                           const catTheme = getCategoryTheme(cat);
                           return (
-                            <div key={cat.id} className="flex items-center justify-between p-2.5 rounded-xl border border-[#E2E8F0] hover:border-[#b4c8be] bg-white">
+                            <div key={cat.id} className="flex items-center justify-between p-2.5 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:border-[#b4c8be] bg-white dark:bg-slate-800/80">
                               <div className="flex items-center gap-2.5 min-w-0 pr-2">
                                 <span
                                   className="grid size-8 shrink-0 place-items-center rounded-lg shadow-xs"
@@ -1035,7 +1035,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                                 >
                                   <FinanceIcon name={iconName} size={16} color={catTheme.color} />
                                 </span>
-                                <span className="text-xs font-semibold text-[#0F172A] truncate">{cat.name}</span>
+                                <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100 truncate">{cat.name}</span>
                               </div>
                               <div className="w-40 shrink-0 relative flex items-center">
                                 <input
@@ -1051,7 +1051,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                                   }}
                                   className="w-full h-9 rounded-lg border border-[#CBD5E1] pl-3 pr-7 text-right text-xs font-bold text-[#0F172A] focus:border-[#007F53] focus:outline-none"
                                 />
-                                <span className="absolute right-2.5 text-xs font-semibold text-[#64748B] pointer-events-none select-none">
+                                <span className="absolute right-2.5 text-xs font-semibold text-[#64748B] dark:text-slate-400 pointer-events-none select-none">
                                   đ
                                 </span>
                               </div>
@@ -1059,7 +1059,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                           );
                         })}
                       </div>
-                      <div className="mt-3 flex items-center justify-between p-3 rounded-xl bg-[#F1F5F9] text-xs font-bold text-[#007F53]">
+                      <div className="mt-3 flex items-center justify-between p-3 rounded-xl bg-[#F1F5F9] dark:bg-slate-800 text-xs font-bold text-[#007F53] dark:text-emerald-400">
                         <span>Tổng ngân sách dự kiến:</span>
                         <span>{totalBatchAmount.toLocaleString('vi-VN')} đ</span>
                       </div>
@@ -1069,11 +1069,11 @@ export function BudgetManagementScreen({ onNotify }: Props) {
               </div>
 
               {/* Nút hành động dưới modal */}
-              <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-[#E2E8F0] bg-[#fdfdfd] shrink-0">
+              <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-[#E2E8F0] dark:border-slate-700/80 bg-[#fdfdfd] dark:bg-slate-900 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="rounded-xl border border-[#CBD5E1] px-4 py-2 text-xs font-semibold text-[#53645a] hover:bg-[#F1F5F9] transition cursor-pointer"
+                  className="rounded-xl border border-[#CBD5E1] dark:border-slate-700 px-4 py-2 text-xs font-semibold text-[#53645a] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 transition cursor-pointer"
                 >
                   Hủy
                 </button>
@@ -1118,7 +1118,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
             <div className="overflow-y-auto px-6 py-4 space-y-4 flex-1">
               {/* Nhập thu nhập */}
               <div>
-                <label className="block text-xs font-semibold text-[#0F172A] mb-1">Thu nhập ước tính tháng này (VND) *</label>
+                <label className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-1">Thu nhập ước tính tháng này (VND) *</label>
                 <div className="relative">
                   <input
                     type="text"
@@ -1128,29 +1128,29 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                       setTemplateIncome(raw ? Number(raw).toLocaleString('vi-VN') : '');
                     }}
                     placeholder="15,000,000"
-                    className="w-full rounded-xl border border-[#CBD5E1] px-3.5 py-2.5 text-sm font-bold text-[#007F53] focus:border-[#007F53] focus:outline-none"
+                    className="w-full rounded-xl border border-[#CBD5E1] px-3.5 py-2.5 text-sm font-bold text-[#007F53] dark:text-emerald-400 focus:border-[#007F53] focus:outline-none"
                   />
-                  <span className="absolute right-3.5 top-2.5 text-xs text-[#64748B]">VND</span>
+                  <span className="absolute right-3.5 top-2.5 text-xs text-[#64748B] dark:text-slate-400">VND</span>
                 </div>
               </div>
 
               {/* Lựa chọn mô hình */}
               <div>
-                <label className="block text-xs font-semibold text-[#0F172A] mb-2">Chọn phương pháp phân bổ</label>
+                <label className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-2">Chọn phương pháp phân bổ</label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setSelectedTemplateKey('50_30_20')}
                     className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                       selectedTemplateKey === '50_30_20'
-                        ? 'border-[#007F53] bg-[#ECFDF5] shadow-xs'
-                        : 'border-[#E2E8F0] bg-white hover:border-[#b4c8be]'
+                        ? 'border-[#007F53] dark:border-emerald-500 bg-[#ECFDF5] dark:bg-emerald-950/60 shadow-xs'
+                        : 'border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:border-[#b4c8be] dark:hover:border-slate-500'
                     }`}
                   >
-                    <p className={`text-xs font-bold ${selectedTemplateKey === '50_30_20' ? 'text-[#007F53]' : 'text-[#0F172A]'}`}>
+                    <p className={`text-xs font-bold ${selectedTemplateKey === '50_30_20' ? 'text-[#007F53] dark:text-emerald-400' : 'text-[#0F172A] dark:text-slate-100'}`}>
                       Quy tắc 50/30/20
                     </p>
-                    <p className="mt-1 text-[11px] text-[#64748B]">50% Thiết yếu • 30% Mong muốn • 20% Tiết kiệm</p>
+                    <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">50% Thiết yếu • 30% Mong muốn • 20% Tiết kiệm</p>
                   </button>
 
                   <button
@@ -1158,24 +1158,24 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                     onClick={() => setSelectedTemplateKey('6_JARS')}
                     className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                       selectedTemplateKey === '6_JARS'
-                        ? 'border-[#007F53] bg-[#ECFDF5] shadow-xs'
-                        : 'border-[#E2E8F0] bg-white hover:border-[#b4c8be]'
+                        ? 'border-[#007F53] dark:border-emerald-500 bg-[#ECFDF5] dark:bg-emerald-950/60 shadow-xs'
+                        : 'border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:border-[#b4c8be] dark:hover:border-slate-500'
                     }`}
                   >
-                    <p className={`text-xs font-bold ${selectedTemplateKey === '6_JARS' ? 'text-[#007F53]' : 'text-[#0F172A]'}`}>
+                    <p className={`text-xs font-bold ${selectedTemplateKey === '6_JARS' ? 'text-[#007F53] dark:text-emerald-400' : 'text-[#0F172A] dark:text-slate-100'}`}>
                       6 Chiếc Hũ (T. Harv Eker)
                     </p>
-                    <p className="mt-1 text-[11px] text-[#64748B]">55% NEC • 10% FFA • 10% LTSS • 10% PLAY • 10% EDUC • 5% GIVE</p>
+                    <p className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">55% NEC • 10% FFA • 10% LTSS • 10% PLAY • 10% EDUC • 5% GIVE</p>
                   </button>
                 </div>
               </div>
 
               {/* Danh sách phân bổ chi tiết */}
               <div>
-                <p className="text-xs font-semibold text-[#0F172A] mb-2">Phân bổ dự kiến vào ngân sách:</p>
+                <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-200 mb-2">Phân bổ dự kiến vào ngân sách:</p>
                 <div className="space-y-2">
                   {templateAllocations.map((alloc, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl border border-[#E2E8F0] bg-[#fbfdfc]">
+                    <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#fbfdfc] dark:bg-slate-800/80">
                       <div className="flex items-center gap-3 min-w-0 pr-2">
                         <span
                           className="grid size-9 shrink-0 place-items-center rounded-xl"
@@ -1188,7 +1188,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <p className="text-xs font-bold text-[#0F172A] truncate">{alloc.name}</p>
+                            <p className="text-xs font-bold text-[#0F172A] dark:text-slate-100 truncate">{alloc.name}</p>
                             <span
                               className="px-1.5 py-0.5 rounded text-[10px] font-bold text-white shrink-0"
                               style={{ backgroundColor: alloc.color }}
@@ -1196,10 +1196,10 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                               {alloc.percent}%
                             </span>
                           </div>
-                          <p className="text-[11px] text-[#64748B] mt-0.5">{alloc.group}</p>
+                          <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">{alloc.group}</p>
                         </div>
                       </div>
-                      <span className="text-xs font-bold text-[#007F53] shrink-0">
+                      <span className="text-xs font-bold text-[#007F53] dark:text-emerald-400 shrink-0">
                         {alloc.amount.toLocaleString('vi-VN')} đ
                       </span>
                     </div>
@@ -1209,15 +1209,15 @@ export function BudgetManagementScreen({ onNotify }: Props) {
             </div>
 
             {/* Footer */}
-            <div className="flex items-center justify-between px-6 py-4 border-t border-[#E2E8F0] bg-[#fdfdfd] shrink-0">
-              <span className="text-xs text-[#64748B]">
-                Kỳ áp dụng: <strong>Tháng {selectedMonth.split('-')[1]}/{selectedMonth.split('-')[0]}</strong>
+            <div className="flex items-center justify-between px-6 py-4 border-t border-[#E2E8F0] dark:border-slate-700/80 bg-[#fdfdfd] dark:bg-slate-900 shrink-0">
+              <span className="text-xs text-[#64748B] dark:text-slate-400">
+                Kỳ áp dụng: <strong className="dark:text-slate-200">Tháng {selectedMonth.split('-')[1]}/{selectedMonth.split('-')[0]}</strong>
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setIsTemplateModalOpen(false)}
-                  className="rounded-xl border border-[#CBD5E1] px-4 py-2 text-xs font-semibold text-[#53645a] hover:bg-[#F1F5F9] transition cursor-pointer"
+                  className="rounded-xl border border-[#CBD5E1] dark:border-slate-700 px-4 py-2 text-xs font-semibold text-[#53645a] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 transition cursor-pointer"
                 >
                   Đóng
                 </button>

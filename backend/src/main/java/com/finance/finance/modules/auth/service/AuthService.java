@@ -1,6 +1,8 @@
 package com.finance.finance.modules.auth.service;
 
 import com.finance.finance.common.enums.SystemRole;
+import com.finance.finance.common.enums.TokenType;
+import com.finance.finance.common.security.PasswordPolicy;
 import com.finance.finance.common.enums.SubscriptionTier;
 import com.finance.finance.common.enums.UserStatus;
 import com.finance.finance.common.exception.BusinessException;
@@ -12,6 +14,10 @@ import com.finance.finance.modules.audit.service.AuditEventRequest;
 import com.finance.finance.modules.audit.service.SystemAuditService;
 import com.finance.finance.modules.auth.dto.request.*;
 import com.finance.finance.modules.auth.dto.response.AuthResponse;
+import com.finance.finance.modules.auth.dto.response.ActiveSessionResponse;
+import com.finance.finance.modules.auth.dto.response.SessionOverview;
+import com.finance.finance.modules.auth.dto.response.SessionOverview.EndedSession;
+import com.finance.finance.modules.auth.dto.response.SessionOverview.Status;
 import com.finance.finance.modules.auth.dto.response.MessageResponse;
 import com.finance.finance.modules.auth.entity.AuthToken;
 import com.finance.finance.modules.auth.entity.RefreshToken;
@@ -34,12 +40,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.security.SecureRandom;
+import java.util.Locale;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.Comparator;
 
 /**
  * Service for authentication operations
@@ -56,23 +65,48 @@ public class AuthService {
     private final AuditDataSanitizer auditDataSanitizer;
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> getActiveDevices(User user) {
-        return tokenService.getActiveSessions(user.getId()).stream()
-                .filter(rt -> !rt.isExpired())
-                .map(rt -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("id", rt.getId());
-                    map.put("deviceId", rt.getDeviceId());
-                    map.put("deviceName", rt.getDeviceName());
-                    map.put("createdAt", rt.getCreatedAt());
-                    map.put("expiresAt", rt.getExpiresAt());
-                    return map;
-                })
-                .collect(Collectors.toList());
+    public SessionOverview getSessionOverview(User user, UUID currentSessionId) {
+        Instant now = Instant.now();
+        List<ActiveSessionResponse> devices = new ArrayList<>();
+        List<EndedSession> history = new ArrayList<>();
+        for (RefreshToken token : tokenService.getSessionRepresentatives(user.getId(), now)) {
+            UUID id = token.getSessionId();
+            Instant expiresAt = token.getExpiresAt();
+            if (!token.isRevoked() && expiresAt.isAfter(now)) {
+                devices.add(new ActiveSessionResponse(id, token.getDeviceId(), token.getDeviceName(),
+                        token.getCreatedAt(), expiresAt, id.equals(currentSessionId)));
+                continue;
+            }
+            Instant revokedAt = token.getRevokedAt();
+            boolean signedOut = token.isRevoked() && (revokedAt == null || !revokedAt.isAfter(expiresAt));
+            Instant endedAt = signedOut && revokedAt != null ? revokedAt : expiresAt;
+            history.add(new EndedSession(id, token.getDeviceName(), endedAt,
+                    signedOut ? Status.LOGGED_OUT : Status.EXPIRED));
+        }
+        history.sort(Comparator.comparing(EndedSession::endedAt).reversed());
+        return new SessionOverview(devices, history);
     }
+
+    private static String sessionDeviceName(HttpServletRequest request, String reportedName) {
+        if ((reportedName == null || reportedName.isBlank()) && request != null) {
+            reportedName = request.getHeader("X-Device-Name");
+        }
+        if (reportedName != null && !reportedName.isBlank()) {
+            String name = reportedName.strip();
+            return name.substring(0, Math.min(name.length(), 100));
+        }
+        if (request == null || !"web".equals(request.getHeader("X-Finora-Session"))) return null;
+        String agent = java.util.Objects.toString(request.getHeader("User-Agent"), "").toLowerCase(Locale.ROOT);
+        if (agent.contains("iphone") || agent.contains("ipad")) return "Web (iOS)";
+        if (agent.contains("android")) return "Web (Android)";
+        if (agent.contains("windows")) return "Web (Windows)";
+        if (agent.contains("macintosh")) return "Web (macOS)";
+        if (agent.contains("linux")) return "Web (Linux)";
+        return "Web";
+    }
+
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
-    private final org.springframework.context.ApplicationEventPublisher events;
     private final EmailService emailService;
     private final UserMapper userMapper;
     private final com.finance.finance.modules.admin.service.SystemConfigService systemConfigService;
@@ -99,7 +133,9 @@ public class AuthService {
     @Value("${app.security.lockout-duration-minutes:15}")
     private int lockoutDurationMinutes;
 
-    private static final String PASSWORD_PATTERN = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&])[A-Za-z\\d@$!%*?&]{8,}$";
+    private static final int MAX_OTP_ATTEMPTS = 5;
+    private static final int OTP_RESEND_SECONDS = 60;
+    private final SecureRandom otpRandom = new SecureRandom();
 
     /**
      * Send email verification OTP before registering
@@ -163,7 +199,7 @@ public class AuthService {
      * Register a new user
      */
     @Transactional
-    public AuthResponse register(RegisterRequest request) {
+    public AuthResponse register(RegisterRequest request, HttpServletRequest httpRequest) {
         // Kiểm tra cấu hình hệ thống: Cho phép đăng ký mới
         systemConfigService.requireRegistrationAllowed();
 
@@ -204,7 +240,7 @@ public class AuthService {
         }
 
         // Validate password
-        validatePassword(request.getPassword());
+        PasswordPolicy.validate(request.getPassword());
 
         // Create new user (Đã xác thực email thành công ngay khi đăng ký)
         User user = new User();
@@ -246,8 +282,8 @@ public class AuthService {
         );
 
         // Generate auth tokens
-        RefreshToken refreshToken = tokenService.createRefreshToken(user, null, null);
-        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
+        var refreshToken = tokenService.createRefreshToken(user, null, sessionDeviceName(httpRequest, null));
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.sessionId());
 
         // Build response
         UserResponse userResponse = withChildWalletContext(userMapper.toResponse(user), user.getId());
@@ -255,7 +291,7 @@ public class AuthService {
         return AuthResponse.builder()
                 .user(userResponse)
                 .accessToken(accessToken)
-                .refreshToken(refreshToken.getToken())
+                .refreshToken(refreshToken.value())
                 .tokenType("Bearer")
                 .expiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000) // Convert to seconds
                 .message("Đăng ký tài khoản thành công")
@@ -265,7 +301,7 @@ public class AuthService {
     /**
      * Login with email and password
      */
-    @Transactional(noRollbackFor = InvalidCredentialsException.class)
+    @Transactional(noRollbackFor = {InvalidCredentialsException.class, InvalidTokenException.class})
     public AuthResponse login(LoginRequest request, HttpServletRequest httpRequest) {
         log.info("User login attempt: {}", request.getLogin());
 
@@ -317,7 +353,7 @@ public class AuthService {
         }
 
         // Verify password
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+        if (user.getPasswordHash() == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
             handleFailedLogin(user);
             systemAuditService.record(AuditEventRequest.builder()
                     .eventType(AuditEventType.AUTH_LOGIN_FAILURE)
@@ -343,55 +379,32 @@ public class AuthService {
 
         // Get device info
         String deviceId = request.getDeviceId();
-        String deviceName = request.getDeviceName();
+        String deviceName = sessionDeviceName(httpRequest, request.getDeviceName());
 
         // Check if MFA / 2FA is enabled
         if (user.isMfaEnabled()) {
             if (request.getOtp() == null || request.getOtp().isBlank()) {
-                // Generate and send 2FA OTP via email
-                String otp = generate6DigitOtp(user, com.finance.finance.common.enums.TokenType.PASSWORD_RESET);
-                try {
-                    emailService.sendVerificationOtpEmail(user.getEmail(), user.getFullName() != null ? user.getFullName() : "bạn", otp);
-                } catch (Exception e) {
-                    log.error("Failed to send 2FA OTP email", e);
-                }
+                issueOtp(user, TokenType.MFA_LOGIN);
                 return AuthResponse.builder()
                         .requires2fa(true)
-                        .message("Mã xác thực 2 bước (2FA) đã được gửi đến email của bạn")
+                        .message("Vui lòng nhập mã xác thực đã gửi qua email")
                         .build();
             } else {
-                // Verify provided 2FA OTP
-                String inputOtp = request.getOtp().trim();
-                AuthToken authToken = authTokenRepository.findByEmailAndTokenAndTokenType(
-                                user.getEmail().trim().toLowerCase(),
-                                inputOtp,
-                                com.finance.finance.common.enums.TokenType.PASSWORD_RESET
-                        )
-                        .filter(t -> !t.isUsed() && t.getExpiresAt().isAfter(Instant.now()))
-                        .orElse(null);
-
-                if (authToken == null) {
-                    // Try finding by user ID
-                    authToken = authTokenRepository.findByTokenAndTokenType(inputOtp, com.finance.finance.common.enums.TokenType.PASSWORD_RESET)
-                            .filter(t -> t.getUser() != null && t.getUser().getId().equals(user.getId()) && !t.isUsed() && t.getExpiresAt().isAfter(Instant.now()))
-                            .orElseThrow(() -> {
-                                systemAuditService.record(AuditEventRequest.builder()
-                                        .eventType(AuditEventType.AUTH_2FA_VERIFY_FAILURE)
-                                        .outcome(AuditOutcome.FAILURE)
-                                        .severity(AuditSeverity.HIGH)
-                                        .actorId(user.getId())
-                                        .actorType(AuditActorType.USER)
-                                        .subjectUserId(user.getId())
-                                        .resourceType("USER")
-                                        .resourceId(user.getId())
-                                        .reasonCode("INVALID_2FA_OTP")
-                                        .policyOverride(AuditFailurePolicy.MANDATORY_REQUIRES_NEW)
-                                        .build());
-                                return new BusinessException("Mã xác thực 2FA không đúng hoặc đã hết hạn");
-                            });
+                AuthToken authToken;
+                try {
+                    authToken = verifyOtp(user, request.getOtp().trim(), TokenType.MFA_LOGIN);
+                } catch (InvalidTokenException invalid) {
+                    systemAuditService.record(AuditEventRequest.builder()
+                            .eventType(AuditEventType.AUTH_2FA_VERIFY_FAILURE)
+                            .outcome(AuditOutcome.FAILURE)
+                            .actorId(user.getId())
+                            .actorType(AuditActorType.USER)
+                            .subjectUserId(user.getId())
+                            .policyOverride(AuditFailurePolicy.MANDATORY_REQUIRES_NEW)
+                            .build());
+                    throw invalid;
                 }
-                authToken.setUsed(true);
-                authTokenRepository.save(authToken);
+                authToken.markAsUsed();
                 systemAuditService.record(AuditEventRequest.builder()
                         .eventType(AuditEventType.AUTH_2FA_VERIFY_SUCCESS)
                         .actorId(user.getId())
@@ -405,8 +418,8 @@ public class AuthService {
 
         user.setLastLoginAt(Instant.now());
         // Generate auth tokens only after successful password and, when enabled, MFA.
-        RefreshToken refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
-        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
+        var refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.sessionId());
 
         // Send login alert email if new device
         // TODO: Implement device tracking and send alert for new devices
@@ -428,7 +441,7 @@ public class AuthService {
         return AuthResponse.builder()
                 .user(userResponse)
                 .accessToken(accessToken)
-                .refreshToken(refreshToken.getToken())
+                .refreshToken(refreshToken.value())
                 .tokenType("Bearer")
                 .expiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000)
                 .build();
@@ -447,9 +460,7 @@ public class AuthService {
             throw new InvalidTokenException("Session is no longer active");
         }
         if (allDevices) {
-            lockedUser.setSessionVersion(lockedUser.getSessionVersion() + 1);
-            tokenService.revokeAllUserTokens(user.getId());
-            events.publishEvent(new AuthSessionLoggedOut(user.getId(), null));
+            tokenService.revokeAccountSessions(lockedUser);
         } else {
             tokenService.revokeSession(user.getId(), sessionId);
         }
@@ -482,17 +493,17 @@ public class AuthService {
         String refreshTokenStr = request.getRefreshToken();
 
         // Rotate refresh token and get new tokens
-        RefreshToken newRefreshToken = tokenService.rotateRefreshToken(refreshTokenStr);
-        User user = newRefreshToken.getUser();
+        var newRefreshToken = tokenService.rotateRefreshToken(refreshTokenStr, sessionDeviceName(httpRequest, null));
+        User user = newRefreshToken.user();
 
         // Generate new access token
-        String accessToken = jwtTokenProvider.generateAccessToken(user, newRefreshToken.getSessionId());
+        String accessToken = jwtTokenProvider.generateAccessToken(user, newRefreshToken.sessionId());
 
         log.info("Access token refreshed successfully for user: {}", user.getId());
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
-                .refreshToken(newRefreshToken.getToken())
+                .refreshToken(newRefreshToken.value())
                 .user(includeUser ? withChildWalletContext(userMapper.toResponse(user), user.getId()) : null)
                 .tokenType("Bearer")
                 .expiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000)
@@ -504,113 +515,31 @@ public class AuthService {
      */
     @Transactional
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
-        String email = request.getEmail().trim().toLowerCase();
-        log.info("Forgot password request for email: {}", email);
-
-        // Find user by email
-        userRepository.findByEmailAndDeletedAtIsNull(email).ifPresent(user -> {
-            // Invalidate old password reset tokens
-            authTokenRepository.invalidateUserTokensByType(user.getId(), com.finance.finance.common.enums.TokenType.PASSWORD_RESET, Instant.now());
-
-            // Generate 6-digit OTP
-            String resetOtp = generate6DigitOtp(user, com.finance.finance.common.enums.TokenType.PASSWORD_RESET);
-            
-            // Send reset OTP email
-            emailService.sendPasswordResetOtpEmail(user.getEmail(), user.getFullName(), resetOtp);
-            
-            log.info("Password reset OTP email sent to: {}", email);
-        });
-
-        // Always return success message
+        userRepository.lockByEmail(request.getEmail().trim().toLowerCase(Locale.ROOT))
+                .ifPresent(user -> issueOtp(user, TokenType.PASSWORD_RESET));
         return new MessageResponse("Mã xác thực 6 số đã được gửi đến email của bạn. Vui lòng kiểm tra hộp thư.");
     }
 
-    /**
-     * Verify password reset OTP
-     */
-    @Transactional(readOnly = true)
+    @Transactional(noRollbackFor = InvalidTokenException.class)
     public MessageResponse verifyPasswordResetOtp(String email, String token) {
-        log.info("Verifying password reset OTP for email: {}", email);
-        String cleanToken = token.trim();
-        AuthToken authToken = null;
-
-        if (email != null && !email.isBlank()) {
-            User user = userRepository.findByEmailAndDeletedAtIsNull(email.trim().toLowerCase()).orElse(null);
-            if (user != null) {
-                authToken = authTokenRepository.findByUserIdAndTokenAndTokenType(
-                        user.getId(), cleanToken, com.finance.finance.common.enums.TokenType.PASSWORD_RESET
-                ).orElse(null);
-            }
-        }
-
-        if (authToken == null) {
-            authToken = authTokenRepository.findByTokenAndTokenType(
-                    cleanToken, com.finance.finance.common.enums.TokenType.PASSWORD_RESET
-            ).orElseThrow(() -> new InvalidTokenException("Mã OTP không chính xác hoặc không tồn tại"));
-        }
-
-        if (authToken.getExpiresAt().isBefore(Instant.now())) {
-            throw new TokenExpiredException("Mã xác thực OTP đã hết hạn. Vui lòng yêu cầu mã mới.");
-        }
-
-        if (authToken.isUsed()) {
-            throw new InvalidTokenException("Mã xác thực OTP này đã được sử dụng");
-        }
-
+        User user = lockRecoveryAccount(email, token, TokenType.PASSWORD_RESET);
+        verifyRecoveryCredential(user, token, TokenType.PASSWORD_RESET);
         return new MessageResponse("Mã xác thực OTP hợp lệ");
     }
 
-    /**
-     * Reset password with token/OTP
-     */
-    @Transactional
+    @Transactional(noRollbackFor = InvalidTokenException.class)
     public MessageResponse resetPassword(ResetPasswordRequest request) {
-        log.info("Resetting password with OTP/token");
-
+        PasswordPolicy.validate(request.getNewPassword());
         String token = request.getToken().trim();
-        AuthToken authToken = null;
+        User user = lockRecoveryAccount(request.getEmail(), token, TokenType.PASSWORD_RESET);
+        AuthToken authorization = verifyRecoveryCredential(user, token, TokenType.PASSWORD_RESET);
 
-        if (request.getEmail() != null && !request.getEmail().isBlank()) {
-            User user = userRepository.findByEmailAndDeletedAtIsNull(request.getEmail().trim().toLowerCase()).orElse(null);
-            if (user != null) {
-                authToken = authTokenRepository.findByUserIdAndTokenAndTokenType(
-                        user.getId(), token, com.finance.finance.common.enums.TokenType.PASSWORD_RESET
-                ).orElse(null);
-            }
-        }
-
-        if (authToken == null) {
-            authToken = authTokenRepository.findByTokenAndTokenType(
-                    token, com.finance.finance.common.enums.TokenType.PASSWORD_RESET
-            ).orElseThrow(() -> new InvalidTokenException("Mã OTP hoặc token không hợp lệ hoặc đã hết hạn"));
-        }
-
-        // Check if token is expired
-        if (authToken.getExpiresAt().isBefore(Instant.now())) {
-            throw new TokenExpiredException("Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.");
-        }
-
-        // Check if token is already used
-        if (authToken.isUsed()) {
-            throw new InvalidTokenException("Mã xác thực này đã được sử dụng");
-        }
-
-        // Validate new password
-        validatePassword(request.getNewPassword());
-
-        // Update user password
-        User user = authToken.getUser();
+        authorization.markAsUsed();
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setPasswordChangedAt(Instant.now());
-        userRepository.save(user);
-
-        // Mark token as used
-        authToken.setUsed(true);
-        authToken.setUsedAt(Instant.now());
-        authTokenRepository.save(authToken);
-
-        // Revoke all refresh tokens for security
-        tokenService.revokeAllUserTokens(user.getId());
+        authTokenRepository.invalidateUserTokensByType(user.getId(), TokenType.PASSWORD_RESET, Instant.now());
+        authTokenRepository.invalidateUserTokensByType(user.getId(), TokenType.MFA_LOGIN, Instant.now());
+        tokenService.revokeAccountSessions(user);
 
         systemAuditService.record(AuditEventRequest.builder()
                 .eventType(AuditEventType.AUTH_PASSWORD_RESET_COMPLETED)
@@ -621,9 +550,60 @@ public class AuthService {
                 .resourceId(user.getId())
                 .build());
 
-        log.info("Password reset successfully for user: {}", user.getId());
-
         return new MessageResponse("Mật khẩu đã được đặt lại thành công");
+    }
+
+    private User lockRecoveryAccount(String email, String token, TokenType type) {
+        if (email != null && !email.isBlank()) {
+            return userRepository.lockByEmail(email.trim().toLowerCase(Locale.ROOT))
+                    .orElseThrow(InvalidTokenException::new);
+        }
+        if (!isLinkToken(token)) throw new InvalidTokenException();
+        UUID ownerId = authTokenRepository.findTokenOwnerId(token.trim(), type)
+                .orElseThrow(InvalidTokenException::new);
+        return userRepository.lockActiveRecord(ownerId).orElseThrow(InvalidTokenException::new);
+    }
+
+    private AuthToken verifyRecoveryCredential(User user, String token, TokenType type) {
+        String value = token.trim();
+        if (isLinkToken(value)) {
+            return authTokenRepository.findByUserIdAndTokenAndTokenType(user.getId(), value, type)
+                    .filter(AuthToken::isValid).orElseThrow(InvalidTokenException::new);
+        }
+        return verifyOtp(user, value, type);
+    }
+
+    private static boolean isLinkToken(String token) {
+        return token.trim().matches("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+    }
+
+    private void issueOtp(User user, TokenType type) {
+        Instant now = Instant.now();
+        var latest = authTokenRepository.findFirstByUserIdAndTokenTypeOrderByCreatedAtDesc(user.getId(), type);
+        if (latest.filter(t -> t.getCreatedAt().plusSeconds(OTP_RESEND_SECONDS).isAfter(now)
+                && (type == TokenType.PASSWORD_RESET || !t.isUsed() || t.getFailedAttempts() >= MAX_OTP_ATTEMPTS)).isPresent()) return;
+
+        authTokenRepository.invalidateUserTokensByType(user.getId(), type, now);
+        String code = String.valueOf(100000 + otpRandom.nextInt(900000));
+        authTokenRepository.save(AuthToken.builder().user(user).tokenType(type)
+                .token("otp:" + passwordEncoder.encode(code)).expiresAt(now.plus(10, ChronoUnit.MINUTES)).build());
+        if (type == TokenType.PASSWORD_RESET) {
+            emailService.sendPasswordResetOtpEmail(user.getEmail(), user.getFullName(), code);
+        } else {
+            emailService.sendVerificationOtpEmail(user.getEmail(), user.getFullName(), code);
+        }
+    }
+
+    private AuthToken verifyOtp(User user, String code, TokenType type) {
+        if (!code.matches("[0-9]{6}")) throw new InvalidTokenException();
+        var challenge = authTokenRepository.findFirstByUserIdAndTokenTypeOrderByCreatedAtDesc(user.getId(), type)
+                .filter(t -> t.isValid() && t.getToken().startsWith("otp:")).orElseThrow(InvalidTokenException::new);
+        if (!passwordEncoder.matches(code, challenge.getToken().substring(4))) {
+            challenge.setFailedAttempts(challenge.getFailedAttempts() + 1);
+            if (challenge.getFailedAttempts() >= MAX_OTP_ATTEMPTS) challenge.markAsUsed();
+            throw new InvalidTokenException();
+        }
+        return challenge;
     }
 
     /**
@@ -634,22 +614,9 @@ public class AuthService {
         log.info("Verifying email with OTP/token");
 
         String token = request.getToken().trim();
-        AuthToken authToken = null;
-
-        if (request.getEmail() != null && !request.getEmail().isBlank()) {
-            User user = userRepository.findByEmailAndDeletedAtIsNull(request.getEmail().trim().toLowerCase()).orElse(null);
-            if (user != null) {
-                authToken = authTokenRepository.findByUserIdAndTokenAndTokenType(
-                        user.getId(), token, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
-                ).orElse(null);
-            }
-        }
-
-        if (authToken == null) {
-            authToken = authTokenRepository.findByTokenAndTokenType(
-                    token, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
-            ).orElseThrow(() -> new InvalidTokenException("Mã xác thực OTP không chính xác hoặc đã hết hạn"));
-        }
+        User owner = lockRecoveryAccount(request.getEmail(), token, TokenType.EMAIL_VERIFICATION);
+        AuthToken authToken = authTokenRepository.findByUserIdAndTokenAndTokenType(
+                owner.getId(), token, TokenType.EMAIL_VERIFICATION).orElseThrow(InvalidTokenException::new);
 
         // Check if token is expired
         if (authToken.getExpiresAt().isBefore(Instant.now())) {
@@ -759,21 +726,6 @@ public class AuthService {
         }
 
         userRepository.save(user);
-    }
-
-    /**
-     * Validate password strength
-     */
-    private void validatePassword(String password) {
-        if (password == null || password.length() < 8) {
-            throw new BusinessException("Mật khẩu phải có ít nhất 8 ký tự");
-        }
-
-        if (!password.matches(PASSWORD_PATTERN)) {
-            throw new BusinessException(
-                "Mật khẩu phải chứa ít nhất một chữ hoa, một chữ thường, một số và một ký tự đặc biệt"
-            );
-        }
     }
 
     /**
@@ -935,10 +887,10 @@ public class AuthService {
                 ));
 
         String deviceId = httpRequest != null ? httpRequest.getHeader("X-Device-Id") : null;
-        String deviceName = httpRequest != null ? httpRequest.getHeader("X-Device-Name") : null;
+        String deviceName = sessionDeviceName(httpRequest, null);
 
-        RefreshToken refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
-        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.getSessionId());
+        var refreshToken = tokenService.createRefreshToken(user, deviceId, deviceName);
+        String accessToken = jwtTokenProvider.generateAccessToken(user, refreshToken.sessionId());
 
         systemAuditService.record(AuditEventRequest.builder()
                 .eventType(AuditEventType.AUTH_GOOGLE_LOGIN_SUCCESS)
@@ -955,7 +907,7 @@ public class AuthService {
         return AuthResponse.builder()
                 .user(userResponse)
                 .accessToken(accessToken)
-                .refreshToken(refreshToken.getToken())
+                .refreshToken(refreshToken.value())
                 .tokenType("Bearer")
                 .expiresIn(jwtTokenProvider.getAccessTokenExpiration() / 1000)
                 .isNewUser(isNewRegistration)

@@ -167,6 +167,7 @@ app:
     read-timeout-ms: ${AI_ANALYTICS_READ_TIMEOUT_MS:35000}
 
   attachments:
+    url-signing-secret: ${ATTACHMENT_URL_SIGNING_SECRET:}
     url-ttl-seconds: ${ATTACHMENT_URL_TTL_SECONDS:300}
 
   monitoring:

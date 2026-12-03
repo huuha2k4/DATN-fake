@@ -284,10 +284,17 @@ export function AddTransactionScreen({ onBack, onSaved, onOpenInvoiceScanner, on
           desc = desc || selectedCategoryObj?.name || 'Ăn uống';
         }
 
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedCategoryId || '');
+        const resolvedCategoryId = isUuid
+          ? selectedCategoryId
+          : type === 'INCOME'
+          ? categories.find((c) => c.kind === 'INCOME')?.id
+          : undefined;
+
         const res = await groupApi.createDirectChildSpend(user.childWalletGroupId, user.childWalletId, {
           amount: numericAmount,
           description: desc,
-          categoryId: selectedCategoryId || undefined,
+          categoryId: resolvedCategoryId || undefined,
         });
 
         Alert.alert(

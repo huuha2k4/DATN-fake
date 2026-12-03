@@ -58,7 +58,7 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
   // Kiểm tra độ mạnh mật khẩu
   const getPasswordStrength = () => {
     if (!password) return { level: 0, text: '', color: '#CBD5E1' };
-    if (password.length < 6) return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
+    if (password.length < 8) return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
     const hasLetter = /[a-zA-Z]/.test(password);
     const hasNumber = /[0-9]/.test(password);
     const hasSpecial = /[^a-zA-Z0-9]/.test(password);
@@ -66,7 +66,7 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
     if (password.length >= 8 && hasLetter && hasNumber && hasSpecial) {
       return { level: 3, text: 'Mật khẩu mạnh', color: '#10B981' };
     }
-    if (password.length >= 6 && ((hasLetter && hasNumber) || (hasLetter && hasSpecial))) {
+    if (password.length >= 8 && ((hasLetter && hasNumber) || (hasLetter && hasSpecial))) {
       return { level: 2, text: 'Mật khẩu vừa', color: '#F59E0B' };
     }
     return { level: 1, text: 'Mật khẩu yếu', color: '#EF4444' };
@@ -95,23 +95,23 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const localUri = result.assets[0].uri;
+        const asset = result.assets[0];
+        const localUri = asset.uri;
         setAvatarUri(localUri);
         // Upload avatar
         setLoading(true);
         try {
-          const uploaded = await userProfileApi.uploadAvatar({
+          await userProfileApi.uploadAvatar({
             uri: localUri,
-            name: `avatar_${Date.now()}.jpg`,
-            type: 'image/jpeg',
+            name: asset.fileName || `avatar_${Date.now()}.jpg`,
+            type: asset.mimeType || 'image/jpeg',
+            width: asset.width,
+            height: asset.height,
           });
-          if (uploaded.avatarUrl) {
-            setAvatarUri(uploaded.avatarUrl);
-          }
         } catch (e: any) {
           Alert.alert('Lỗi', e?.message || 'Không thể tải ảnh đại diện lên');
         } finally {
@@ -144,8 +144,8 @@ export const CompleteProfileModal: React.FC<CompleteProfileModalProps> = ({
       Alert.alert('Thông báo', 'Tên đăng nhập phải từ 4-20 ký tự (không dấu, không khoảng trắng)');
       return;
     }
-    if (password && password.length < 6) {
-      Alert.alert('Thông báo', 'Mật khẩu phải có ít nhất 6 ký tự');
+    if (password && password.length < 8) {
+      Alert.alert('Thông báo', 'Mật khẩu phải có ít nhất 8 ký tự');
       return;
     }
     if (password && password !== confirmPassword) {

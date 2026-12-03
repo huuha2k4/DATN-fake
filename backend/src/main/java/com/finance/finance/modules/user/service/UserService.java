@@ -1,12 +1,20 @@
 package com.finance.finance.modules.user.service;
 
+import com.finance.finance.common.exception.BusinessException;
+import com.finance.finance.common.security.PasswordPolicy;
 import com.finance.finance.common.upload.FileUploadValidator;
+import com.finance.finance.modules.auth.service.TokenService;
+import com.finance.finance.modules.auth.repository.AuthTokenRepository;
+import com.finance.finance.common.enums.TokenType;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.finance.finance.common.upload.ImageCompressionHelper;
 import com.finance.finance.modules.audit.model.AuditEventType;
 import com.finance.finance.modules.audit.service.AuditEventRequest;
 import com.finance.finance.modules.audit.service.SystemAuditService;
 import com.finance.finance.modules.user.dto.request.UpdateProfileRequest;
 import com.finance.finance.modules.user.dto.response.UserResponse;
+import com.finance.finance.modules.user.dto.response.UserSearchResponse;
 import com.finance.finance.modules.user.entity.User;
 import com.finance.finance.modules.user.exception.UserNotFoundException;
 import com.finance.finance.modules.user.mapper.UserMapper;
@@ -21,7 +29,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,8 +46,12 @@ public class UserService {
     private final FileUploadValidator fileUploadValidator;
     private final ImageCompressionHelper imageCompressionHelper;
     private final SystemAuditService systemAuditService;
+    private final TokenService tokenService;
+    private final AuthTokenRepository authTokens;
     
     private static final String UPLOAD_DIR = "uploads/avatars";
+    private static final Path AVATAR_ROOT = Paths.get(UPLOAD_DIR).toAbsolutePath().normalize();
+
     
     @Transactional(readOnly = true)
     public boolean isUsernameAvailable(String username) {
@@ -73,11 +86,11 @@ public class UserService {
     }
 
     @Transactional(readOnly = true)
-    public java.util.List<UserResponse> searchUsers(String query) {
+    public java.util.List<UserSearchResponse> searchUsers(String query) {
         if (query == null) {
             return java.util.Collections.emptyList();
         }
-        String cleanQuery = query.trim().toLowerCase();
+        String cleanQuery = query.trim().toLowerCase(Locale.ROOT);
         // Chỉ bắt đầu tìm kiếm khi người dùng đã gõ ký tự @
         if (!cleanQuery.contains("@")) {
             return java.util.Collections.emptyList();
@@ -86,13 +99,13 @@ public class UserService {
         org.springframework.data.domain.Pageable limit = org.springframework.data.domain.PageRequest.of(0, 10);
         java.util.List<User> users = userRepository.searchUsersByKeyword(cleanQuery, limit);
         return users.stream()
-                .map(userMapper::toResponse)
-                .collect(java.util.stream.Collectors.toList());
+                .map(userMapper::toSearchResponse)
+                .toList();
     }
     
     @Transactional
     public UserResponse updateProfileByIdentifier(String identifier, UpdateProfileRequest request) {
-        User user = findUserByIdOrIdentifier(identifier);
+        User user = lockUserByIdentifier(identifier);
         UUID userId = user.getId();
         
         // Update only non-null fields
@@ -108,9 +121,14 @@ public class UserService {
                 user.setUsername(newUsername);
             }
         }
-        if (request.getPassword() != null && !request.getPassword().trim().isEmpty()) {
-            user.setPasswordHash(passwordEncoder.encode(request.getPassword().trim()));
-            user.setPasswordChangedAt(java.time.Instant.now());
+        if (request.getPassword() != null) {
+            if (user.getPasswordHash() != null) {
+                throw new BusinessException("Vui lòng dùng chức năng đổi mật khẩu để cập nhật mật khẩu hiện tại.",
+                        "PASSWORD_CHANGE_REQUIRES_VERIFICATION", org.springframework.http.HttpStatus.BAD_REQUEST);
+            }
+            PasswordPolicy.validate(request.getPassword());
+            user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+            user.setPasswordChangedAt(Instant.now());
         }
         if (request.getDateOfBirth() != null) {
             user.setDateOfBirth(request.getDateOfBirth());
@@ -140,63 +158,51 @@ public class UserService {
         FileUploadValidator.ValidatedUpload validated =
                 fileUploadValidator.validate(file, FileUploadValidator.Policy.AVATAR);
         
-        // Get user
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
-        
-        // Delete old avatar if exists
-        if (user.getAvatarUrl() != null) {
-            deleteOldAvatar(user.getAvatarUrl());
-        }
-        
-        // Create upload directory and save compressed avatar (max 512px)
-        Path uploadPath = Paths.get(UPLOAD_DIR);
+        User user = lockUser(userId);
         ImageCompressionHelper.SavedImage savedImage = imageCompressionHelper.saveCompressed(
-                file, uploadPath, userId + "_" + UUID.randomUUID(), validated, 512, 0.82f);
+                file, AVATAR_ROOT, userId + "_" + UUID.randomUUID(), validated, 512, 0.82f);
 
         // Update user avatar URL (relative path)
         String avatarUrl = "/" + UPLOAD_DIR + "/" + savedImage.filename();
+        deleteAvatarOnRollback(AVATAR_ROOT.resolve(savedImage.filename()));
         user.setAvatarUrl(avatarUrl);
         User savedUser = userRepository.save(user);
-        
-        log.info("Avatar uploaded for user: {} at path: {}", userId, avatarUrl);
         
         return userMapper.toResponse(savedUser);
     }
 
     @Transactional
     public UserResponse uploadAvatarByIdentifier(String identifier, MultipartFile file) throws IOException {
-        User user = findUserByIdOrIdentifier(identifier);
-        return uploadAvatar(user.getId(), file);
+        return uploadAvatar(lockUserByIdentifier(identifier).getId(), file);
     }
     
     @Transactional
     public void deleteAvatar(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
-        
+        User user = lockUser(userId);
         if (user.getAvatarUrl() != null) {
-            deleteOldAvatar(user.getAvatarUrl());
             user.setAvatarUrl(null);
             userRepository.save(user);
-            log.info("Avatar deleted for user: {}", userId);
         }
     }
 
     @Transactional
     public void deleteAvatarByIdentifier(String identifier) {
-        User user = findUserByIdOrIdentifier(identifier);
-        deleteAvatar(user.getId());
+        deleteAvatar(lockUserByIdentifier(identifier).getId());
     }
 
     @Transactional
     public void changePassword(String identifier, String currentPassword, String newPassword) {
-        User user = findUserByIdOrIdentifier(identifier);
-        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+        User user = lockUserByIdentifier(identifier);
+        if (user.getPasswordHash() == null || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
             throw new IllegalArgumentException("Mật khẩu hiện tại không chính xác");
         }
+        PasswordPolicy.validate(newPassword);
         user.setPasswordHash(passwordEncoder.encode(newPassword));
-        userRepository.save(user);
+        Instant now = Instant.now();
+        user.setPasswordChangedAt(now);
+        authTokens.invalidateUserTokensByType(user.getId(), TokenType.PASSWORD_RESET, now);
+        authTokens.invalidateUserTokensByType(user.getId(), TokenType.MFA_LOGIN, now);
+        tokenService.revokeAccountSessions(user);
         systemAuditService.recordSimple(AuditEventType.AUTH_PASSWORD_CHANGED, "USER", user.getId(), null);
         log.info("Password changed successfully for user: {}", identifier);
     }
@@ -228,18 +234,34 @@ public class UserService {
         return userMapper.toResponse(saved);
     }
     
-    private void deleteOldAvatar(String avatarUrl) {
+    private User lockUserByIdentifier(String identifier) {
+        UUID userId;
         try {
-            // Remove leading slash and convert to path
-            String relativePath = avatarUrl.startsWith("/") ? avatarUrl.substring(1) : avatarUrl;
-            Path oldFilePath = Paths.get(relativePath);
-            if (Files.exists(oldFilePath)) {
-                Files.delete(oldFilePath);
-                log.debug("Deleted old avatar file: {}", relativePath);
-            }
-        } catch (IOException e) {
-            log.warn("Failed to delete old avatar file: {}", avatarUrl, e);
+            userId = UUID.fromString(identifier);
+        } catch (IllegalArgumentException e) {
+            return userRepository.lockByLogin(identifier)
+                    .orElseThrow(() -> new UserNotFoundException("User not found"));
         }
+        return lockUser(userId);
     }
-    
+
+    private User lockUser(UUID userId) {
+        return userRepository.lockActiveRecord(userId)
+                .orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
+    }
+
+    private void deleteAvatarOnRollback(Path file) {
+        // Published avatars can also be referenced by another profile or wallet.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) return;
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException e) {
+                    log.warn("Avatar rollback cleanup failed ({})", e.getClass().getSimpleName());
+                }
+            }
+        });
+    }
 }

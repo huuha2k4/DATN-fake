@@ -5,7 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { useAppTheme } from '../../../context/ThemeContext';
 import { userProfileApi } from '../api/userProfileApi';
-import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
+import { authStorage } from '../../auth/api/authApi';
 
 // Danh sách các Avatar chọn sẵn theo bộ nhận diện Finora & 3D hiện đại
 export const PRESET_AVATARS = [
@@ -63,7 +63,7 @@ interface AvatarPickerModalProps {
   visible: boolean;
   onClose: () => void;
   currentAvatarUrl?: string | null;
-  onAvatarUpdated: (newAvatarUrl: string | null) => void;
+  onAvatarUpdated: (newAvatarUrl: string | null, localUri?: string) => void;
 }
 
 export function AvatarPickerModal({
@@ -77,78 +77,52 @@ export function AvatarPickerModal({
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('Đang xử lý...');
+  const [draft, setDraft] = useState<{ asset: ImagePicker.ImagePickerAsset; epoch: number } | null>(null);
+
+  const close = () => {
+    setDraft(null);
+    onClose();
+  };
 
   const formattedCurrent = userProfileApi.formatAvatarUrl(currentAvatarUrl);
+  const previewUri = draft?.asset.uri ?? formattedCurrent;
 
   /**
    * Helper: Gửi file ảnh lên Spring Boot Backend (/api/v1/users/me/avatar) qua multipart/form-data
    * Sử dụng XMLHttpRequest chuẩn của React Native để tránh lỗi "Unsupported FormDataPart implementation" của Expo fetch
    */
-  const uploadImageFileToBackend = async (uri: string, mimeType?: string, fileName?: string) => {
-    const token = authStorage.getToken();
-    if (!token) throw new Error('Phiên đăng nhập đã hết hạn.');
-
-    const name = fileName || `avatar_${Date.now()}.jpg`;
-    const type = mimeType || 'image/jpeg';
-
-    const formData = new FormData();
-
-    if (typeof window !== 'undefined' && (uri.startsWith('blob:') || uri.startsWith('data:'))) {
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      formData.append('file', blob, name);
-    } else {
-      // @ts-ignore React Native FormData file convention
-      formData.append('file', {
-        uri,
-        name,
-        type,
-      });
-    }
-
-    const updatedUser = await new Promise<any>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/users/me/avatar`);
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      // Không tự set Content-Type để XMLHttpRequest tự sinh boundary multipart
-
-      xhr.onload = () => {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(res?.data || res);
-          } else {
-            reject(new Error(res?.message || `Lỗi tải lên (${xhr.status})`));
-          }
-        } catch {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve({});
-          } else {
-            reject(new Error(`Máy chủ phản hồi lỗi HTTP ${xhr.status}`));
-          }
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('Lỗi kết nối mạng khi tải ảnh lên.'));
-      };
-
-      xhr.ontimeout = () => {
-        reject(new Error('Quá thời gian tải ảnh lên máy chủ.'));
-      };
-
-      xhr.timeout = 60000;
-      xhr.send(formData);
-    });
+  const uploadImageFileToBackend = async (uri: string, mimeType?: string, fileName?: string,
+                                          width?: number, height?: number) => {
+    const uploadEpoch = authStorage.sessionEpoch();
+    const updatedUser = await userProfileApi.uploadAvatar({ uri, type: mimeType, name: fileName, width, height });
 
     const finalAvatarUrl = updatedUser.avatarUrl || null;
+    if (authStorage.sessionEpoch() !== uploadEpoch) return;
 
     // Cập nhật lại local authStorage mà không ghi đè access/refresh token
     authStorage.updateUser({ avatarUrl: finalAvatarUrl });
 
-    onAvatarUpdated(finalAvatarUrl);
+    onAvatarUpdated(finalAvatarUrl, uri);
     Alert.alert('Thành công', 'Đã tải ảnh lên máy chủ và cập nhật ảnh đại diện thành công!');
-    onClose();
+    close();
+  };
+
+  const uploadDraft = async (asset: ImagePicker.ImagePickerAsset) => {
+    setDraft({ asset, epoch: authStorage.sessionEpoch() });
+    setLoading(true);
+    setLoadingText('Đang tải ảnh lên máy chủ...');
+    await uploadImageFileToBackend(asset.uri, asset.mimeType, asset.fileName || undefined, asset.width, asset.height);
+  };
+
+  const retryDraft = async () => {
+    if (!draft || authStorage.sessionEpoch() !== draft.epoch) return;
+    try {
+      await uploadDraft(draft.asset);
+    } catch (error) {
+      Alert.alert('Lỗi tải ảnh', error instanceof Error ? error.message : 'Không tải được ảnh đại diện.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   /**
@@ -169,14 +143,11 @@ export function AvatarPickerModal({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        setLoading(true);
-        setLoadingText('Đang tải ảnh chụp lên máy chủ...');
-        await uploadImageFileToBackend(asset.uri, asset.mimeType, asset.fileName || undefined);
+        await uploadDraft(result.assets[0]);
       }
     } catch (err: any) {
       Alert.alert('Lỗi chụp ảnh', err?.message || 'Không thể chụp ảnh vào lúc này.');
@@ -203,14 +174,11 @@ export function AvatarPickerModal({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        setLoading(true);
-        setLoadingText('Đang tải ảnh từ thiết bị lên máy chủ...');
-        await uploadImageFileToBackend(asset.uri, asset.mimeType, asset.fileName || undefined);
+        await uploadDraft(result.assets[0]);
       }
     } catch (err: any) {
       Alert.alert('Lỗi tải ảnh', err?.message || 'Không thể chọn ảnh từ thiết bị.');
@@ -232,7 +200,7 @@ export function AvatarPickerModal({
       });
       onAvatarUpdated(updated.avatarUrl);
       Alert.alert('Thành công', 'Đã cập nhật ảnh đại diện mới!');
-      onClose();
+      close();
     } catch (err: any) {
       Alert.alert('Lỗi', err?.message || 'Không thể cập nhật ảnh đại diện');
     } finally {
@@ -259,7 +227,7 @@ export function AvatarPickerModal({
               await userProfileApi.deleteAvatar();
               onAvatarUpdated(null);
               Alert.alert('Thành công', 'Đã xóa ảnh đại diện thành công');
-              onClose();
+              close();
             } catch (err: any) {
               Alert.alert('Lỗi', err?.message || 'Không thể xóa ảnh đại diện');
             } finally {
@@ -272,9 +240,9 @@ export function AvatarPickerModal({
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={close}>
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        <Pressable style={styles.backdrop} onPress={close} />
 
         <View style={[styles.modalCard, isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder }]}>
           {/* Header */}
@@ -285,7 +253,7 @@ export function AvatarPickerModal({
               </View>
               <Text style={[styles.modalTitle, isDark && { color: themeColors.textPrimary }]}>Cập nhật ảnh đại diện</Text>
             </View>
-            <Pressable onPress={onClose} hitSlop={10} style={[styles.closeBtn, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
+            <Pressable onPress={close} hitSlop={10} style={[styles.closeBtn, isDark && { backgroundColor: themeColors.surfaceSubtle }]}>
               <FinanceIcon name="close" size={16} color={isDark ? themeColors.textSecondary : "#64748B"} />
             </Pressable>
           </View>
@@ -294,8 +262,8 @@ export function AvatarPickerModal({
             {/* Thẻ hiển thị avatar hiện tại */}
             <View style={[styles.previewBox, isDark && { backgroundColor: themeColors.surfaceSubtle, borderColor: themeColors.cardBorder }]}>
               <View style={[styles.previewAvatarCircle, isDark && { borderColor: themeColors.accentGreen, backgroundColor: themeColors.surface }]}>
-                {formattedCurrent ? (
-                  <Image source={{ uri: formattedCurrent }} style={styles.previewImg} />
+                {previewUri ? (
+                  <Image source={{ uri: previewUri }} style={styles.previewImg} />
                 ) : (
                   <Image
                     source={require('../../../assets/default-avatar.png')}
@@ -304,7 +272,9 @@ export function AvatarPickerModal({
                 )}
               </View>
               <View style={styles.previewInfo}>
-                <Text style={[styles.previewTitle, isDark && { color: themeColors.textPrimary }]}>Ảnh đại diện hiện tại</Text>
+                <Text style={[styles.previewTitle, isDark && { color: themeColors.textPrimary }]}>
+                  {draft ? 'Ảnh đã chọn' : 'Ảnh đại diện hiện tại'}
+                </Text>
                 <Text style={[styles.previewSub, isDark && { color: themeColors.textSecondary }]}>
                   Chụp ảnh trực tiếp hoặc tải ảnh từ thiết bị lên máy chủ backend
                 </Text>
@@ -335,7 +305,7 @@ export function AvatarPickerModal({
 
               {/* Nút 2: Tải lên từ bộ sưu tập thiết bị */}
               <Pressable
-                onPress={handlePickFromGallery}
+                onPress={draft ? retryDraft : handlePickFromGallery}
                 disabled={loading}
                 style={({ pressed }) => [
                   styles.primaryOptionBtn,
@@ -347,8 +317,14 @@ export function AvatarPickerModal({
                   <FinanceIcon name="cloud" size={22} color={isDark ? '#38BDF8' : "#2563EB"} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.optionTitle, isDark && { color: themeColors.textPrimary }]}>Tải ảnh từ thiết bị lên</Text>
-                  <Text style={[styles.optionDesc, isDark && { color: themeColors.textSecondary }]}>Chọn từ thư viện ảnh máy và tải lên</Text>
+                  <Text style={[styles.optionTitle, isDark && { color: themeColors.textPrimary }]}>
+                    {draft ? 'Thử tải lại ảnh' : 'Tải ảnh từ thiết bị lên'}
+                  </Text>
+                  {!draft && (
+                    <Text style={[styles.optionDesc, isDark && { color: themeColors.textSecondary }]}>
+                      Chọn từ thư viện ảnh máy và tải lên
+                    </Text>
+                  )}
                 </View>
                 <FinanceIcon name="chevron-right" size={18} color={isDark ? themeColors.textMuted : "#94A3B8"} />
               </Pressable>

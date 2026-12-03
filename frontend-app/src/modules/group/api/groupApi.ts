@@ -1,3 +1,5 @@
+import { postNativeMedia } from '../../core/utils/nativeMediaUpload';
+import type { ImageUploadFile } from '../../core/utils/imageUpload';
 import { refreshResource } from './restPolling';
 import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
 import { invalidateMobileQueryCache } from '../../core/utils/mobileQueryCache';
@@ -802,99 +804,19 @@ export const groupApi = {
     }
   },
 
-  async uploadChildWalletAvatar(groupId: string, file: { uri: string; name: string; type: string }): Promise<string> {
-    const token = authStorage.getToken();
-    const formData = new FormData();
-    // @ts-ignore
-    formData.append('file', {
-      uri: file.uri,
-      name: file.name || 'avatar.jpg',
-      type: file.type || 'image/jpeg',
-    });
-
-    return await new Promise<string>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/groups/${groupId}/child-wallets/avatar`);
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
-
-      xhr.onload = () => {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(res?.avatarUrl || res?.fileKey || res?.data?.avatarUrl || '');
-          } else {
-            reject(new Error(res?.message || `Lỗi tải ảnh đại diện (${xhr.status})`));
-          }
-        } catch {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve('');
-          } else {
-            reject(new Error(`Máy chủ phản hồi HTTP ${xhr.status}`));
-          }
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('Lỗi kết nối mạng khi tải ảnh lên'));
-      };
-
-      xhr.ontimeout = () => {
-        reject(new Error('Hết thời gian tải ảnh lên máy chủ'));
-      };
-
-      xhr.timeout = 60000;
-      xhr.send(formData);
-    });
+  async uploadChildWalletAvatar(groupId: string, file: ImageUploadFile): Promise<string> {
+    const result = await postNativeMedia<{ avatarUrl?: string; fileKey?: string }>(
+      `${API_BASE_URL}/groups/${groupId}/child-wallets/avatar`,
+      { ...file, name: file.name || 'avatar.jpg', type: file.type || 'image/jpeg' }, 'avatar',
+    );
+    return result?.avatarUrl || result?.fileKey || '';
   },
 
-  async uploadMessageAttachment(groupId: string, file: { uri: string; name: string; type: string }): Promise<MessageAttachmentItem> {
-    const token = authStorage.getToken();
-    const formData = new FormData();
-    // Chuẩn format file multipart cho React Native / Expo
-    // @ts-ignore
-    formData.append('file', {
-      uri: file.uri,
-      name: file.name || 'image.jpg',
-      type: file.type || 'image/jpeg',
-    });
-
-    return await new Promise<MessageAttachmentItem>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/groups/${groupId}/messages/upload`);
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
-
-      xhr.onload = () => {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(res?.data || res);
-          } else {
-            reject(new Error(res?.message || `Lỗi tải ảnh (${xhr.status})`));
-          }
-        } catch {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve({} as any);
-          } else {
-            reject(new Error(`Máy chủ phản hồi HTTP ${xhr.status}`));
-          }
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('Lỗi kết nối mạng khi tải ảnh lên'));
-      };
-
-      xhr.ontimeout = () => {
-        reject(new Error('Hết thời gian tải ảnh lên máy chủ'));
-      };
-
-      xhr.timeout = 60000;
-      xhr.send(formData);
-    });
+  async uploadMessageAttachment(groupId: string, file: ImageUploadFile): Promise<MessageAttachmentItem> {
+    return postNativeMedia<MessageAttachmentItem>(
+      `${API_BASE_URL}/groups/${groupId}/messages/upload`,
+      { ...file, name: file.name || 'image.jpg', type: file.type || 'image/jpeg' }, 'attachment',
+    );
   },
 
   async updateMessage(groupId: string, messageId: string, content: string): Promise<GroupMessageResponse> {
@@ -1119,16 +1041,30 @@ export const groupApi = {
       description: string;
       categoryId?: string;
       notes?: string;
+      imageKey?: string;
+      receiptId?: string;
     }
   ): Promise<any> {
-    return await request<any>(`/groups/${groupId}/child-wallets/${walletId}/spend-requests`, {
+    return await request<any>(`/groups/${groupId}/child-wallets/${walletId}/transactions`, {
       method: 'POST',
       body: JSON.stringify({
         amount: data.amount,
         description: data.description,
         categoryId: data.categoryId,
         notes: data.notes,
+        imageKey: data.imageKey,
+        receiptId: data.receiptId,
       }),
+    });
+  },
+
+  async deleteChildTransaction(
+    groupId: string,
+    walletId: string,
+    transactionId: string
+  ): Promise<void> {
+    await request<void>(`/groups/${groupId}/child-wallets/${walletId}/transactions/${transactionId}`, {
+      method: 'DELETE',
     });
   },
 

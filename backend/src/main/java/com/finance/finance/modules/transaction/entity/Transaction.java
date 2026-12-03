@@ -43,6 +43,9 @@ public class Transaction {
     
     @Column(name = "receipt_url", columnDefinition = "TEXT")
     private String receiptUrl;
+
+    @Column(name = "uploaded_receipt_path", columnDefinition = "TEXT")
+    private String uploadedReceiptPath;
     
     @Enumerated(EnumType.STRING)
     @Column(name = "type", nullable = false)

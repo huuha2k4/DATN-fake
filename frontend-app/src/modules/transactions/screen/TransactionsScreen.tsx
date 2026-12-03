@@ -1,5 +1,6 @@
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import React, { useEffect, useMemo, useState } from 'react';
+import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
   Dimensions,
@@ -25,12 +26,14 @@ import {
   type TransactionType,
 } from '../../add-transaction/api/transactionApi';
 import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
+import { groupApi } from '../../group/api/groupApi';
 import { finAiSyncEmitter } from '../../ai-assistant/api/finAiSyncEmitter';
 import { accountApi, type AccountItem, type AccountTypeCode } from '../../accounts/api/accountApi';
 import { findBankOrWalletPreset } from '../../accounts/constants/banksData';
 import { exportTransactionHistoryToExcel } from '../utils/exportTransactionHistoryHelper';
 import { ocrApi } from '../../scan-invoice/api';
 import { useAppTheme } from '../../../context/ThemeContext';
+import { PrivateMediaImage } from '../../core/components/PrivateMediaImage';
 import { useMobileQueryRevalidation } from '../../core/utils/useMobileQueryRevalidation';
 
 type Props = {
@@ -52,6 +55,8 @@ export interface TransactionItem {
   transactionTime?: string;
   receiptId?: string;
   receiptUrl?: string;
+  receiptThumbnailUrl?: string;
+  receiptImageStatus?: 'AVAILABLE' | 'UNVERIFIED' | 'MISSING' | 'NONE';
   note?: string;
   notes?: string;
   balanceBefore?: number;
@@ -100,6 +105,29 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   const [monthModalVisible, setMonthModalVisible] = useState(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
   const [selectedTxDetail, setSelectedTxDetail] = useState<TransactionItem | null>(null);
+  const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
+
+  const replaceReceipt = async (transactionId: string) => {
+    setUploadingReceiptId(transactionId);
+    try {
+      const selection = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
+      if (selection.canceled) return;
+      const asset = selection.assets[0];
+      const result = await transactionApi.uploadAttachment(transactionId, {
+        uri: asset.uri,
+        name: asset.fileName || 'receipt.jpg',
+        type: asset.mimeType || 'image/jpeg',
+        width: asset.width,
+        height: asset.height,
+      });
+      setSelectedTxDetail(current => current?.id === transactionId ? { ...current, ...result } : current);
+      setTransactions(current => current.map(item => item.id === transactionId ? { ...item, ...result } : item));
+    } catch (error) {
+      Alert.alert('Tải ảnh thất bại', error instanceof Error ? error.message : 'Vui lòng thử lại.');
+    } finally {
+      setUploadingReceiptId(null);
+    }
+  };
   const [fullReceiptUri, setFullReceiptUri] = useState<string | null>(null);
 
   // Chế độ chỉnh sửa & xóa giao dịch ngay trong Modal Chi tiết
@@ -114,6 +142,8 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   const [editToAccountId, setEditToAccountId] = useState('');
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteConfirmTx, setDeleteConfirmTx] = useState<TransactionItem | null>(null);
+  const [deleteErrorMsg, setDeleteErrorMsg] = useState<string | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [editPickerType, setEditPickerType] = useState<'NONE' | 'CATEGORY' | 'ACCOUNT' | 'TO_ACCOUNT'>('NONE');
 
@@ -263,39 +293,44 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
     }
   };
 
-  // Xác nhận và xóa giao dịch
+  // Mở hộp thoại xác nhận xóa ngay trong Modal chi tiết (tránh AppAlert bị ẩn dưới Modal trên iOS)
   const handleConfirmDeleteTx = (tx: TransactionItem) => {
-    Alert.alert(
-      'Xóa giao dịch?',
-      `Bạn có chắc chắn muốn xóa giao dịch "${tx.description || tx.category?.name || 'Giao dịch'}" (${formatVND(tx.amount)} đ)?\n\nSố dư ví liên quan sẽ được hoàn trả tự động.`,
-      [
-        { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Xóa giao dịch',
-          style: 'destructive',
-          onPress: async () => {
-            setDeleteSubmitting(true);
-            try {
-              const res = await transactionApi.deleteTransaction(tx.id, tx.version);
-              if (!res.success) {
-                Alert.alert('Không thể xóa', res.message || 'Vui lòng thử lại.');
-                return;
-              }
-              setFullReceiptUri(null);
-              setIsEditingTx(false);
-              setSelectedTxDetail(null);
-              await fetchTransactions(true);
-              reloadAccountsAndCategories();
-              Alert.alert('Đã xóa', 'Giao dịch đã được xóa và hoàn lại số dư ví.');
-            } catch (err: any) {
-              Alert.alert('Lỗi', err?.message || 'Không thể xóa giao dịch.');
-            } finally {
-              setDeleteSubmitting(false);
-            }
-          },
-        },
-      ]
-    );
+    setDeleteErrorMsg(null);
+    setDeleteConfirmTx(tx);
+  };
+
+  const handleExecuteDeleteTx = async () => {
+    const tx = deleteConfirmTx;
+    if (!tx) return;
+    setDeleteSubmitting(true);
+    setDeleteErrorMsg(null);
+    try {
+      const user = authStorage.getUser();
+      if (user?.childAccount && user?.childWalletGroupId && user?.childWalletId) {
+        await groupApi.deleteChildTransaction(
+          user.childWalletGroupId,
+          user.childWalletId,
+          tx.id
+        );
+      } else {
+        const res = await transactionApi.deleteTransaction(tx.id, tx.version);
+        if (!res.success) {
+          setDeleteErrorMsg(res.message || 'Không thể xóa giao dịch. Vui lòng thử lại.');
+          return;
+        }
+      }
+      setDeleteConfirmTx(null);
+      setFullReceiptUri(null);
+      setIsEditingTx(false);
+      setSelectedTxDetail(null);
+      await fetchTransactions(true);
+      reloadAccountsAndCategories();
+      Alert.alert('Đã xóa', 'Giao dịch đã được xóa và hoàn lại số dư ví.');
+    } catch (err: any) {
+      setDeleteErrorMsg(err?.message || 'Không thể xóa giao dịch.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
   };
 
   // Map accountId -> AccountItem để tra cứu nhanh thông tin ví
@@ -398,18 +433,39 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
 
     try {
       if (user?.childAccount && user?.childWalletGroupId && user?.childWalletId) {
-        // Tài khoản trẻ em: lấy danh sách giao dịch từ spend-requests
-        const res = await fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}/spend-requests?size=100`, {
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
+        // Tài khoản trẻ em: lấy danh sách giao dịch từ spend-requests + số dư ví hiện tại để tính trước/sau GD
+        const authHeaders = {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+        const [res, walletRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}/spend-requests?size=100`, {
+            headers: authHeaders,
+          }),
+          fetch(`${API_BASE_URL}/groups/${user.childWalletGroupId}/child-wallets/${user.childWalletId}`, {
+            headers: authHeaders,
+          }).catch(() => null),
+        ]);
 
         if (res.ok) {
           const json = await res.json();
           const rawItems: any[] = Array.isArray(json) ? json : (json?.content || json?.data || []);
-          const approved = rawItems.filter((i: any) => i.status === 'APPROVED');
+          let runningBalanceAfter: number | undefined;
+          if (walletRes && walletRes.ok) {
+            const wJson = await walletRes.json().catch(() => null);
+            const wData = wJson?.data || wJson;
+            if (wData?.balance != null) {
+              runningBalanceAfter = Number(wData.balance);
+            }
+          }
+
+          const approved = rawItems
+            .filter((i: any) => i.status === 'APPROVED')
+            .sort((a: any, b: any) => {
+              const ta = String(a.respondedAt || a.createdAt || '');
+              const tb = String(b.respondedAt || b.createdAt || '');
+              return tb.localeCompare(ta) || String(b.id || '').localeCompare(String(a.id || ''));
+            });
 
           let inc = 0;
           let exp = 0;
@@ -429,6 +485,11 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
             const amt = Math.abs(Number(item.amount || 0));
             if (income) inc += amt;
             else exp += amt;
+
+            const balanceAfter = runningBalanceAfter;
+            const balanceBefore =
+              runningBalanceAfter == null ? undefined : runningBalanceAfter + (income ? -amt : amt);
+            runningBalanceAfter = balanceBefore;
 
             const dateStr = item.createdAt ? item.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
             const timeStr = item.createdAt ? item.createdAt.slice(11, 16) : '12:00';
@@ -468,6 +529,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               description: displayDesc,
               transactionDate: dateStr,
               transactionTime: timeStr,
+              balanceBefore,
+              balanceAfter,
+              receiptUrl: item.imageKey || undefined,
+              receiptThumbnailUrl: item.thumbnailKey || undefined,
               category: {
                 id: item.categoryId || 'child_cat',
                 name: catName,
@@ -1146,7 +1211,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                                   },
                                 ]}
                               >
-                                <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />
+                                {tx.receiptThumbnailUrl ? (
+                                  <PrivateMediaImage uri={ocrApi.formatReceiptImageUrl(tx.receiptThumbnailUrl) || ''}
+                                    style={{ width: 24, height: 24, borderRadius: 4 }} contentFit="cover" />
+                                ) : <FinanceIcon name="receipt" size={10} color={isDark ? '#34D399' : '#059669'} />}
                                 <Text
                                   style={[
                                     styles.txReceiptBadgeText,
@@ -1512,6 +1580,8 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                   </Text>
                   <Pressable
                     onPress={() => {
+                      setDeleteConfirmTx(null);
+                      setDeleteErrorMsg(null);
                       setFullReceiptUri(null);
                       setIsEditingTx(false);
                       setEditPickerType('NONE');
@@ -2102,6 +2172,28 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
 
                   {/* Ảnh hóa đơn đính kèm (nếu có) */}
                   {(() => {
+                    const status = selectedTxDetail.receiptImageStatus;
+                    if (!isChildAccount && (status === 'UNVERIFIED' || status === 'MISSING')) {
+                      return (
+                        <View style={[styles.receiptContainer, { borderColor: themeColors.cardBorder }]}>
+                          <Text style={{ color: themeColors.textPrimary }}>
+                            {status === 'UNVERIFIED'
+                              ? 'Ảnh đính kèm chưa được xác minh.'
+                              : 'Không tìm thấy tệp ảnh đính kèm.'}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={uploadingReceiptId !== null}
+                            onPress={() => void replaceReceipt(selectedTxDetail.id)}
+                            style={styles.receiptZoomBtn}
+                          >
+                            <Text style={[styles.receiptZoomBtnText, { color: themeColors.accentGreen }]}>
+                              {uploadingReceiptId === selectedTxDetail.id ? 'Đang tải ảnh lên…' : 'Tải lại ảnh đính kèm'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      );
+                    }
                     const resolvedReceiptUri = ocrApi.formatReceiptImageUrl(selectedTxDetail.receiptUrl);
                     if (!resolvedReceiptUri) return null;
                     return (
@@ -2166,10 +2258,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                             },
                           ]}
                         >
-                          <Image
-                            source={{ uri: resolvedReceiptUri }}
+                          <PrivateMediaImage
+                            uri={resolvedReceiptUri}
                             style={styles.receiptImage}
-                            resizeMode="contain"
+                            contentFit="contain"
                           />
                         </Pressable>
                       </View>
@@ -2450,6 +2542,108 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                   </View>
                 )}
 
+              {/* ── HỘP THOẠI XÁC NHẬN XÓA GIAO DỊCH NGAY TRONG MODAL ── */}
+              {deleteConfirmTx && (
+                <View style={styles.pickerModalBackdrop}>
+                  <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={() => {
+                      if (!deleteSubmitting) {
+                        setDeleteConfirmTx(null);
+                        setDeleteErrorMsg(null);
+                      }
+                    }}
+                  />
+                  <View
+                    style={[
+                      styles.pickerModalBox,
+                      { padding: 20 },
+                      isDark && {
+                        backgroundColor: themeColors.surface,
+                        borderColor: themeColors.cardBorder,
+                        borderWidth: 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 17,
+                        fontWeight: '800',
+                        color: isDark ? themeColors.textPrimary : '#0F172A',
+                        marginBottom: 8,
+                      }}
+                    >
+                      Xóa giao dịch?
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        lineHeight: 20,
+                        color: isDark ? themeColors.textSecondary : '#475569',
+                        marginBottom: 14,
+                      }}
+                    >
+                      Bạn có chắc chắn muốn xóa giao dịch "{deleteConfirmTx.description || deleteConfirmTx.category?.name || 'Giao dịch'}" ({formatVND(deleteConfirmTx.amount)} đ)?{'\n\n'}Số dư ví liên quan sẽ được hoàn trả tự động.
+                    </Text>
+                    {deleteErrorMsg ? (
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '600',
+                          color: '#E11D48',
+                          marginBottom: 12,
+                        }}
+                      >
+                        {deleteErrorMsg}
+                      </Text>
+                    ) : null}
+                    <View style={styles.detailActionRow}>
+                      <Pressable
+                        onPress={() => {
+                          setDeleteConfirmTx(null);
+                          setDeleteErrorMsg(null);
+                        }}
+                        disabled={deleteSubmitting}
+                        style={[
+                          styles.detailSecondaryBtn,
+                          isDark && {
+                            backgroundColor: themeColors.surfaceSubtle,
+                            borderColor: themeColors.cardBorder,
+                            borderWidth: 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.detailSecondaryBtnText,
+                            isDark && { color: themeColors.textSecondary },
+                          ]}
+                        >
+                          Hủy
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleExecuteDeleteTx}
+                        disabled={deleteSubmitting}
+                        style={[
+                          styles.detailDeleteBtn,
+                          { backgroundColor: '#E11D48', borderColor: '#E11D48' },
+                          deleteSubmitting && { opacity: 0.7 },
+                        ]}
+                      >
+                        {deleteSubmitting ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={[styles.detailDeleteBtnText, { color: '#FFFFFF' }]}>
+                            Xác nhận xóa
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+              )}
+
               {/* ── LỚP PHÓNG TO ẢNH HÓA ĐƠN TOÀN MÀN HÌNH NGAY TRONG MODAL ── */}
               {fullReceiptUri ? (
                 <View style={styles.fullReceiptOverlay}>
@@ -2464,10 +2658,10 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                     style={styles.fullReceiptBackdropPress}
                     onPress={() => setFullReceiptUri(null)}
                   >
-                    <Image
-                      source={{ uri: fullReceiptUri }}
+                    <PrivateMediaImage
+                      uri={fullReceiptUri}
                       style={styles.fullReceiptImage}
-                      resizeMode="contain"
+                      contentFit="contain"
                     />
                   </Pressable>
                 </View>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { DatePicker } from '../../core/components/DatePicker';
 import { ocrApi, type OcrReceiptResult } from '../api/ocrApi';
@@ -38,6 +39,10 @@ type Props = {
 };
 
 export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
+  const currentUser = getStoredUser();
+  const isChildAccount = Boolean(
+    currentUser?.childAccount && currentUser?.childWalletId && currentUser?.childWalletGroupId
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const datePickerInputRef = useRef<HTMLInputElement>(null);
 
@@ -108,34 +113,49 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
   const selectedGroupFundBalance = selectedGroupFundId ? (groupFunds[selectedGroupFundId]?.balance || 0) : 0;
 
-  const isSelectedReceiptPaid = Boolean(
-    scanResult && (scanResult.transactionId || scanResult.kind === 'paid')
-  );
+  const isSelectedReceiptPaid = Boolean(scanResult?.transactionId || scanResult?.isProcessed);
 
   // History filter
   const [historySearch, setHistorySearch] = useState('');
   const [historyTab, setHistoryTab] = useState<'ALL' | 'PAID' | 'DRAFT'>('ALL');
 
-  // Clean state when leaving OCR screen
   useEffect(() => {
-    return () => {
-      setScanResult(null);
-      setPreviewUrl((prev) => {
-        if (prev && prev.startsWith('blob:')) {
-          URL.revokeObjectURL(prev);
-        }
-        return null;
-      });
-      setMerchant('');
-      setAmount('');
-      setNote('');
-    };
-  }, []);
+    if (previewUrl?.startsWith('blob:')) {
+      return () => URL.revokeObjectURL(previewUrl);
+    }
+  }, [previewUrl]);
 
   // Load accounts, categories & receipts history
   const loadInitialData = async () => {
     setLoadingReceipts(true);
     try {
+      if (isChildAccount && currentUser?.childWalletGroupId && currentUser?.childWalletId) {
+        const [childWallet, cats, receiptsResp] = await Promise.all([
+          groupApi.getChildWallet(currentUser.childWalletGroupId, currentUser.childWalletId).catch(() => null),
+          transactionApi.getCategories('EXPENSE').catch(() => []),
+          ocrApi.getReceipts().catch(() => ({ receipts: [] })),
+        ]);
+        if (childWallet) {
+          const childAcc = {
+            id: childWallet.id,
+            name: `Ví của ${childWallet.childName}`,
+            accountType: 'CASH',
+            balance: Number(childWallet.balance || 0),
+            currencyCode: childWallet.currency || 'VND',
+            isActive: true,
+          } as AccountItem;
+          setAccounts([childAcc]);
+          setSelectedAccountId(childAcc.id);
+        } else {
+          setAccounts([]);
+        }
+        setCategories(cats);
+        setRecentReceipts(receiptsResp.receipts || []);
+        setGroups([]);
+        setGroupFunds({});
+        return;
+      }
+
       const [accs, cats, receiptsResp, groupsRes] = await Promise.all([
         accountApi.getAccounts().catch(() => []),
         transactionApi.getCategories('EXPENSE').catch(() => []),
@@ -191,10 +211,8 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
       return;
     }
 
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
-    }
     const newPreviewUrl = URL.createObjectURL(file);
+    setScanResult(null);
     setPreviewUrl(newPreviewUrl);
     setActiveRightTab('FORM');
 
@@ -218,7 +236,6 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
       }
 
       // --- Hóa đơn hợp lệ: điền form ---
-      if (result.imageUrl) setPreviewUrl(result.imageUrl);
       setMerchant(result.merchantName || 'Hóa đơn mua sắm');
       if (result.transactionDate) setDate(result.transactionDate);
       if (result.transactionTime) setTime(result.transactionTime.slice(0, 5));
@@ -282,9 +299,6 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
   const resetCurrentScan = () => {
     setScanResult(null);
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
-    }
     setPreviewUrl(null);
     setMerchant('');
     setAmount('');
@@ -317,7 +331,17 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
     setSubmitting(true);
     try {
-      if (selectedGroupFundId && selectedGroupFund) {
+      if (isChildAccount && currentUser?.childWalletGroupId && currentUser?.childWalletId) {
+        const desc = [merchant.trim(), note.trim()].filter(Boolean).join(' - ') || 'Hóa đơn OCR';
+        await groupApi.createChildTransaction(currentUser.childWalletGroupId, currentUser.childWalletId, {
+          amount: numericAmount,
+          categoryId: selectedCategoryId || categories[0]?.id || '',
+          description: desc,
+          imageKey: scanResult.imageUrl || undefined,
+          receiptId: scanResult.id,
+        });
+        onNotify(`Đã lưu khoản chi từ hóa đơn: ${Number(numericAmount).toLocaleString('vi-VN')} ₫`);
+      } else if (selectedGroupFundId && selectedGroupFund) {
         const members = await groupApi.getMembers(selectedGroupFundId).catch(() => []);
         if (!members.length) {
           throw new Error('Không tìm thấy thành viên đang hoạt động trong nhóm');
@@ -393,10 +417,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
   // Populate form & preview from a historical receipt
   const handleSelectRecentReceipt = (r: OcrReceiptResult) => {
     setScanResult(r);
-    if (previewUrl && previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewUrl);
+    if (r.id !== scanResult?.id || !previewUrl?.startsWith('blob:')) {
+      setPreviewUrl(r.imageUrl || null);
     }
-    setPreviewUrl(r.imageUrl || null);
     setMerchant(r.merchantName || 'Hóa đơn');
     if (r.transactionDate) setDate(r.transactionDate);
     if (r.transactionTime) setTime(r.transactionTime.slice(0, 5));
@@ -417,7 +440,7 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
           .toLowerCase()
           .includes(historySearch.toLowerCase());
 
-      const isPaid = Boolean(r.transactionId || r.kind === 'paid');
+      const isPaid = Boolean(r.transactionId || r.isProcessed);
       const matchesTab =
         historyTab === 'ALL' ||
         (historyTab === 'PAID' && isPaid) ||
@@ -819,14 +842,14 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
 
                     <button
                       type="button"
-                      disabled={isSelectedReceiptPaid}
+                      disabled={isSelectedReceiptPaid || isChildAccount}
                       onClick={() => {
-                        if (isSelectedReceiptPaid) return;
+                        if (isSelectedReceiptPaid || isChildAccount) return;
                         setIsAccountDropdownOpen((prev) => !prev);
                         setIsCategoryDropdownOpen(false);
                       }}
                       className={`h-[42px] w-full rounded-[13px] border px-3 text-left transition flex items-center justify-between ${
-                        isSelectedReceiptPaid ? 'cursor-default opacity-80' : 'cursor-pointer'
+                        isSelectedReceiptPaid || isChildAccount ? 'cursor-default opacity-80' : 'cursor-pointer'
                       } ${
                         isAccountDropdownOpen
                           ? 'border-[#007F53] dark:border-emerald-500 bg-white dark:bg-[#1F2937] ring-2 ring-[#007F53]/20'
@@ -1072,7 +1095,7 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                   </div>
                 ) : (
                   filteredReceipts.map((r) => {
-                    const isPaid = Boolean(r.transactionId || r.kind === 'paid');
+                    const isPaid = Boolean(r.transactionId || r.isProcessed);
                     const isSelected = scanResult?.id === r.id;
 
                     return (
@@ -1090,8 +1113,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                           <div className="flex items-center gap-2.5 min-w-0">
                             {/* Receipt Image Thumbnail */}
                             {r.imageUrl ? (
-                              <img
-                                src={r.imageUrl}
+                              <LazyMediaImage
+                                src={r.id === scanResult?.id && previewUrl?.startsWith('blob:')
+                                  ? previewUrl : r.thumbnailUrl || r.imageUrl}
                                 alt={r.merchantName || 'Hóa đơn'}
                                 className="ocr-history-thumb"
                               />
@@ -1117,7 +1141,9 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setPreviewUrl(r.imageUrl || null);
+                                  if (r.id !== scanResult?.id || !previewUrl?.startsWith('blob:')) {
+                                    setPreviewUrl(r.imageUrl || null);
+                                  }
                                   setLightboxOpen(true);
                                 }}
                                 className="size-7 rounded-lg text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-slate-800 grid place-items-center transition"

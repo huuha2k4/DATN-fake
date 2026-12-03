@@ -5,9 +5,9 @@ export type ImageCompressOptions = {
 };
 
 /**
- * Compresses raster images (JPEG/PNG/WebP) on the client using an offscreen Canvas
+ * Resizes JPEG and PNG on the client using a Canvas
  * before uploading, reducing network transfer time and server memory pressure.
- * Non-raster files (e.g., PDF) or animated GIFs are returned untouched.
+ * Other formats are returned unchanged to preserve animation and transparency.
  */
 export async function compressImageForUpload(
   file: File,
@@ -19,7 +19,7 @@ export async function compressImageForUpload(
     skipIfSmallerThanBytes = 200 * 1024,
   } = options;
 
-  if (!file.type.startsWith('image/') || file.type === 'image/gif') {
+  if (!['image/jpeg', 'image/png'].includes(file.type)) {
     return file;
   }
   if (file.size <= skipIfSmallerThanBytes) {
@@ -30,6 +30,10 @@ export async function compressImageForUpload(
     const bitmap = await createImageBitmap(file);
     const { width, height } = bitmap;
     const scale = Math.min(1, maxDimension / Math.max(width, height));
+    if (scale === 1 || width * height > 40_000_000) {
+      bitmap.close();
+      return file;
+    }
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
 
@@ -50,7 +54,7 @@ export async function compressImageForUpload(
       canvas.toBlob(resolve, outputType, outputType === 'image/jpeg' ? quality : undefined)
     );
 
-    if (!blob || blob.size >= file.size) {
+    if (!blob) {
       return file;
     }
 

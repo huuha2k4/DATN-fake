@@ -65,6 +65,7 @@ services:
     environment:
       <<: *gemini-gateway-env
       AI_GATEWAY_ENABLED: "1"
+      OCR_MAX_CONCURRENT_SCANS: ${OCR_MAX_CONCURRENT_SCANS:-1}
       GEMINI_VISION_TIMEOUT_SECONDS: ${GEMINI_VISION_TIMEOUT_SECONDS:-15}
       GEMINI_VISION_IMAGE_TOKEN_ESTIMATE: ${GEMINI_VISION_IMAGE_TOKEN_ESTIMATE:-2048}
     expose:
@@ -92,6 +93,7 @@ services:
       FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:-dev-only-finai-service-secret-change-me}
       FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:-dev-only-finai-internal-secret-change-me}
       FINAI_MODEL_TIMEOUT_SECONDS: ${FINAI_MODEL_TIMEOUT_SECONDS:-18}
+      FINAI_MAX_CONCURRENT_CHATS: ${FINAI_MAX_CONCURRENT_CHATS:-6}
       FINAI_REQUEST_BUDGET_SECONDS: ${FINAI_REQUEST_BUDGET_SECONDS:-60}
       AI_GATEWAY_LIVE_TEST_VERIFIED: ${AI_GATEWAY_LIVE_TEST_VERIFIED:-0}
       AI_GATEWAY_QUOTA_PROJECTS: ${AI_GATEWAY_QUOTA_PROJECTS:-}
@@ -128,6 +130,8 @@ services:
       SPRING_DATA_REDIS_PORT: ${REDIS_PORT}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-900000}
+      ATTACHMENT_URL_SIGNING_SECRET: ${ATTACHMENT_URL_SIGNING_SECRET:-}
+      ATTACHMENT_URL_TTL_SECONDS: ${ATTACHMENT_URL_TTL_SECONDS:-300}
       WEB_AUTH_COOKIE_SECURE: ${WEB_AUTH_COOKIE_SECURE:-false}
       SUPER_ADMIN_USER: ${SUPER_ADMIN_USER:-}
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
@@ -215,6 +219,7 @@ services:
       - "${WEB_PORT}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${FINORA_TRUSTED_PROXY_CONFIG:-./nginx/trusted-proxies.conf}:/etc/nginx/finora-trusted-proxies.conf:ro
     depends_on:
       - backend
       - pfm-ai-service

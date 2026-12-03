@@ -26,7 +26,9 @@ import {
   GIRL_AVATAR_IMAGE,
 } from './kidAvatarPresets';
 import { CHORE_ICONS, resolveChoreIconSource } from '../../../child-wallet/components/choreIcons';
+import { ocrApi } from '../../../scan-invoice/api';
 import { useAppTheme } from '../../../../context/ThemeContext';
+import { PrivateMediaImage } from '../../../core/components/PrivateMediaImage';
 import { useAppDialog } from '../../../../context/DialogContext';
 import { Alert } from 'react-native';
 
@@ -134,6 +136,9 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
   const [spendAmount, setSpendAmount] = useState('');
   const [spendDesc, setSpendDesc] = useState('');
   const [isSubmittingSpend, setIsSubmittingSpend] = useState(false);
+  const [confirmDeleteSpendId, setConfirmDeleteSpendId] = useState<string | null>(null);
+  const [isDeletingSpendItem, setIsDeletingSpendItem] = useState(false);
+  const [deleteSpendError, setDeleteSpendError] = useState<string | null>(null);
 
   // Form nạp tiền vào ví cho con (mặc định Quỹ chung nhóm ở trước)
   const [depositAmount, setDepositAmount] = useState('');
@@ -365,7 +370,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.85,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -379,6 +384,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
           uri: asset.uri,
           name: fileName,
           type: mimeType,
+          width: asset.width,
+          height: asset.height,
         });
 
         if (avatarUrl) {
@@ -772,6 +779,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                       const isApproved = req.status === 'APPROVED';
                       const isRejected = req.status === 'REJECTED';
                       const cleanDesc = req.description?.replace(/^\[MONEY_REQUEST\]\s*/, '') || 'Xin tiền chi tiêu';
+                      const thumbnail = ocrApi.formatReceiptImageUrl(req.thumbnailKey);
                       const reqIcon = resolveCategoryIconName(req.categoryIcon || req.category?.icon, 'EXPENSE', `${req.categoryName || req.category?.name || ''} ${cleanDesc}`);
 
                       return (
@@ -826,6 +834,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                                   </View>
                                 </View>
                                 <Text style={[styles.cleanDescText, isDark && { color: themeColors.textPrimary }]}>{cleanDesc}</Text>
+                                {thumbnail && <PrivateMediaImage uri={thumbnail}
+                                  style={{ width: 44, height: 44, borderRadius: 6 }} contentFit="cover" />}
                                 {req.rejectionReason && (
                                   <Text style={[styles.rejectReasonText, isDark && { color: '#F87171' }]}>
                                     Lý do từ chối: {req.rejectionReason}
@@ -2221,6 +2231,35 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                       ? 'gift'
                       : resolveCategoryIconName(item.categoryIcon || item.category?.icon, 'EXPENSE', `${item.categoryName || item.category?.name || ''} ${cleanDesc}`);
 
+                let spendBalanceBefore: number | undefined;
+                let spendBalanceAfter: number | undefined;
+                if (!isReq && item.status === 'APPROVED' && wallet?.balance != null) {
+                  let runningAfter = Number(wallet.balance);
+                  const approvedSorted = [...spendRequests]
+                    .filter((s) => s.status === 'APPROVED')
+                    .sort((a, b) => {
+                      const ta = String(a.respondedAt || a.createdAt || '');
+                      const tb = String(b.respondedAt || b.createdAt || '');
+                      return tb.localeCompare(ta) || String(b.id || '').localeCompare(String(a.id || ''));
+                    });
+                  for (const entry of approvedSorted) {
+                    const entryIncome =
+                      entry.description?.startsWith('[INCOME_DEPOSIT] ') ||
+                      entry.description?.startsWith('[INCOME_CHORE] ') ||
+                      entry.description?.startsWith('[INCOME_GIFT] ') ||
+                      entry.description?.startsWith('[MONEY_REQUEST] ');
+                    const entryAmt = Math.abs(Number(entry.amount || 0));
+                    const entryBefore = runningAfter + (entryIncome ? -entryAmt : entryAmt);
+                    if (entry.id === item.id) {
+                      spendBalanceAfter = runningAfter;
+                      spendBalanceBefore = entryBefore;
+                      break;
+                    }
+                    runningAfter = entryBefore;
+                  }
+                }
+                const receiptUri = item.imageKey ? ocrApi.formatReceiptImageUrl(item.imageKey) : null;
+
                 return (
                   <View style={{ paddingTop: 14, gap: 14 }}>
                     {/* Hero Card */}
@@ -2324,13 +2363,50 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                           </Text>
                         </View>
                       )}
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingVertical: 12 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: (spendBalanceBefore !== undefined || spendBalanceAfter !== undefined) ? 1 : 0, borderBottomColor: isDark ? themeColors.divider : '#E2E8F0' }}>
                         <Text style={{ fontSize: 13, color: isDark ? themeColors.textSecondary : '#64748B', fontWeight: '600' }}>Nội dung</Text>
                         <Text style={{ flex: 1, textAlign: 'right', fontSize: 13.5, fontWeight: '600', color: isDark ? themeColors.textPrimary : '#1E293B', lineHeight: 20 }}>
                           {cleanDesc}
                         </Text>
                       </View>
+                      {spendBalanceBefore !== undefined && (
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: spendBalanceAfter !== undefined ? 1 : 0, borderBottomColor: isDark ? themeColors.divider : '#E2E8F0' }}>
+                          <Text style={{ fontSize: 13, color: isDark ? themeColors.textSecondary : '#64748B', fontWeight: '600' }}>Số dư trước GD</Text>
+                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? themeColors.textPrimary : '#0F172A' }}>
+                            {formatVND(spendBalanceBefore)} đ
+                          </Text>
+                        </View>
+                      )}
+                      {spendBalanceAfter !== undefined && (
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12 }}>
+                          <Text style={{ fontSize: 13, color: isDark ? themeColors.textSecondary : '#64748B', fontWeight: '600' }}>Số dư sau GD</Text>
+                          <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? themeColors.accentGreen : '#059669' }}>
+                            {formatVND(spendBalanceAfter)} đ
+                          </Text>
+                        </View>
+                      )}
                     </View>
+
+                    {receiptUri && (
+                      <View
+                        style={{
+                          borderRadius: 16,
+                          overflow: 'hidden',
+                          borderWidth: 1,
+                          borderColor: isDark ? themeColors.cardBorder : '#E2E8F0',
+                          backgroundColor: isDark ? themeColors.surfaceSubtle : '#F8FAFC',
+                        }}
+                      >
+                        <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? themeColors.textSecondary : '#475569', paddingHorizontal: 12, paddingVertical: 8 }}>
+                          Ảnh hóa đơn đính kèm
+                        </Text>
+                        <PrivateMediaImage
+                          uri={receiptUri}
+                          style={{ width: '100%', height: 180 }}
+                          contentFit="cover"
+                        />
+                      </View>
+                    )}
 
                     {item.rejectionReason && (
                       <View
@@ -2371,9 +2447,119 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                           <Text style={styles.btnApproveSolidText}>Duyệt cấp tiền</Text>
                         </Pressable>
                       </View>
+                    ) : !isReq && item.status === 'APPROVED' && wallet?.id ? (
+                      confirmDeleteSpendId === item.id ? (
+                        <View style={{ gap: 10 }}>
+                          <Text style={{ fontSize: 12.5, fontWeight: '600', color: isDark ? '#FCA5A5' : '#B91C1C', textAlign: 'center' }}>
+                            Xóa giao dịch này và hoàn lại số dư ví cho bé?
+                          </Text>
+                          {deleteSpendError ? (
+                            <Text style={{ fontSize: 12, color: '#E11D48', textAlign: 'center' }}>
+                              {deleteSpendError}
+                            </Text>
+                          ) : null}
+                          <View style={[styles.actionBtnRow, { marginTop: 2 }]}>
+                            <Pressable
+                              disabled={isDeletingSpendItem}
+                              onPress={() => {
+                                setConfirmDeleteSpendId(null);
+                                setDeleteSpendError(null);
+                              }}
+                              style={{
+                                flex: 1,
+                                height: 44,
+                                borderRadius: 14,
+                                backgroundColor: isDark ? themeColors.surfaceSubtle : '#F1F5F9',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? themeColors.textPrimary : '#334155' }}>Hủy</Text>
+                            </Pressable>
+                            <Pressable
+                              disabled={isDeletingSpendItem}
+                              onPress={async () => {
+                                setIsDeletingSpendItem(true);
+                                setDeleteSpendError(null);
+                                try {
+                                  await groupApi.deleteChildTransaction(groupId, wallet.id, item.id);
+                                  setConfirmDeleteSpendId(null);
+                                  setSelectedDetailItem(null);
+                                  await loadRequests();
+                                  onRefreshWallet?.();
+                                } catch (err: any) {
+                                  setDeleteSpendError(err?.message || 'Không thể xóa giao dịch');
+                                } finally {
+                                  setIsDeletingSpendItem(false);
+                                }
+                              }}
+                              style={{
+                                flex: 1,
+                                height: 44,
+                                borderRadius: 14,
+                                backgroundColor: '#E11D48',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                opacity: isDeletingSpendItem ? 0.7 : 1,
+                              }}
+                            >
+                              {isDeletingSpendItem ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                              ) : (
+                                <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>Xác nhận xóa</Text>
+                              )}
+                            </Pressable>
+                          </View>
+                        </View>
+                      ) : (
+                        <View style={[styles.actionBtnRow, { marginTop: 2 }]}>
+                          <Pressable
+                            onPress={() => {
+                              setDeleteSpendError(null);
+                              setConfirmDeleteSpendId(item.id);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 44,
+                              borderRadius: 14,
+                              backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#FFF1F2',
+                              borderWidth: 1,
+                              borderColor: isDark ? 'rgba(239, 68, 68, 0.35)' : '#FECDD3',
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 6,
+                            }}
+                          >
+                            <FinanceIcon name="delete" size={15} color="#E11D48" />
+                            <Text style={{ fontSize: 14, fontWeight: '700', color: '#E11D48' }}>Xóa giao dịch</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              setConfirmDeleteSpendId(null);
+                              setDeleteSpendError(null);
+                              setSelectedDetailItem(null);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 44,
+                              borderRadius: 14,
+                              backgroundColor: isDark ? themeColors.surfaceSubtle : '#F1F5F9',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text style={{ fontSize: 14, fontWeight: '700', color: isDark ? themeColors.textPrimary : '#334155' }}>Đóng</Text>
+                          </Pressable>
+                        </View>
+                      )
                     ) : (
                       <Pressable
-                        onPress={() => setSelectedDetailItem(null)}
+                        onPress={() => {
+                          setConfirmDeleteSpendId(null);
+                          setDeleteSpendError(null);
+                          setSelectedDetailItem(null);
+                        }}
                         style={{
                           height: 44,
                           borderRadius: 14,

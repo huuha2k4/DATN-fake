@@ -27,6 +27,7 @@ function getAutoDetectedApiUrl(): string {
 }
 
 export const API_BASE_URL = getAutoDetectedApiUrl();
+const deviceName = Platform.OS === 'ios' ? 'Finora iOS' : Platform.OS === 'android' ? 'Finora Android' : 'Finora';
 
 export interface RegisterRequest {
   email: string;
@@ -38,6 +39,7 @@ export interface RegisterRequest {
 }
 
 export interface LoginRequest {
+  otp?: string;
   login: string; // Email hoặc username
   password: string;
 }
@@ -71,6 +73,7 @@ export interface AuthResponse {
   data: {
     user: User;
     tokens: AuthTokens;
+    requires2fa?: boolean;
   };
   message?: string;
 }
@@ -207,6 +210,7 @@ export const authStorage = {
           signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
+            'X-Device-Name': deviceName,
             Accept: 'application/json',
           },
           body: JSON.stringify({ refreshToken: rfToken }),
@@ -307,7 +311,7 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
   const epoch = sessionEpoch;
   const token = authStorage.getToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
@@ -432,6 +436,7 @@ export const authApi = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify(data),
@@ -464,13 +469,14 @@ export const authApi = {
    */
   async login(data: LoginRequest): Promise<AuthResponse> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+    const timeoutId = setTimeout(() => controller.abort(), 25000); // 25s timeout
 
     try {
       const response = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify(data),
@@ -492,8 +498,12 @@ export const authApi = {
       return resData;
     } catch (err: any) {
       clearTimeout(timeoutId);
-      if (err.name === 'AbortError') {
-        throw new Error('Kết nối máy chủ quá hạn (timeout). Vui lòng kiểm tra mạng backend.');
+      if (
+        controller.signal.aborted ||
+        err?.name === 'AbortError' ||
+        String(err?.message || '').toLowerCase().includes('canceled')
+      ) {
+        throw new Error('Kết nối máy chủ quá hạn (timeout). Vui lòng kiểm tra mạng hoặc thử lại.');
       }
       throw err;
     }
@@ -616,6 +626,7 @@ export const authApi = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Device-Name': deviceName,
           Accept: 'application/json',
         },
         body: JSON.stringify({ idToken }),

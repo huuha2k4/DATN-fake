@@ -4,6 +4,7 @@ import { Image, ImageBackground, Pressable, ScrollView, StatusBar, StyleSheet, T
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
+import { PublicAvatarImage } from '../../core/components/PublicAvatarImage';
 import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
 import { userProfileApi, type UserProfileResponse } from '../api/userProfileApi';
 import { PricingModal } from '../components/PricingModal';
@@ -177,8 +178,10 @@ export function ProfileScreen({
 
   const displayName = profile?.fullName || currentUser?.fullName || 'Nguyễn Văn A';
   const displayEmail = profile?.email || currentUser?.email || 'a.nguyenvan@gmail.com';
+  const [localAvatar, setLocalAvatar] = useState<{ uri: string; key: string; epoch: number } | null>(null);
   const rawAvatar = profile?.avatarUrl || currentUser?.avatarUrl;
-  const avatarUri = userProfileApi.formatAvatarUrl(rawAvatar);
+  const avatarUri = localAvatar && localAvatar.key === rawAvatar && localAvatar.epoch === authStorage.sessionEpoch()
+    ? localAvatar.uri : userProfileApi.formatAvatarUrl(rawAvatar);
 
   // Đọc chính xác tier gói: FREE | STANDARD | PREMIUM | VIP
   const rawTier = (profile?.subscriptionTier || currentUser?.subscriptionTier || 'FREE').toUpperCase();
@@ -315,7 +318,7 @@ export function ProfileScreen({
             <View style={styles.avatarContainer}>
               <View style={[styles.avatarCircle, isDark && { borderColor: themeColors.accentGreen, backgroundColor: themeColors.surfaceSubtle }]}>
                 {avatarUri ? (
-                  <Image source={{ uri: avatarUri }} style={styles.avatarImg} />
+                  <PublicAvatarImage uri={avatarUri} style={styles.avatarImg} />
                 ) : (
                   <Image
                     source={require('../../../assets/default-avatar.png')}
@@ -592,7 +595,9 @@ export function ProfileScreen({
         visible={showAvatarPickerModal}
         onClose={() => setShowAvatarPickerModal(false)}
         currentAvatarUrl={profile?.avatarUrl}
-        onAvatarUpdated={(newAvatarUrl) => {
+        onAvatarUpdated={(newAvatarUrl, localUri) => {
+          setLocalAvatar(newAvatarUrl && localUri
+            ? { uri: localUri, key: newAvatarUrl, epoch: authStorage.sessionEpoch() } : null);
           if (profile) {
             setProfile({ ...profile, avatarUrl: newAvatarUrl });
           }

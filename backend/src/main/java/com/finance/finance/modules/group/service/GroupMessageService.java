@@ -24,6 +24,8 @@ import com.finance.finance.modules.group.repository.*;
 import com.finance.finance.common.upload.AttachmentUrlSigner;
 import com.finance.finance.common.upload.FileUploadValidator;
 import com.finance.finance.common.upload.ImageCompressionHelper;
+import com.finance.finance.common.upload.ImageUploadMetadata;
+import com.finance.finance.common.upload.MediaThumbnails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
@@ -107,6 +109,7 @@ public class GroupMessageService {
     private final FileUploadValidator fileUploadValidator;
     private final AttachmentUrlSigner attachmentUrlSigner;
     private final ImageCompressionHelper imageCompressionHelper;
+    private final MediaThumbnails mediaThumbnails;
 
     @Transactional
     public MessageResponse.AttachmentSummary uploadAttachment(UUID groupId, MultipartFile file, UUID currentUserId) throws IOException {
@@ -188,15 +191,18 @@ public class GroupMessageService {
                         if (!usedKeys.add(storedKey) || attachmentRepository.existsByFileKey(storedKey)) {
                             throw new IllegalArgumentException("Attachment has already been used");
                         }
+                        String mimeType = contentTypeFromPath(storedFile);
+                        var dimensions = ImageUploadMetadata.inspectStored(storedFile, mimeType);
+                        mediaThumbnails.afterCommit(storedFile);
                         return GroupMessageAttachment.builder()
                             .messageId(messageId)
                             .fileKey(storedKey)
                             .fileName(sanitizeDisplayName(dto.getFileName()))
-                            .mimeType(contentTypeFromPath(storedFile))
+                            .mimeType(mimeType)
                             .fileSize(fileSize(storedFile))
                             .thumbnailKey(null)
-                            .width(dto.getWidth())
-                            .height(dto.getHeight())
+                            .width(dimensions.displayWidth())
+                            .height(dimensions.displayHeight())
                             .build();
                     })
                     .collect(Collectors.toList());
@@ -535,7 +541,7 @@ public class GroupMessageService {
                                 .fileName(att.getFileName())
                                 .mimeType(att.getMimeType())
                                 .fileSize(att.getFileSize())
-                                .thumbnailKey(att.getThumbnailKey())
+                                .thumbnailKey(thumbnailUrl(message.getGroupId(), att, viewerId))
                                 .width(att.getWidth())
                                 .height(att.getHeight())
                                 .build())
@@ -557,10 +563,30 @@ public class GroupMessageService {
                 : (user.getUsername() != null ? user.getUsername() : user.getEmail());
     }
 
+    private String thumbnailUrl(UUID groupId, GroupMessageAttachment attachment, UUID viewer) {
+        String stored = attachment.getFileKey();
+        if (stored == null) return null;
+        String filename = stored.substring(stored.lastIndexOf('/') + 1);
+        if (!filename.matches("[A-Za-z0-9_.-]+") || filename.contains("..")) return null;
+        Path source = Paths.get(ATTACHMENT_UPLOAD_DIR).resolve(filename);
+        return mediaThumbnails.previewAvailable(source)
+                ? attachmentUrlSigner.createUrl(groupId, attachment.getId(), viewer, true) : null;
+    }
+
     @Transactional(readOnly = true)
     public AttachmentDownload getAttachmentResource(
             UUID groupId, UUID attachmentId, UUID signedViewer, UUID authenticatedViewer, long expires, String signature) {
-        if (!attachmentUrlSigner.isValid(groupId, attachmentId, signedViewer, expires, signature)) {
+        return getAttachmentResource(groupId, attachmentId, signedViewer, authenticatedViewer, expires, signature, false);
+    }
+
+    @Transactional(readOnly = true)
+    public AttachmentDownload getAttachmentResource(
+            UUID groupId, UUID attachmentId, UUID signedViewer, UUID authenticatedViewer, long expires,
+            String signature, boolean thumbnail) {
+        boolean signed = thumbnail
+                ? attachmentUrlSigner.isValid(groupId, attachmentId, signedViewer, expires, signature, true)
+                : attachmentUrlSigner.isValid(groupId, attachmentId, signedViewer, expires, signature);
+        if (!signed) {
             throw new ResourceNotFoundException("Attachment not found");
         }
 
@@ -573,7 +599,7 @@ public class GroupMessageService {
         GroupMessageAttachment attachment = attachmentRepository.findById(attachmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Attachment not found"));
         messageRepository.findByIdAndNotDeleted(attachment.getMessageId())
-                .filter(item -> groupId.equals(item.getGroupId()))
+                .filter(item -> groupId.equals(item.getGroupId()) && !Boolean.TRUE.equals(item.getIsRecalled()))
                 .orElseThrow(() -> new ResourceNotFoundException("Attachment not found"));
 
         try {
@@ -583,15 +609,22 @@ public class GroupMessageService {
             if (!filePath.startsWith(root)) {
                 throw new ResourceNotFoundException("Attachment not found");
             }
-            Resource resource = new UrlResource(filePath.toUri());
+            Path served = thumbnail ? MediaThumbnails.existing(filePath).orElse(null) : filePath;
+            if (served == null || !Files.isRegularFile(served, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw new ResourceNotFoundException("Attachment not found");
+            }
+            Resource resource = new UrlResource(served.toUri());
             if (!resource.exists() || !resource.isReadable()) {
                 throw new ResourceNotFoundException("Attachment not found");
             }
-            return new AttachmentDownload(resource, attachment.getFileName(), attachment.getMimeType());
+            String type = thumbnail ? contentTypeFromPath(served) : attachment.getMimeType();
+            String displayName = thumbnail ? ("image/png".equals(type) ? "preview.png" : "preview.jpg")
+                    : attachment.getFileName();
+            return new AttachmentDownload(resource, displayName, type);
         } catch (ResourceNotFoundException e) {
             throw e;
         } catch (Exception e) {
-            log.warn("Cannot load group attachment {}", attachmentId, e);
+            log.warn("Group attachment read failure ({})", e.getClass().getSimpleName());
             throw new ResourceNotFoundException("Attachment not found");
         }
     }
