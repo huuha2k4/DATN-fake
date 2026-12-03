@@ -323,7 +323,8 @@ html.dark .wallet-stat-card.is-assets {
   border-color: #1b454e !important;
 }
 
-html.dark .wallet-stat-card.is-assets .text-\[\#07543f\] {
+html.dark .wallet-stat-card.is-assets .text-\[\#07543f\],
+html.dark .wallet-stat-card.is-assets .text-\[\#007F53\] {
   color: #34d399 !important;
 }
 
@@ -432,7 +433,8 @@ html.dark .wallet-management-page div[class*="from-[#edf8f2]"] strong {
 }
 
 /* Nút Thêm ví mới trong Dark Mode: Xanh ngọc êm mắt tiệp màu với nút Tất cả nguồn tiền, không phát sáng lóa */
-html.dark button[class*="bg-[#07543f]"] {
+html.dark button[class*="bg-[#07543f]"],
+html.dark button[class*="bg-[#007F53]"] {
   background: #0d6d4d !important;
   color: #e6f6ee !important;
   font-weight: 600 !important;
@@ -440,7 +442,8 @@ html.dark button[class*="bg-[#07543f]"] {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3) !important;
 }
 
-html.dark button[class*="bg-[#07543f]"]:hover {
+html.dark button[class*="bg-[#07543f]"]:hover,
+html.dark button[class*="bg-[#007F53]"]:hover {
   background: #11815b !important;
   border-color: #1aa074 !important;
   color: #ffffff !important;

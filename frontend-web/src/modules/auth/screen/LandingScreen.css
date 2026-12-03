@@ -617,9 +617,9 @@ html.dark .hero-ground-shadow {
 }
 
 html.dark .finai-banner-card {
-  background: linear-gradient(135deg, #071f19 0%, #051814 100%);
-  border-color: #143e33;
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(135deg, #111827 0%, #0F172A 100%);
+  border-color: #1E293B;
+  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.45);
 }
 
 /* Lớp 2: Radial gradient nhẹ phía sau robot và khung chat (#C8F5DF) */

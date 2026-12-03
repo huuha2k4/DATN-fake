@@ -11,6 +11,7 @@ import {
   type CategoryItem
 } from '../api/transactionApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
+import { findBankOrWalletPreset } from '../../account-management/constants/banksData';
 import { getStoredUser } from '../../auth/api/authApi';
 import { groupApi } from '../../group/api/groupApi';
 import { childWalletTransactions } from '../../group/utils/childWalletTransactions';
@@ -707,6 +708,19 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
   // Render icon thẻ vuông/ví điện tử bo góc mềm mại viền sắc nét theo đúng ảnh mẫu
   const renderAccountBadgeIcon = (accountName?: string, accId?: string) => {
     const acc = accounts.find((a) => a.id === accId);
+    const brandPreset = findBankOrWalletPreset(acc?.bank?.id || accountName || acc?.name);
+    if (brandPreset?.logoUrl) {
+      return (
+        <span className="flex size-7.5 shrink-0 items-center justify-center rounded-lg !bg-white p-0.5 border border-gray-200 dark:border-slate-600 shadow-2xs overflow-hidden">
+          <img
+            src={brandPreset.logoUrl}
+            alt={brandPreset.shortName}
+            className="size-full object-contain"
+          />
+        </span>
+      );
+    }
+
     const nameLower = `${accountName || ''} ${acc?.name || ''}`.toLowerCase();
     const type = acc?.accountType;
 
@@ -1042,11 +1056,16 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                                   : 'text-[#1e293b] hover:bg-[#f8fafc]'
                                 }`}
                             >
-                              <div className="flex items-center gap-2 truncate">
+                              <div className="flex items-center gap-2.5 truncate">
                                 <span
-                                  className="size-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: c.color || (c.kind === 'INCOME' ? '#10b981' : '#f43f5e') }}
-                                />
+                                  className="grid size-6 shrink-0 place-items-center rounded-lg"
+                                  style={{
+                                    backgroundColor: c.color ? `${c.color}20` : (c.kind === 'INCOME' ? '#dcfce7' : '#fee2e2'),
+                                    color: c.color || (c.kind === 'INCOME' ? '#15803d' : '#dc2626'),
+                                  }}
+                                >
+                                  {renderCategoryIcon(c.icon, c.kind, 13, c.name)}
+                                </span>
                                 <span className="truncate">{c.name}</span>
                               </div>
                               {isSelected && <span className="text-[#007F53] ml-1 shrink-0">✓</span>}
@@ -1139,8 +1158,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                                 : 'text-[#1e293b] hover:bg-[#f8fafc]'
                               }`}
                           >
-                            <div className="flex items-center gap-2 truncate">
-                              <FinanceIcon name="wallet" size={14} className="text-[#64748b] shrink-0" />
+                            <div className="flex items-center gap-2.5 truncate">
+                              {renderAccountBadgeIcon(acc.name, acc.id)}
                               <span className="truncate">{acc.name}</span>
                             </div>
                             {isSelected && <span className="text-[#007F53] ml-1 shrink-0">✓</span>}

@@ -22,15 +22,15 @@ html.dark {
   --color-primary: #10B981;
   --color-primary-dark: #059669;
   --color-primary-hover: #34D399;
-  --color-mint: #064E3B;
-  --color-mint-light: #063428;
-  --color-bg: #071512;
-  --color-soft-bg: #0A1C18;
-  --color-text-main: #F1FDF8;
-  --color-text-muted: #8FB5AA;
-  --color-card-border: #14352E;
-  --color-card-bg: #0D231E;
-  --shadow-soft-card: 0 4px 20px -2px rgba(0, 0, 0, 0.4);
+  --color-mint: #1E293B;
+  --color-mint-light: #111827;
+  --color-bg: #0B0F19;
+  --color-soft-bg: #0F172A;
+  --color-text-main: #F8FAFC;
+  --color-text-muted: #94A3B8;
+  --color-card-border: #1E293B;
+  --color-card-bg: #111827;
+  --shadow-soft-card: 0 4px 20px -2px rgba(0, 0, 0, 0.45);
   --shadow-hover-card: 0 16px 32px -6px rgba(16, 185, 129, 0.15);
 }
 

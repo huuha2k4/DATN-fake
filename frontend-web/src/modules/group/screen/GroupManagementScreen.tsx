@@ -2343,10 +2343,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                         <span
                           title={typeMeta.label}
                           aria-label={typeMeta.label}
-                          className="grid size-9 shrink-0 place-items-center rounded-xl"
-                          style={{ backgroundColor: typeMeta.bg, color: typeMeta.color }}
+                          className="grid size-9 shrink-0 place-items-center rounded-xl border border-transparent bg-[var(--type-bg)] text-[var(--type-color)] dark:bg-slate-800/90 dark:border-slate-700/80 dark:brightness-125"
+                          style={{ '--type-bg': typeMeta.bg, '--type-color': typeMeta.color } as React.CSSProperties}
                         >
-                          <FinanceIcon name={typeMeta.icon} size={18} color={typeMeta.color} />
+                          <FinanceIcon name={typeMeta.icon} size={18} color="currentColor" />
                         </span>
                       );
                     })()}
