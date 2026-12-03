@@ -3,6 +3,7 @@ import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { DatePicker } from '../../core/components/DatePicker';
+import { TimePicker24h } from '../../core/components/TimePicker24h';
 import { ocrApi, type OcrReceiptResult } from '../api/ocrApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
 import { transactionApi, type CategoryItem } from '../../cash-flow-management/api/transactionApi';
@@ -962,22 +963,15 @@ export function InvoiceOcrScreen({ onCancel, onNotify }: Props) {
                   </label>
 
                   {/* Giờ giao dịch */}
-                  <label className="ocr-field-label">
+                  <div className="ocr-field-label">
                     <span>Giờ giao dịch</span>
-                    <div className="ocr-input-icon-group">
-                      <input
-                        type="time"
-                        value={time}
-                        onChange={(e) => !isSelectedReceiptPaid && setTime(e.target.value)}
-                        readOnly={isSelectedReceiptPaid}
-                        disabled={isSelectedReceiptPaid}
-                        className="ocr-field-control font-mono"
-                      />
-                      <span className="ocr-input-icon-btn pointer-events-none">
-                        <FinanceIcon name="clock" size={15} />
-                      </span>
-                    </div>
-                  </label>
+                    <TimePicker24h
+                      value={time}
+                      onChange={(newTime) => !isSelectedReceiptPaid && setTime(newTime)}
+                      readOnly={isSelectedReceiptPaid}
+                      disabled={isSelectedReceiptPaid}
+                    />
+                  </div>
 
                   {/* Ghi chú */}
                   <label className="ocr-field-label sm:col-span-2">

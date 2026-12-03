@@ -428,6 +428,15 @@ textarea.ocr-field-control {
   padding-right: 38px;
 }
 
+.ocr-input-icon-group input[type="time"]::-webkit-calendar-picker-indicator {
+  position: absolute;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .ocr-input-icon-btn {
   position: absolute;
   right: 10px;
