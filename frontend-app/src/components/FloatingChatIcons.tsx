@@ -991,8 +991,8 @@ export function FloatingChatIcons({
                     placeholderTextColor={isDark ? '#6EE7B7' : '#94A3B8'}
                     value={aiInputText}
                     onChangeText={setAiInputText}
-                    onSubmitEditing={() => handleSendAiMessage()}
-                    returnKeyType="send"
+                    multiline
+                    blurOnSubmit={false}
                   />
 
                   {aiLoading && aiAbortRef.current ? (
@@ -1592,8 +1592,8 @@ export function FloatingChatIcons({
                     placeholderTextColor={isDark ? '#6EE7B7' : '#94A3B8'}
                     value={groupInputText}
                     onChangeText={setGroupInputText}
-                    onSubmitEditing={handleSendGroupMessage}
-                    returnKeyType="send"
+                    multiline
+                    blurOnSubmit={false}
                   />
 
                   <Pressable
@@ -2488,7 +2488,7 @@ const styles = StyleSheet.create({
   /* Input Container */
   inputContainer: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -2513,6 +2513,9 @@ const styles = StyleSheet.create({
   },
   inputField: {
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    maxHeight: 96,
     fontSize: 12.5,
     color: '#FFFFFF',
     backgroundColor: 'rgba(16, 185, 129, 0.15)',
