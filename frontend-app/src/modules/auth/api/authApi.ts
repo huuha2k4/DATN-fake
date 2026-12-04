@@ -176,14 +176,18 @@ async function deleteSecureCredentials() {
 }
 
 async function saveSessionMetadata(user: User, fallbackTokens?: AuthTokens) {
-  const dir = FileSystem.documentDirectory;
-  if (dir) {
-    const session: StoredSession = {
-      user,
-      lastActiveTime: Date.now(),
-      ...(fallbackTokens ? { tokens: fallbackTokens } : {}),
-    };
-    await FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session));
+  try {
+    const dir = FileSystem.documentDirectory;
+    if (dir) {
+      const session: StoredSession = {
+        user,
+        lastActiveTime: Date.now(),
+        ...(fallbackTokens ? { tokens: fallbackTokens } : {}),
+      };
+      await FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session));
+    }
+  } catch (err) {
+    console.warn('[Auth] FileSystem save failed:', err);
   }
 }
 
@@ -214,7 +218,9 @@ export const authStorage = {
     void writeSession(async () => {
       let secureSaved = false;
       try {
-        await saveSecureCredentials(JSON.stringify({ userId: user.id, tokens }));
+        await saveSecureCredentials(
+          JSON.stringify({ userId: user.id, user, lastActiveTime: Date.now(), tokens })
+        );
         const verified = await readSecureCredentials();
         secureSaved = Boolean(verified);
       } catch (err) {
@@ -339,61 +345,67 @@ export const authStorage = {
   async loadPersistedSession(): Promise<{ user: User; tokens: AuthTokens } | null> {
     const epoch = sessionEpoch;
     try {
-      const dir = FileSystem.documentDirectory;
-      if (!dir) {
-        console.warn('[Auth] loadPersistedSession: documentDirectory is null');
-        return null;
-      }
-      const path = `${dir}${AUTH_FILE_NAME}`;
       await persistedSessionWork;
-      const info = await FileSystem.getInfoAsync(path);
-      if (!info.exists) {
-        console.warn('[Auth] loadPersistedSession: session file does not exist:', path);
-        return null;
+      if (epoch !== sessionEpoch) return null;
+
+      let fileSession: StoredSession | null = null;
+      try {
+        const dir = FileSystem.documentDirectory;
+        if (dir) {
+          const path = `${dir}${AUTH_FILE_NAME}`;
+          const info = await FileSystem.getInfoAsync(path);
+          if (info.exists) {
+            const content = await FileSystem.readAsStringAsync(path);
+            if (content) {
+              fileSession = JSON.parse(content);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[Auth] FileSystem read failed:', err);
       }
 
-      const content = await FileSystem.readAsStringAsync(path);
-      if (!content) {
-        console.warn('[Auth] loadPersistedSession: session file is empty');
-        return null;
-      }
-
-      const session: StoredSession = JSON.parse(content);
-      if (epoch !== sessionEpoch) {
-        console.warn('[Auth] loadPersistedSession: epoch mismatch', epoch, sessionEpoch);
-        return null;
-      }
-      if (!session.user?.id || Date.now() - (session.lastActiveTime || 0) > INACTIVITY_LIMIT_MS) {
-        console.warn('[Auth] loadPersistedSession: missing user or inactivity expired');
-        await writeSession(deletePersistedSession);
-        return null;
-      }
-
-      let tokens: AuthTokens | null = null;
+      let secureCreds: { userId?: string; user?: User; lastActiveTime?: number; tokens?: AuthTokens } | null = null;
       try {
         const stored = await readSecureCredentials();
         if (epoch !== sessionEpoch) return null;
         if (stored) {
-          const credentials: { userId: string; tokens: AuthTokens } = JSON.parse(stored);
-          if (credentials.userId === session.user.id && credentials.tokens?.access_token && credentials.tokens.refresh_token) {
-            tokens = credentials.tokens;
-          }
+          secureCreds = JSON.parse(stored);
         }
       } catch (err) {
         console.warn('[Auth] SecureStore read failed:', err);
       }
 
-      if (!tokens && session.tokens?.access_token && session.tokens?.refresh_token) {
-        tokens = session.tokens;
+      const resolvedUser = fileSession?.user?.id ? fileSession.user : secureCreds?.user;
+      const lastActive = fileSession?.lastActiveTime || secureCreds?.lastActiveTime || 0;
+
+      if (!resolvedUser?.id || (lastActive > 0 && Date.now() - lastActive > INACTIVITY_LIMIT_MS)) {
+        if (fileSession || secureCreds) {
+          console.warn('[Auth] loadPersistedSession: missing user or inactivity expired');
+          await writeSession(deletePersistedSession);
+        }
+        return null;
+      }
+
+      let tokens: AuthTokens | null = null;
+      if (
+        secureCreds?.tokens?.access_token &&
+        secureCreds?.tokens?.refresh_token &&
+        (!secureCreds.userId || secureCreds.userId === resolvedUser.id)
+      ) {
+        tokens = secureCreds.tokens;
+      } else if (fileSession?.tokens?.access_token && fileSession?.tokens?.refresh_token) {
+        tokens = fileSession.tokens;
       }
 
       if (!tokens) {
+        console.warn('[Auth] loadPersistedSession: no valid tokens found');
         await writeSession(deletePersistedSession);
         return null;
       }
 
-      this.setAuth(session.user, tokens);
-      return { user: session.user, tokens };
+      this.setAuth(resolvedUser, tokens);
+      return { user: resolvedUser, tokens };
     } catch (err) {
       console.warn('[Auth] loadPersistedSession error:', err);
       return null;

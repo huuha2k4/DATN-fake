@@ -2192,7 +2192,7 @@ export function GroupScreen({
                   pressed && styles.pressed,
                 ]}
               >
-                <FinanceIcon name="paperclip" size={20} color={isDark ? themeColors.accentGreen : '#0E964E'} />
+                <FinanceIcon name="image" size={20} color={isDark ? themeColors.accentGreen : '#0E964E'} />
               </Pressable>
 
               <View
