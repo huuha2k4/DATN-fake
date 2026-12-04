@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Keyboard,
   View,
   Text,
   TouchableOpacity,
@@ -7,6 +8,7 @@ import {
   Platform,
   StyleSheet,
   ViewStyle,
+  type StyleProp,
 } from 'react-native';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { FinanceIcon } from './FinanceIcon';
@@ -16,15 +18,18 @@ import { useAppTheme } from '../../../context/ThemeContext';
 export interface AppDatePickerProps {
   /** Giá trị ngày: Date object hoặc chuỗi 'YYYY-MM-DD' / 'DD/MM/YYYY' */
   value?: Date | string | null;
+  initialDate?: Date;
   /** Callback khi người dùng chọn ngày. Trả về cả Date object và chuỗi API 'YYYY-MM-DD' */
   onChange: (date: Date, apiString: string) => void;
   label?: string;
+  hideLabel?: boolean;
   placeholder?: string;
   minDate?: Date;
   maxDate?: Date;
   isDark?: boolean;
   disabled?: boolean;
   style?: ViewStyle;
+  inputStyle?: StyleProp<ViewStyle>;
   error?: string;
   required?: boolean;
 }
@@ -35,20 +40,23 @@ export interface AppDatePickerProps {
  */
 export const AppDatePicker: React.FC<AppDatePickerProps> = ({
   value,
+  initialDate,
   onChange,
   label,
+  hideLabel = false,
   placeholder = 'Chọn ngày (dd/mm/yyyy)',
   minDate,
   maxDate,
   isDark: propIsDark,
   disabled = false,
   style,
+  inputStyle,
   error,
   required = false,
 }) => {
   const { isDark: themeIsDark } = useAppTheme();
   const isDark = propIsDark ?? themeIsDark;
-  const currentDate = value ? (value instanceof Date ? value : parseLocalDate(value)) : new Date();
+  const currentDate = value ? (value instanceof Date ? value : parseLocalDate(value)) : initialDate ?? new Date();
   const [showPicker, setShowPicker] = useState(false);
   const [tempDate, setTempDate] = useState<Date>(currentDate);
 
@@ -56,7 +64,8 @@ export const AppDatePicker: React.FC<AppDatePickerProps> = ({
 
   const handleOpen = () => {
     if (disabled) return;
-    setTempDate(value ? (value instanceof Date ? value : parseLocalDate(value)) : new Date());
+    Keyboard.dismiss();
+    setTempDate(currentDate);
     setShowPicker(true);
   };
 
@@ -78,7 +87,7 @@ export const AppDatePicker: React.FC<AppDatePickerProps> = ({
 
   return (
     <View style={[styles.container, style]}>
-      {label && (
+      {label && !hideLabel && (
         <View style={styles.labelRow}>
           <Text style={[styles.label, isDark && styles.labelDark]}>
             {label} {required && <Text style={styles.requiredStar}>*</Text>}
@@ -90,11 +99,14 @@ export const AppDatePicker: React.FC<AppDatePickerProps> = ({
         activeOpacity={0.7}
         onPress={handleOpen}
         disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label ? [label, displayString].filter(Boolean).join(', ') : undefined}
         style={[
           styles.inputBox,
           isDark && styles.inputBoxDark,
           error ? styles.inputBoxError : null,
           disabled && styles.inputBoxDisabled,
+          inputStyle,
         ]}
       >
         <Text

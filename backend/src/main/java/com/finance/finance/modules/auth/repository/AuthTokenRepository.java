@@ -4,10 +4,12 @@ import com.finance.finance.common.enums.TokenType;
 import com.finance.finance.modules.auth.entity.AuthToken;
 import com.finance.finance.modules.user.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import jakarta.persistence.LockModeType;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -26,8 +28,9 @@ public interface AuthTokenRepository extends JpaRepository<AuthToken, UUID> {
     @Query("SELECT at FROM AuthToken at WHERE at.user.id = :userId AND at.token = :token AND at.tokenType = :tokenType")
     Optional<AuthToken> findByUserIdAndTokenAndTokenType(@Param("userId") UUID userId, @Param("token") String token, @Param("tokenType") TokenType tokenType);
     
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT at FROM AuthToken at WHERE at.email = :email AND at.token = :token AND at.tokenType = :tokenType")
-    Optional<AuthToken> findByEmailAndTokenAndTokenType(@Param("email") String email, @Param("token") String token, @Param("tokenType") TokenType tokenType);
+    Optional<AuthToken> lockByEmailAndTokenAndTokenType(@Param("email") String email, @Param("token") String token, @Param("tokenType") TokenType tokenType);
 
     @Modifying
     @Query("UPDATE AuthToken at SET at.used = true, at.usedAt = :now WHERE at.email = :email AND at.tokenType = :tokenType AND at.used = false")

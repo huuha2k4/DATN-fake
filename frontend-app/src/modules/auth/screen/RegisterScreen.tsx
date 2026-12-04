@@ -11,9 +11,9 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { Eye, EyeOff, ChevronLeft, AlertTriangle, CheckCircle2, Lock, Calendar } from 'lucide-react-native';
+import { Eye, EyeOff, ChevronLeft, AlertTriangle, CheckCircle2, Lock } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BirthDatePicker } from '../../core/components/BirthDatePicker';
 import { authApi } from '../api/authApi';
 import { styles } from './RegisterScreen.styles';
 import { LegalTermsModal } from '../../legal/components/LegalTermsModal';
@@ -36,7 +36,6 @@ export function RegisterScreen({
   const [email, setEmail] = React.useState('');
   const [username, setUsername] = React.useState('');
   const [dateOfBirth, setDateOfBirth] = React.useState('');
-  const [showDobPicker, setShowDobPicker] = React.useState(false);
   const [otp, setOtp] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [confirmPassword, setConfirmPassword] = React.useState('');
@@ -55,7 +54,8 @@ export function RegisterScreen({
   const [sendingOtp, setSendingOtp] = React.useState(false);
   const [verifyingOtp, setVerifyingOtp] = React.useState(false);
   const [otpSent, setOtpSent] = React.useState(false);
-  const [emailVerified, setEmailVerified] = React.useState(false);
+  const [emailVerificationToken, setEmailVerificationToken] = React.useState<string | null>(null);
+  const emailVerified = Boolean(emailVerificationToken);
   const [countdown, setCountdown] = React.useState(0);
   const [error, setError] = React.useState('');
   const [legalModalVisible, setLegalModalVisible] = React.useState(false);
@@ -108,7 +108,8 @@ export function RegisterScreen({
     try {
       await authApi.sendRegisterOtp(cleanEmail);
       setOtpSent(true);
-      setEmailVerified(false);
+      setEmailVerificationToken(null);
+      setOtp('');
       startCountdown();
     } catch (err: any) {
       setError(err?.message || 'Không thể gửi mã xác thực. Vui lòng kiểm tra lại.');
@@ -130,8 +131,9 @@ export function RegisterScreen({
     setError('');
     setVerifyingOtp(true);
     try {
-      await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
-      setEmailVerified(true);
+      const result = await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
+      setEmailVerificationToken(result.emailVerificationToken);
+      setOtp('');
       if (countdownRef.current) clearInterval(countdownRef.current);
       setCountdown(0);
     } catch (err: any) {
@@ -162,11 +164,8 @@ export function RegisterScreen({
     if (!email.trim() || !email.includes('@')) {
       return setError('Vui lòng nhập địa chỉ email hợp lệ.');
     }
-    if (!emailVerified) {
+    if (!emailVerificationToken) {
       return setError('Vui lòng lấy mã OTP và nhấn "Xác nhận" để xác thực email trước khi đăng ký.');
-    }
-    if (!otp.trim() || otp.trim().length < 6) {
-      return setError('Vui lòng nhập mã OTP 6 số đã gửi về email của bạn.');
     }
     if (!password) {
       return setError('Vui lòng nhập mật khẩu.');
@@ -190,11 +189,15 @@ export function RegisterScreen({
         email: email.trim().toLowerCase(),
         username: username.trim() || undefined,
         dateOfBirth: dateOfBirth || undefined,
-        otp: otp.trim(),
+        emailVerificationToken,
         password,
       });
       onSuccess();
     } catch (err: any) {
+      if (err?.errorCode === 'REGISTRATION_VERIFICATION_INVALID') {
+        setEmailVerificationToken(null);
+        setOtpSent(false);
+      }
       setError(err?.message || 'Đăng ký tài khoản thất bại. Vui lòng thử lại.');
     } finally {
       setLoading(false);
@@ -316,14 +319,16 @@ export function RegisterScreen({
                 </View>
               </View>
 
-              {/* Ngày sinh (thay vào vị trí cũ, ngay trước/sau Email) */}
               <View style={styles.formGroup}>
                 <Text style={[styles.formLabel, isDark && { color: themeColors.textSecondary }]}>
                   Ngày sinh <Text style={styles.formOptionalText}>(tùy chọn)</Text>
                 </Text>
-                <Pressable
-                  onPress={() => setShowDobPicker(true)}
-                  style={[
+                <BirthDatePicker
+                  value={dateOfBirth}
+                  initialDate={new Date(2000, 0, 1)}
+                  onChange={(_, apiDate) => setDateOfBirth(apiDate)}
+                  hideLabel
+                  inputStyle={[
                     styles.formInputWrap,
                     { height: inputHeight, justifyContent: 'space-between' },
                     isDark && {
@@ -331,40 +336,7 @@ export function RegisterScreen({
                       borderColor: themeColors.cardBorder,
                     },
                   ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 13.5,
-                      color: dateOfBirth
-                        ? (isDark ? themeColors.textPrimary : '#0f172a')
-                        : (isDark ? themeColors.textMuted : '#9ca3af'),
-                    }}
-                  >
-                    {dateOfBirth
-                      ? `${dateOfBirth.slice(8, 10)}/${dateOfBirth.slice(5, 7)}/${dateOfBirth.slice(0, 4)}`
-                      : 'dd/mm/yyyy'}
-                  </Text>
-                  <Calendar size={17} color={isDark ? themeColors.textMuted : '#64748b'} />
-                </Pressable>
-                {showDobPicker && (
-                  <DateTimePicker
-                    value={dateOfBirth ? new Date(`${dateOfBirth}T00:00:00`) : new Date(2000, 0, 1)}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    maximumDate={new Date()}
-                    onChange={(event: DateTimePickerEvent, selected?: Date) => {
-                      if (Platform.OS !== 'ios') setShowDobPicker(false);
-                      if (event.type === 'set' && selected) {
-                        const y = selected.getFullYear();
-                        const m = String(selected.getMonth() + 1).padStart(2, '0');
-                        const d = String(selected.getDate()).padStart(2, '0');
-                        setDateOfBirth(`${y}-${m}-${d}`);
-                      } else if (event.type === 'dismissed') {
-                        setShowDobPicker(false);
-                      }
-                    }}
-                  />
-                )}
+                />
               </View>
 
               {/* Email */}
@@ -386,13 +358,13 @@ export function RegisterScreen({
                 >
                   <TextInput
                     value={email}
-                    editable={!emailVerified}
+                    editable={!emailVerified && !sendingOtp && !verifyingOtp}
                     onChangeText={(val) => {
                       setEmail(val);
                       setOtp('');
                       if (otpSent || emailVerified) {
                         setOtpSent(false);
-                        setEmailVerified(false);
+                        setEmailVerificationToken(null);
                         setCountdown(0);
                       }
                       if (error) setError('');
@@ -431,7 +403,7 @@ export function RegisterScreen({
                   </View>
                   <Pressable
                     onPress={() => {
-                      setEmailVerified(false);
+                      setEmailVerificationToken(null);
                       setOtpSent(false);
                       setOtp('');
                     }}
@@ -478,7 +450,7 @@ export function RegisterScreen({
                     </View>
                     <Pressable
                       onPress={handleSendOtp}
-                      disabled={sendingOtp || countdown > 0}
+                      disabled={sendingOtp || verifyingOtp || countdown > 0}
                       style={({ pressed }) => [
                         styles.otpSendBtn,
                         { height: inputHeight, paddingHorizontal: 10 },
@@ -498,7 +470,7 @@ export function RegisterScreen({
                     {otpSent && (
                       <Pressable
                         onPress={handleVerifyOtp}
-                        disabled={verifyingOtp || otp.trim().length < 6}
+                        disabled={sendingOtp || verifyingOtp || otp.trim().length < 6}
                         style={({ pressed }) => [
                           styles.otpSendBtn,
                           {

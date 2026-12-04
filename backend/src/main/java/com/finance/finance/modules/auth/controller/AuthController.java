@@ -81,11 +81,12 @@ public class AuthController {
             return ResponseEntity.badRequest().body(errResponse);
         }
 
-        MessageResponse messageResponse = authService.verifyRegistrationOtp(email, otp);
+        String emailVerificationToken = authService.verifyRegistrationOtp(email, otp);
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
-        response.put("message", messageResponse.getMessage());
+        response.put("message", "Email đã được xác nhận thành công!");
+        response.put("emailVerificationToken", emailVerificationToken);
 
         return ResponseEntity.ok(response);
     }

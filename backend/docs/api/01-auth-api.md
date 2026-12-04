@@ -31,6 +31,10 @@
 
 Tạo tài khoản người dùng mới.
 
+Gọi `POST /api/v1/auth/send-register-otp` với `{ "email": "user@example.com" }`.
+Sau đó gọi `POST /api/v1/auth/verify-register-otp` với `email` và `otp`.
+Phản hồi xác nhận trả về `emailVerificationToken`, có hiệu lực 10 phút và dùng một lần để đăng ký bằng email đó.
+
 ### Request
 
 ```http
@@ -40,9 +44,9 @@ Content-Type: application/json
 {
   "email": "user@example.com",
   "password": "SecurePass123!",
-  "full_name": "Nguyễn Văn A",
+  "fullName": "Nguyễn Văn A",
+  "emailVerificationToken": "<token từ bước xác nhận OTP>",
   "phone": "+84901234567",
-  "preferred_currency": "VND",
   "timezone": "Asia/Ho_Chi_Minh",
   "language": "vi-VN"
 }
@@ -51,9 +55,9 @@ Content-Type: application/json
 **Validation:**
 - `email`: Valid email, unique
 - `password`: Min 8 ký tự, có chữ hoa, chữ thường, số, ký tự đặc biệt
-- `full_name`: Min 2 ký tự, max 100 ký tự
+- `fullName`: Min 2 ký tự, max 100 ký tự
+- `emailVerificationToken`: Token xác nhận email từ bước trước
 - `phone`: Optional, format E.164
-- `preferred_currency`: ISO 4217 code
 - `timezone`: IANA timezone
 
 ### Response Success (201 Created)
@@ -67,7 +71,7 @@ Content-Type: application/json
       "email": "user@example.com",
       "full_name": "Nguyễn Văn A",
       "phone": "+84901234567",
-      "email_verified": false,
+      "email_verified": true,
       "created_at": "2026-10-11T10:00:00Z"
     },
     "tokens": {
@@ -77,7 +81,7 @@ Content-Type: application/json
       "expires_in": 900
     }
   },
-  "message": "Đăng ký thành công. Vui lòng kiểm tra email để xác thực."
+  "message": "Đăng ký tài khoản thành công"
 }
 ```
 

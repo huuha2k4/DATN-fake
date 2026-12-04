@@ -15,7 +15,7 @@ interface RegisterModalProps {
 }
 
 export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterModalProps) {
-  const [formData, setFormData] = useState<RegisterRequest>({
+  const [formData, setFormData] = useState<Omit<RegisterRequest, 'emailVerificationToken'> & { otp: string }>({
     email: '',
     password: '',
     fullName: '',
@@ -29,7 +29,8 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
+  const [emailVerificationToken, setEmailVerificationToken] = useState<string | null>(null);
+  const emailVerified = Boolean(emailVerificationToken);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
   const [legalModalTab, setLegalModalTab] = useState<'privacy' | 'terms' | null>(null);
@@ -70,7 +71,8 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     try {
       await authApi.sendRegisterOtp(cleanEmail);
       setOtpSent(true);
-      setEmailVerified(false);
+      setEmailVerificationToken(null);
+      setFormData((current) => ({ ...current, otp: '' }));
       startCountdown();
     } catch (err: any) {
       setError(err?.message || 'Không thể gửi mã xác thực. Vui lòng kiểm tra lại');
@@ -94,8 +96,9 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     setError('');
     setVerifyingOtp(true);
     try {
-      await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
-      setEmailVerified(true);
+      const result = await authApi.verifyRegisterOtp(cleanEmail, cleanOtp);
+      setEmailVerificationToken(result.emailVerificationToken);
+      setFormData((current) => ({ ...current, otp: '' }));
       if (timerRef.current) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
@@ -116,16 +119,6 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
 
     if (!formData.email.trim() || !formData.email.includes('@')) {
       setError('Email không hợp lệ');
-      return false;
-    }
-
-    if (!emailVerified) {
-      setError('Vui lòng lấy mã OTP và nhấn "Xác nhận" để xác thực email trước khi đăng ký');
-      return false;
-    }
-
-    if (!formData.otp || formData.otp.trim().length < 6) {
-      setError('Vui lòng nhập mã OTP 6 số đã gửi về email của bạn');
       return false;
     }
 
@@ -154,20 +147,28 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
     if (!validateForm()) {
       return;
     }
+    if (!emailVerificationToken) {
+      setError('Vui lòng lấy mã OTP và nhấn "Xác nhận" để xác thực email trước khi đăng ký');
+      return;
+    }
 
     setLoading(true);
 
     try {
-      const response = await authApi.register({
+      await authApi.register({
         email: formData.email.trim(),
         password: formData.password,
         fullName: formData.fullName.trim(),
         username: formData.username?.trim() || undefined,
         dateOfBirth: formData.dateOfBirth || undefined,
-        otp: formData.otp?.trim(),
+        emailVerificationToken,
       });
       onSuccess();
     } catch (err: any) {
+      if (err?.errorCode === 'REGISTRATION_VERIFICATION_INVALID') {
+        setEmailVerificationToken(null);
+        setOtpSent(false);
+      }
       setError(err?.message || 'Đăng ký thất bại, vui lòng thử lại');
     } finally {
       setLoading(false);
@@ -245,12 +246,12 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                   id="reg-email"
                   type="email"
                   value={formData.email}
-                  disabled={emailVerified}
+                  disabled={emailVerified || sendingOtp || verifyingOtp}
                   onChange={(e) => {
                     setFormData({ ...formData, email: e.target.value, otp: '' });
                     if (otpSent || emailVerified) {
                       setOtpSent(false);
-                      setEmailVerified(false);
+                      setEmailVerificationToken(null);
                       setCountdown(0);
                     }
                   }}
@@ -299,7 +300,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
               <button
                 type="button"
                 onClick={() => {
-                  setEmailVerified(false);
+                  setEmailVerificationToken(null);
                   setOtpSent(false);
                   setFormData((prev) => ({ ...prev, otp: '' }));
                 }}
@@ -326,7 +327,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                 <button
                   type="button"
                   onClick={handleSendOtp}
-                  disabled={sendingOtp || countdown > 0}
+                  disabled={sendingOtp || verifyingOtp || countdown > 0}
                   className="btn-submit-emerald whitespace-nowrap"
                   style={{
                     width: 'auto',
@@ -350,7 +351,7 @@ export function RegisterModal({ onClose, onSuccess, onSwitchToLogin }: RegisterM
                   <button
                     type="button"
                     onClick={handleVerifyOtp}
-                    disabled={verifyingOtp || (formData.otp || '').trim().length < 6}
+                    disabled={sendingOtp || verifyingOtp || (formData.otp || '').trim().length < 6}
                     className="whitespace-nowrap rounded-[11px] border border-[#007F53] bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-bold text-[#007F53] transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {verifyingOtp ? 'Đang kiểm tra...' : 'Xác nhận'}

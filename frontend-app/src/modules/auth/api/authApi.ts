@@ -35,7 +35,7 @@ export interface RegisterRequest {
   fullName: string;
   username?: string;
   dateOfBirth?: string;
-  otp?: string;
+  emailVerificationToken: string;
 }
 
 export interface LoginRequest {
@@ -486,7 +486,7 @@ export const authApi = {
   /**
    * Xác nhận mã OTP đăng ký trước khi hoàn tất (/api/v1/auth/verify-register-otp)
    */
-  async verifyRegisterOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+  async verifyRegisterOtp(email: string, otp: string): Promise<{ emailVerificationToken: string }> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
@@ -541,7 +541,9 @@ export const authApi = {
       const resData = await response.json();
 
       if (!response.ok) {
-        throw new Error(resData.message || 'Đăng ký tài khoản thất bại');
+        throw Object.assign(new Error(resData.message || 'Đăng ký tài khoản thất bại'), {
+          errorCode: resData.errorCode,
+        });
       }
 
       if (resData.data?.user && resData.data?.tokens) {

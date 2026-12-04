@@ -57,11 +57,10 @@ export const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  /* Ảnh banner tỷ lệ 3:2 chuẩn (1024x682) - Phóng to nhẹ 1.08 để căng tràn và tăng chiều cao chuẩn */
+  /* Ảnh banner phủ kín khung hero */
   loginHeroImage: {
     width: '100%',
     height: '100%',
-    transform: [{ scale: 1.08 }],
   },
 
   /* Form trắng bo góc chiếm 65% phía dưới */

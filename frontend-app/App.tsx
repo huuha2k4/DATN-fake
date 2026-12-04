@@ -198,7 +198,7 @@ function AppContent() {
   if (showLogin) {
     return (
       <View style={{ flex: 1, backgroundColor: isDark ? themeColors.background : '#ffffff' }}>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <StatusBar style="light" />
         <LoginScreen
           onBack={() => setShowLogin(false)}
           onSuccess={(authResult?: any) => {

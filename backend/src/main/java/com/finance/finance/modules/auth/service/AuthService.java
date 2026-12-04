@@ -35,6 +35,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -135,6 +136,7 @@ public class AuthService {
 
     private static final int MAX_OTP_ATTEMPTS = 5;
     private static final int OTP_RESEND_SECONDS = 60;
+    private static final String REGISTRATION_VERIFICATION_PREFIX = "registration:";
     private final SecureRandom otpRandom = new SecureRandom();
 
     /**
@@ -143,7 +145,7 @@ public class AuthService {
     @Transactional
     public MessageResponse sendRegistrationOtp(String email) {
         systemConfigService.requireRegistrationAllowed();
-        String cleanEmail = email.trim().toLowerCase();
+        String cleanEmail = email.trim().toLowerCase(Locale.ROOT);
         log.info("Sending registration OTP to email: {}", cleanEmail);
 
         if (userRepository.existsByEmailAndDeletedAtIsNull(cleanEmail)) {
@@ -173,16 +175,16 @@ public class AuthService {
         return new MessageResponse("Mã xác thực OTP đã được gửi đến email " + cleanEmail);
     }
 
-    /**
-     * Verify email OTP before completing registration (does not consume token yet)
-     */
-    @Transactional(readOnly = true)
-    public MessageResponse verifyRegistrationOtp(String email, String otp) {
-        String cleanEmail = email.trim().toLowerCase();
+    @Transactional
+    public String verifyRegistrationOtp(String email, String otp) {
+        systemConfigService.requireRegistrationAllowed();
+        String cleanEmail = email.trim().toLowerCase(Locale.ROOT);
         String cleanOtp = otp.trim();
-
-        AuthToken authToken = authTokenRepository.findByEmailAndTokenAndTokenType(
-                cleanEmail, cleanOtp, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
+        if (!cleanOtp.matches("[0-9]{6}")) {
+            throw new BusinessException("Vui lòng nhập mã OTP gồm 6 chữ số");
+        }
+        AuthToken authToken = authTokenRepository.lockByEmailAndTokenAndTokenType(
+                cleanEmail, cleanOtp, TokenType.EMAIL_VERIFICATION
         ).orElseThrow(() -> new BusinessException("Mã OTP xác thực email không đúng hoặc đã hết hạn"));
 
         if (authToken.getExpiresAt().isBefore(Instant.now())) {
@@ -192,7 +194,11 @@ public class AuthService {
             throw new BusinessException("Mã OTP này đã được sử dụng.");
         }
 
-        return new MessageResponse("Email đã được xác nhận thành công!");
+        // Exchange the OTP for a one-time confirmation tied to the same email.
+        String verificationToken = tokenService.generateSecureToken();
+        authToken.setToken(REGISTRATION_VERIFICATION_PREFIX + tokenService.hashToken(verificationToken));
+        authToken.setExpiresAt(Instant.now().plus(10, ChronoUnit.MINUTES));
+        return verificationToken;
     }
 
     /**
@@ -203,7 +209,7 @@ public class AuthService {
         // Kiểm tra cấu hình hệ thống: Cho phép đăng ký mới
         systemConfigService.requireRegistrationAllowed();
 
-        String cleanEmail = request.getEmail().trim().toLowerCase();
+        String cleanEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
         log.info("Registering new user: {}", cleanEmail);
 
         // Check if email already exists
@@ -211,27 +217,6 @@ public class AuthService {
             throw new EmailAlreadyExistsException("Email đã được sử dụng");
         }
 
-        // Validate OTP if provided or required
-        if (request.getOtp() != null && !request.getOtp().isBlank()) {
-            String otp = request.getOtp().trim();
-            AuthToken authToken = authTokenRepository.findByEmailAndTokenAndTokenType(
-                    cleanEmail, otp, com.finance.finance.common.enums.TokenType.EMAIL_VERIFICATION
-            ).orElseThrow(() -> new BusinessException("Mã OTP xác thực email không đúng hoặc đã hết hạn"));
-
-            if (authToken.getExpiresAt().isBefore(Instant.now())) {
-                throw new BusinessException("Mã OTP đã hết hạn. Vui lòng nhấn gửi lại mã.");
-            }
-            if (authToken.isUsed()) {
-                throw new BusinessException("Mã OTP này đã được sử dụng.");
-            }
-
-            authToken.setUsed(true);
-            authToken.setUsedAt(Instant.now());
-            authTokenRepository.save(authToken);
-        } else {
-            throw new BusinessException("Vui lòng nhấn 'Gửi mã' và nhập mã OTP 6 số để xác thực email");
-        }
-        
         // Check if username already exists (if provided)
         if (request.getUsername() != null && !request.getUsername().isEmpty()) {
             if (userRepository.existsByUsernameAndDeletedAtIsNull(request.getUsername())) {
@@ -241,6 +226,19 @@ public class AuthService {
 
         // Validate password
         PasswordPolicy.validate(request.getPassword());
+
+        String verificationToken = request.getEmailVerificationToken();
+        if (verificationToken == null || verificationToken.isBlank()) {
+            throw new BusinessException("Vui lòng xác nhận email trước khi đăng ký");
+        }
+        AuthToken emailVerification = authTokenRepository.lockByEmailAndTokenAndTokenType(
+                cleanEmail, REGISTRATION_VERIFICATION_PREFIX + tokenService.hashToken(verificationToken),
+                TokenType.EMAIL_VERIFICATION
+        ).filter(AuthToken::isValid)
+                .orElseThrow(() -> new BusinessException(
+                        "Xác nhận email đã hết hạn hoặc không hợp lệ. Vui lòng lấy mã mới.",
+                        "REGISTRATION_VERIFICATION_INVALID", HttpStatus.BAD_REQUEST));
+        emailVerification.markAsUsed();
 
         // Create new user (Đã xác thực email thành công ngay khi đăng ký)
         User user = new User();

@@ -11,7 +11,7 @@ export interface RegisterRequest {
   fullName: string;
   username?: string;
   dateOfBirth?: string;
-  otp?: string;
+  emailVerificationToken: string;
 }
 
 export interface LoginRequest {
@@ -77,7 +77,7 @@ export const authApi = {
     return response.json();
   },
 
-  async verifyRegisterOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+  async verifyRegisterOtp(email: string, otp: string): Promise<{ emailVerificationToken: string }> {
     const response = await fetch(`${API_BASE_URL}/auth/verify-register-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -219,7 +219,7 @@ async function openWebSession(path: string, payload: unknown, errorMessage: stri
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || errorMessage);
+      throw Object.assign(new Error(error.message || errorMessage), { errorCode: error.errorCode });
     }
     const result: AuthResponse = await response.json();
     if (result.data.requires2fa) return result;

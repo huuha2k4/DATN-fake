@@ -46,5 +46,6 @@ public class RegisterRequest {
 
     private java.time.LocalDate dateOfBirth;
 
-    private String otp; // Mã OTP xác thực email trước khi đăng ký
+    @Size(max = 43, message = "Xác nhận email không hợp lệ")
+    private String emailVerificationToken;
 }

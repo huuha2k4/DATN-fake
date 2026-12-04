@@ -66,8 +66,8 @@ export function LoginScreen({
   // Tỷ lệ chuẩn: Banner chiếm 35% màn hình, Form trắng chiếm 65%
   const isSmallScreen = width <= 375;
   const isShortScreen = height < 750;
-  // Chiều cao banner chiếm đúng 35% chiều cao màn hình của từng thiết bị
-  const heroHeight = Math.round(height * 0.35);
+  // Chiều cao banner chiếm 38% chiều cao màn hình của từng thiết bị để không bị hụt trên màn hình dài
+  const heroHeight = Math.round(height * 0.38);
   const inputHeight = isShortScreen ? 44 : 48;
   const cardPadding = isSmallScreen ? 16 : 20;
 
@@ -135,7 +135,7 @@ export function LoginScreen({
               <Image
                 source={heroImage}
                 style={styles.loginHeroImage}
-                resizeMode="contain"
+                resizeMode="cover"
                 accessibilityLabel="Finora AI Quản lý tài chính thông minh"
               />
             </View>

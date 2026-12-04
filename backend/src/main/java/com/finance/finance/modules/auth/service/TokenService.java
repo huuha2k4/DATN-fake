@@ -160,13 +160,13 @@ public class TokenService {
     /**
      * Generate a cryptographically secure random token
      */
-    private String generateSecureToken() {
+    String generateSecureToken() {
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
     }
 
-    private String hashToken(String value) {
+    String hashToken(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
