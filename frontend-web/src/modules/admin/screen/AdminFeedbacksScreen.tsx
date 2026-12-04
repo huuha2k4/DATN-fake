@@ -282,7 +282,6 @@ export const AdminFeedbacksScreen: React.FC = () => {
           label="Chi tiết phản hồi"
           onClose={() => setReplyingFeedback(null)}
           pending={isSubmitting}
-          drawer
         >
           <div className="admin-dialog-body space-y-5">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--admin-border)]">

@@ -431,7 +431,6 @@ function UserDirectory({ active }: { active: boolean }) {
           label="Chi tiết tài khoản"
           onClose={() => setEditingUser(null)}
           pending={isSubmitting}
-          drawer
         >
           <div className="admin-dialog-body space-y-5">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--admin-border)]">

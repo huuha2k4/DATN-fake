@@ -697,6 +697,7 @@ html.dark .admin-signout:hover {
 .admin-dialog {
   margin: auto;
   width: min(calc(100vw - 2rem), 38rem);
+  height: fit-content;
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -710,7 +711,7 @@ html.dark .admin-signout:hover {
 .admin-dialog.admin-drawer {
   margin: auto;
   width: min(calc(100vw - 2rem), 42rem);
-  height: auto;
+  height: fit-content;
   max-height: calc(100dvh - 3rem);
   border-radius: 1rem;
 }

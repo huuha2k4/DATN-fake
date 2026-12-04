@@ -230,6 +230,7 @@ export const authStorage = {
   },
 
   triggerSessionExpired() {
+    console.warn('[Auth] triggerSessionExpired called');
     this.clear();
     if (onSessionExpiredCallback) {
       onSessionExpiredCallback();
@@ -339,18 +340,31 @@ export const authStorage = {
     const epoch = sessionEpoch;
     try {
       const dir = FileSystem.documentDirectory;
-      if (!dir) return null;
+      if (!dir) {
+        console.warn('[Auth] loadPersistedSession: documentDirectory is null');
+        return null;
+      }
       const path = `${dir}${AUTH_FILE_NAME}`;
       await persistedSessionWork;
       const info = await FileSystem.getInfoAsync(path);
-      if (!info.exists) return null;
+      if (!info.exists) {
+        console.warn('[Auth] loadPersistedSession: session file does not exist:', path);
+        return null;
+      }
 
       const content = await FileSystem.readAsStringAsync(path);
-      if (!content) return null;
+      if (!content) {
+        console.warn('[Auth] loadPersistedSession: session file is empty');
+        return null;
+      }
 
       const session: StoredSession = JSON.parse(content);
-      if (epoch !== sessionEpoch) return null;
+      if (epoch !== sessionEpoch) {
+        console.warn('[Auth] loadPersistedSession: epoch mismatch', epoch, sessionEpoch);
+        return null;
+      }
       if (!session.user?.id || Date.now() - (session.lastActiveTime || 0) > INACTIVITY_LIMIT_MS) {
+        console.warn('[Auth] loadPersistedSession: missing user or inactivity expired');
         await writeSession(deletePersistedSession);
         return null;
       }

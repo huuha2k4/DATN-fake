@@ -655,7 +655,7 @@ public class ScheduleService {
         if (!occurrence.isPending() || occurrence.getNotificationSentAt() != null) return;
         String body = schedule.isReminder() && schedule.getReminderMessage() != null
                 ? schedule.getReminderMessage()
-                : "Lịch tài chính sẽ đến hạn vào " + date + ".";
+                : "Lịch tài chính sẽ đến hạn vào " + date.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) + ".";
         notificationInbox.write(new com.finance.finance.modules.notification.engine.NotificationInbox.Draft(
                 schedule.getUser().getId(),com.finance.finance.common.enums.NotificationType.RECURRING_DUE,
                 com.finance.finance.common.enums.NotificationPriority.NORMAL,"Sắp đến hạn: " + schedule.getName(),
