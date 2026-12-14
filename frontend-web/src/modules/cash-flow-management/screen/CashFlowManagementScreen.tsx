@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FinanceIcon, resolveCategoryIconName, getCategoryCanonicalKey } from '../../core/components/FinanceIcon';
 import { DatePicker } from '../../core/components/DatePicker';
-import { LazyMediaImage } from '../../core/components/LazyMediaImage';
 import { subscribeFinAiActionCompleted } from '../../core/utils/finaiSyncEvents';
 import { subscribeQueryRevalidated } from '../../core/utils/queryCache';
 import {
@@ -1366,10 +1365,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                               </p>
                               {tx.receiptUrl && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100/80 dark:bg-emerald-950 text-[10px] font-bold text-[#007F53] dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60 shrink-0" title="Có hóa đơn đính kèm">
-                                  {tx.receiptThumbnailUrl ? (
-                                    <LazyMediaImage src={tx.receiptThumbnailUrl} alt=""
-                                      className="size-6 rounded object-cover" />
-                                  ) : <FinanceIcon name="receipt" size={10} />}
+                                  <FinanceIcon name="receipt" size={10} />
                                   <span>Hóa đơn</span>
                                 </span>
                               )}

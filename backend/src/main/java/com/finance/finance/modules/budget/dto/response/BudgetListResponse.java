@@ -47,6 +47,7 @@ public class BudgetListResponse {
         private Integer daysRemaining;
         private Integer itemsCount;
         private Integer categoriesExceeded;
+        private List<String> exceededCategories;
     }
     
     @Data

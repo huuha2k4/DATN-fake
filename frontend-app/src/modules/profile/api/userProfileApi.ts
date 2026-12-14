@@ -41,39 +41,24 @@ export const userProfileApi = {
    * Lấy thông tin tài khoản người dùng hiện tại từ Backend (/api/v1/users/me)
    */
   async getProfile(): Promise<UserProfileResponse | null> {
-    const token = authStorage.getToken();
-    if (!token) return null;
+    if (!authStorage.getToken()) return null;
+    const epoch = authStorage.sessionEpoch();
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const response = await authFetch(`${API_BASE_URL}/users/me`);
 
       if (!response.ok) return null;
       const data: UserProfileResponse = await response.json();
+      if (epoch !== authStorage.sessionEpoch()) return null;
 
-      // Cập nhật lại thông tin user vào authStorage
       const currentUser = authStorage.getUser();
       if (currentUser) {
-        authStorage.setAuth(
-          {
-            ...currentUser,
-            fullName: data.fullName || currentUser.fullName,
-            avatarUrl: data.avatarUrl || currentUser.avatarUrl,
-            phone: data.phone || currentUser.phone,
-            subscriptionTier: data.subscriptionTier || currentUser.subscriptionTier,
-          },
-          {
-            access_token: token,
-            refresh_token: '',
-            token_type: 'Bearer',
-            expires_in: 3600,
-          }
-        );
+        authStorage.updateUser({
+          fullName: data.fullName || currentUser.fullName,
+          avatarUrl: data.avatarUrl || currentUser.avatarUrl,
+          phone: data.phone || currentUser.phone,
+          subscriptionTier: data.subscriptionTier || currentUser.subscriptionTier,
+        });
       }
 
       return data;
@@ -96,19 +81,16 @@ export const userProfileApi = {
     language?: string;
     avatarUrl?: string | null;
   }): Promise<UserProfileResponse> {
-    const token = authStorage.getToken();
-    if (!token) throw new Error('Chưa đăng nhập');
+    if (!authStorage.getToken()) throw new Error('Chưa đăng nhập');
+    const epoch = authStorage.sessionEpoch();
 
-    const response = await fetch(`${API_BASE_URL}/users/me`, {
+    const response = await authFetch(`${API_BASE_URL}/users/me`, {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
       body: JSON.stringify(req),
     });
 
     const resJson = await response.json();
+    if (epoch !== authStorage.sessionEpoch()) throw new Error('Phiên đăng nhập đã thay đổi.');
     if (!response.ok) {
       throw new Error(resJson?.message || 'Không thể cập nhật hồ sơ');
     }
@@ -118,22 +100,13 @@ export const userProfileApi = {
     // Cập nhật local authStorage
     const currentUser = authStorage.getUser();
     if (currentUser) {
-      authStorage.setAuth(
-        {
-          ...currentUser,
-          fullName: updated.fullName || currentUser.fullName,
-          username: updated.username || currentUser.username,
-          dateOfBirth: updated.dateOfBirth !== undefined ? updated.dateOfBirth : currentUser.dateOfBirth,
-          avatarUrl: updated.avatarUrl !== undefined ? updated.avatarUrl : currentUser.avatarUrl,
-          phone: updated.phone || currentUser.phone,
-        },
-        {
-          access_token: token,
-          refresh_token: authStorage.getRefreshToken() || '',
-          token_type: 'Bearer',
-          expires_in: 3600,
-        }
-      );
+      authStorage.updateUser({
+        fullName: updated.fullName || currentUser.fullName,
+        username: updated.username || currentUser.username,
+        dateOfBirth: updated.dateOfBirth !== undefined ? updated.dateOfBirth : currentUser.dateOfBirth,
+        avatarUrl: updated.avatarUrl !== undefined ? updated.avatarUrl : currentUser.avatarUrl,
+        phone: updated.phone || currentUser.phone,
+      });
     }
 
     return updated;
@@ -143,34 +116,19 @@ export const userProfileApi = {
    * Xóa avatar người dùng trên hệ thống (/api/v1/users/me/avatar)
    */
   async deleteAvatar(): Promise<void> {
-    const token = authStorage.getToken();
-    if (!token) throw new Error('Chưa đăng nhập');
+    if (!authStorage.getToken()) throw new Error('Chưa đăng nhập');
+    const epoch = authStorage.sessionEpoch();
 
-    const response = await fetch(`${API_BASE_URL}/users/me/avatar`, {
+    const response = await authFetch(`${API_BASE_URL}/users/me/avatar`, {
       method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok && response.status !== 204) {
       throw new Error('Không thể xóa ảnh đại diện');
     }
 
-    const currentUser = authStorage.getUser();
-    if (currentUser) {
-      authStorage.setAuth(
-        {
-          ...currentUser,
-          avatarUrl: null,
-        },
-        {
-          access_token: token,
-          refresh_token: authStorage.getRefreshToken() || '',
-          token_type: 'Bearer',
-          expires_in: 3600,
-        }
-      );
+    if (epoch === authStorage.sessionEpoch()) {
+      authStorage.updateUser({ avatarUrl: null });
     }
   },
 

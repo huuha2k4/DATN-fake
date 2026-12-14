@@ -8,13 +8,13 @@ import {
 
 export type ImageUploadFile = { uri: string; name: string; type: string; width?: number; height?: number };
 
-export async function imageUploadForm(file: ImageUploadFile): Promise<FormData> {
+export async function imageUploadForm(file: ImageUploadFile, fieldName = 'file'): Promise<FormData> {
   const body = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(file.uri)).blob();
-    body.append('file', blob, file.name);
+    body.append(fieldName, blob, file.name);
   } else {
-    body.append('file', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    body.append(fieldName, { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
   }
   return body;
 }

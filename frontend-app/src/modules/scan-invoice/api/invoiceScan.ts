@@ -1,4 +1,5 @@
 import { API_BASE_URL, authFetch, authStorage } from '../../auth/api/authApi';
+import { imageUploadForm, withPreparedImageUpload, type ImageUploadFile } from '../../core/utils/imageUpload';
 
 export type ScannedInvoice = {
   merchant: string;
@@ -43,6 +44,48 @@ export interface CreateTransactionFromOcrPayload {
   overrideAmount?: number;
 }
 
+async function uploadReceipt(file: ImageUploadFile): Promise<OcrReceiptResult> {
+  let token = authStorage.getToken();
+  if (!token) {
+    token = await authStorage.refreshAccessToken();
+  }
+  if (!token) {
+    throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  }
+
+  const formData = await imageUploadForm(file, 'image');
+
+  return new Promise<OcrReceiptResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}/ocr/receipts`);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve((parsed?.data || parsed) as OcrReceiptResult);
+        } else {
+          reject(new Error(parsed?.message || `Không thể nhận diện hóa đơn (HTTP ${xhr.status})`));
+        }
+      } catch {
+        reject(new Error(`Lỗi phản hồi từ máy chủ OCR (${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Lỗi kết nối mạng khi tải ảnh hóa đơn lên máy chủ.'));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error('Quá thời gian xử lý OCR. Vui lòng thử lại với ảnh rõ nét hơn.'));
+    };
+
+    xhr.timeout = 120000;
+    xhr.send(formData);
+  });
+}
+
 export const ocrApi = {
   /**
    * Định dạng URL ảnh hóa đơn trả về từ Backend
@@ -66,61 +109,19 @@ export const ocrApi = {
   /**
    * Tải ảnh hóa đơn lên Backend để nhận diện OCR (/api/v1/ocr/receipts)
    */
-  async scanReceipt(uri: string, mimeType?: string, fileName?: string): Promise<OcrReceiptResult> {
-    let token = authStorage.getToken();
-    if (!token) {
-      token = await authStorage.refreshAccessToken();
-    }
-    if (!token) {
-      throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-    }
-
-    const name = fileName || `receipt_${Date.now()}.jpg`;
-    const type = mimeType || 'image/jpeg';
-    const formData = new FormData();
-
-    if (typeof window !== 'undefined' && (uri.startsWith('blob:') || uri.startsWith('data:'))) {
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      formData.append('image', blob, name);
-    } else {
-      // @ts-ignore React Native FormData file convention
-      formData.append('image', {
-        uri,
-        name,
-        type,
+  async scanReceipt(file: ImageUploadFile): Promise<OcrReceiptResult> {
+    const isHeif = /^image\/hei[cf](?:-sequence)?$/i.test(file.type)
+      || /\.hei[cf]$/i.test(file.name)
+      || /\.hei[cf](?:[?#]|$)/i.test(file.uri);
+    if (isHeif) {
+      return withPreparedImageUpload({ ...file, type: 'image/heic' }, 'attachment', (prepared) => {
+        if (prepared.type !== 'image/jpeg') {
+          throw new Error('Không thể chuyển ảnh HEIC sang JPEG. Vui lòng chọn ảnh JPG hoặc PNG.');
+        }
+        return uploadReceipt(prepared);
       });
     }
-
-    return new Promise<OcrReceiptResult>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/ocr/receipts`);
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-
-      xhr.onload = () => {
-        try {
-          const parsed = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve((parsed?.data || parsed) as OcrReceiptResult);
-          } else {
-            reject(new Error(parsed?.message || `Không thể nhận diện hóa đơn (HTTP ${xhr.status})`));
-          }
-        } catch {
-          reject(new Error(`Lỗi phản hồi từ máy chủ OCR (${xhr.status})`));
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('Lỗi kết nối mạng khi tải ảnh hóa đơn lên máy chủ.'));
-      };
-
-      xhr.ontimeout = () => {
-        reject(new Error('Quá thời gian xử lý OCR. Vui lòng thử lại với ảnh rõ nét hơn.'));
-      };
-
-      xhr.timeout = 120000;
-      xhr.send(formData);
-    });
+    return uploadReceipt(file);
   },
 
   /**

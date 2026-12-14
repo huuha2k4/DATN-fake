@@ -264,15 +264,16 @@ public class BudgetService {
         if (year != null) {
             budgets = budgetRepository.findByPeriod(userId, periodType, year, month);
         } else {
-            budgets = budgetRepository.findByUserIdWithFilters(userId, status, periodType);
+            budgets = budgetRepository.findByUserIdWithFilters(userId, null, periodType);
         }
 
         List<BudgetListResponse.BudgetSummaryItem> summaryItems = budgets.stream()
                 .map(this::mapToSummaryItem)
+                .filter(item -> year != null || status == null || item.getStatus() == status)
                 .collect(Collectors.toList());
 
         // Calculate summary
-        BudgetListResponse.Summary summary = calculateListSummary(budgets);
+        BudgetListResponse.Summary summary = calculateListSummary(summaryItems);
 
         return BudgetListResponse.builder()
                 .budgets(summaryItems)
@@ -549,33 +550,36 @@ public class BudgetService {
                 .orElse(null);
 
         BudgetSummaryResponse.CurrentPeriod currentPeriod = null;
+        List<BudgetSummaryResponse.ByCategory> byCategory = List.of();
         if (currentBudget != null) {
             long daysRemaining = ChronoUnit.DAYS.between(LocalDate.now(), currentBudget.getEndDate());
+            Map<UUID, BigDecimal> spending = actualSpendingByCategory(currentBudget);
+            BigDecimal spent = totalBudgetSpending(currentBudget, spending);
+            double percentage = budgetPercentage(spent, currentBudget.getTotalAmount());
             
             currentPeriod = BudgetSummaryResponse.CurrentPeriod.builder()
                     .name(currentBudget.getName())
                     .startDate(currentBudget.getStartDate())
                     .endDate(currentBudget.getEndDate())
                     .totalBudgeted(currentBudget.getTotalAmount())
-                    .totalSpent(currentBudget.getSpentAmount())
-                    .totalRemaining(currentBudget.getRemainingAmount())
-                    .percentageUsed(currentBudget.getPercentageUsed())
-                    .status(currentBudget.getStatus())
+                    .totalSpent(spent)
+                    .totalRemaining(currentBudget.getTotalAmount().subtract(spent))
+                    .percentageUsed(percentage)
+                    .status(budgetStatus(currentBudget, calculateAlertLevel(currentBudget, percentage)))
                     .daysRemaining((int) daysRemaining)
                     .build();
-        }
-
-        // Get by category (from current budget)
-        List<BudgetSummaryResponse.ByCategory> byCategory = new ArrayList<>();
-        if (currentBudget != null) {
             byCategory = currentBudget.getItems().stream()
-                    .map(item -> BudgetSummaryResponse.ByCategory.builder()
-                            .category(getCategoryName(item.getCategoryId()))
-                            .budgeted(item.getAmount())
-                            .spent(item.getSpentAmount())
-                            .percentage(item.getPercentageUsed())
-                            .status(item.getPercentageUsed() > 100 ? BudgetStatus.EXCEEDED : BudgetStatus.ON_TRACK)
-                            .build())
+                    .map(item -> {
+                        BigDecimal itemSpent = spending.getOrDefault(item.getCategoryId(), BigDecimal.ZERO);
+                        return BudgetSummaryResponse.ByCategory.builder()
+                                .category(getCategoryName(item.getCategoryId()))
+                                .budgeted(item.getAmount())
+                                .spent(itemSpent)
+                                .percentage(budgetPercentage(itemSpent, item.getAmount()))
+                                .status(itemSpent.compareTo(item.getAmount()) > 0
+                                        ? BudgetStatus.EXCEEDED : BudgetStatus.ON_TRACK)
+                                .build();
+                    })
                     .collect(Collectors.toList());
         }
 
@@ -728,9 +732,41 @@ public class BudgetService {
 
     private AlertLevel calculateAlertLevel(Budget budget) {
         if (budget.getPercentageUsed() == null) return AlertLevel.OK;
-        if (budget.getPercentageUsed() > 100) return AlertLevel.CRITICAL;
-        if (budget.getPercentageUsed() >= budget.getAlertThresholdPercentage()) return AlertLevel.WARNING;
+        return calculateAlertLevel(budget, budget.getPercentageUsed());
+    }
+
+    private AlertLevel calculateAlertLevel(Budget budget, double percentage) {
+        if (percentage > 100) return AlertLevel.CRITICAL;
+        if (percentage >= budget.getAlertThresholdPercentage()) return AlertLevel.WARNING;
         return AlertLevel.OK;
+    }
+
+    private BudgetStatus budgetStatus(Budget budget, AlertLevel alert) {
+        if (budget.isPast()) return BudgetStatus.COMPLETED;
+        return switch (alert) {
+            case CRITICAL -> BudgetStatus.EXCEEDED;
+            case WARNING -> BudgetStatus.WARNING;
+            default -> BudgetStatus.ON_TRACK;
+        };
+    }
+
+    private double budgetPercentage(BigDecimal spent, BigDecimal limit) {
+        return limit.signum() > 0
+                ? spent.divide(limit, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
+                : 0.0;
+    }
+
+    private Map<UUID, BigDecimal> actualSpendingByCategory(Budget budget) {
+        if (budget.getItems().isEmpty()) return Map.of();
+        return transactionRepository.getRecognizedCategories(
+                        budget.getUserId(), budget.getStartDate(), budget.getEndDate(), null).stream()
+                .collect(Collectors.toMap(row -> (UUID) row[0], row -> (BigDecimal) row[1]));
+    }
+
+    private BigDecimal totalBudgetSpending(Budget budget, Map<UUID, BigDecimal> spending) {
+        return budget.getItems().stream()
+                .map(item -> spending.getOrDefault(item.getCategoryId(), BigDecimal.ZERO))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private List<String> generateRecommendations(Budget budget, BigDecimal dailyBudgetRemaining,
@@ -764,9 +800,11 @@ public class BudgetService {
                 .build();
     }
 
-    private BudgetListResponse.Summary calculateListSummary(List<Budget> budgets) {
+    private BudgetListResponse.Summary calculateListSummary(List<BudgetListResponse.BudgetSummaryItem> budgets) {
+        LocalDate today = LocalDate.now();
         int total = budgets.size();
-        int active = (int) budgets.stream().filter(Budget::isActive).count();
+        int active = (int) budgets.stream()
+                .filter(b -> !today.isBefore(b.getStartDate()) && !today.isAfter(b.getEndDate())).count();
         int onTrack = (int) budgets.stream().filter(b -> b.getStatus() == BudgetStatus.ON_TRACK).count();
         int warning = (int) budgets.stream().filter(b -> b.getStatus() == BudgetStatus.WARNING).count();
         int exceeded = (int) budgets.stream().filter(b -> b.getStatus() == BudgetStatus.EXCEEDED).count();
@@ -782,6 +820,15 @@ public class BudgetService {
 
     private BudgetListResponse.BudgetSummaryItem mapToSummaryItem(Budget budget) {
         long daysRemaining = ChronoUnit.DAYS.between(LocalDate.now(), budget.getEndDate());
+        Map<UUID, BigDecimal> spending = actualSpendingByCategory(budget);
+        BigDecimal spent = totalBudgetSpending(budget, spending);
+        double percentage = budgetPercentage(spent, budget.getTotalAmount());
+        AlertLevel alert = calculateAlertLevel(budget, percentage);
+        List<String> exceededCategories = budget.getItems().stream()
+                .filter(item -> spending.getOrDefault(item.getCategoryId(), BigDecimal.ZERO)
+                        .compareTo(item.getAmount()) > 0)
+                .map(item -> getCategoryName(item.getCategoryId()))
+                .toList();
 
         return BudgetListResponse.BudgetSummaryItem.builder()
                 .id(budget.getId())
@@ -790,14 +837,15 @@ public class BudgetService {
                 .startDate(budget.getStartDate())
                 .endDate(budget.getEndDate())
                 .totalAmount(budget.getTotalAmount())
-                .spentAmount(budget.getSpentAmount())
-                .remaining(budget.getRemainingAmount())
-                .percentageUsed(budget.getPercentageUsed())
-                .status(budget.getStatus())
-                .alertLevel(calculateAlertLevel(budget))
+                .spentAmount(spent)
+                .remaining(budget.getTotalAmount().subtract(spent))
+                .percentageUsed(percentage)
+                .status(budgetStatus(budget, alert))
+                .alertLevel(alert)
                 .daysRemaining((int) daysRemaining)
                 .itemsCount(budget.getItems().size())
-                .categoriesExceeded(budgetItemRepository.countCategoriesExceeded(budget.getId()).intValue())
+                .categoriesExceeded(exceededCategories.size())
+                .exceededCategories(exceededCategories)
                 .build();
     }
 
@@ -815,9 +863,8 @@ public class BudgetService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         BigDecimal remainingAmount = budget.getTotalAmount().subtract(calculatedSpent);
-        Double percentageUsed = (budget.getTotalAmount() != null && budget.getTotalAmount().compareTo(BigDecimal.ZERO) > 0)
-                ? calculatedSpent.divide(budget.getTotalAmount(), 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
-                : 0.0;
+        double percentageUsed = budgetPercentage(calculatedSpent, budget.getTotalAmount());
+        AlertLevel alert = calculateAlertLevel(budget, percentageUsed);
 
         BudgetStatus currentStatus = BudgetStatus.ON_TRACK;
         if (percentageUsed > 100) {
@@ -847,7 +894,7 @@ public class BudgetService {
                 .percentageUsed(percentageUsed)
                 .currencyCode(budget.getCurrencyCode())
                 .status(currentStatus)
-                .alertLevel(calculateAlertLevel(budget))
+                .alertLevel(alert)
                 .rolloverEnabled(budget.getRolloverEnabled())
                 .alertThresholdPercentage(budget.getAlertThresholdPercentage())
                 .daysTotal((int) totalDays)
@@ -857,7 +904,7 @@ public class BudgetService {
                 .projectedSpending(projectedSpending)
                 .items(items)
                 .itemsCount(items.size())
-                .categoriesExceeded(budgetItemRepository.countCategoriesExceeded(budget.getId()).intValue())
+                .categoriesExceeded((int) items.stream().filter(item -> item.getRemaining().signum() < 0).count())
                 .createdAt(budget.getCreatedAt())
                 .updatedAt(budget.getUpdatedAt())
                 .version(budget.getVersion())

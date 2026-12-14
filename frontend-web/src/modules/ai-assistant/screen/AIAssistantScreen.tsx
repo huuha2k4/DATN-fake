@@ -3,7 +3,7 @@ import {
   Zap,
   ShieldCheck,
   BarChart3,
-  TrendingUp,
+  PieChart,
   Search,
   ChevronDown,
   ChevronRight,
@@ -59,10 +59,10 @@ const ADULT_QUICK_QUESTIONS = [
     prompt: 'Tháng này tôi đã chi tiêu hết bao nhiêu tiền? Danh mục nào chiếm nhiều nhất?',
   },
   {
-    icon: TrendingUp,
-    title: 'Dự báo số dư tài khoản',
-    subtitle: 'Dự đoán số dư cuối tháng bằng mô hình AI',
-    prompt: 'Dự báo số dư tài khoản của tôi đến cuối tháng còn lại bao nhiêu?',
+    icon: PieChart,
+    title: 'Ngân sách tháng này',
+    subtitle: 'Còn bao nhiêu và mục nào đã vượt ngân sách?',
+    prompt: 'Ngân sách tháng này của tôi còn bao nhiêu và danh mục nào đã vượt ngân sách?',
   },
 ]
 
@@ -610,7 +610,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
                   </>
                 ) : (
                   <>
-                    FinAI có thể tra cứu chi tiêu, dự báo số dư và{' '}
+                    FinAI có thể tra cứu chi tiêu, kiểm tra ngân sách và{' '}
                     <strong>trực tiếp chuẩn bị giao dịch, ngân sách</strong> theo yêu cầu của bạn.
                   </>
                 )}

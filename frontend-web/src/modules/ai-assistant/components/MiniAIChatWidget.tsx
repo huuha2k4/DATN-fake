@@ -37,10 +37,10 @@ const QUICK_QUESTIONS: QuickQuestion[] = [
     icon: 'wallet',
   },
   {
-    title: 'Dự báo số dư tài khoản',
-    desc: 'Dự đoán số dư cuối tháng bằng mô hình AI',
-    prompt: 'Dự báo số dư tài khoản của tôi đến cuối tháng còn lại bao nhiêu?',
-    icon: 'trend',
+    title: 'Ngân sách tháng này',
+    desc: 'Còn bao nhiêu và mục nào đã vượt ngân sách?',
+    prompt: 'Ngân sách tháng này của tôi còn bao nhiêu và danh mục nào đã vượt ngân sách?',
+    icon: 'pie-chart',
   },
   {
     title: 'Ghi chi tiêu ăn uống 50k',

@@ -556,11 +556,13 @@ export function ScanInvoiceScreen({
     setPreviewUri(asset.uri);
     setScanning(true);
     try {
-      const result = await ocrApi.scanReceipt(
-        asset.uri,
-        asset.mimeType || 'image/jpeg',
-        asset.fileName || `invoice_${Date.now()}.jpg`
-      );
+      const result = await ocrApi.scanReceipt({
+        uri: asset.uri,
+        name: asset.fileName || `invoice_${Date.now()}.jpg`,
+        type: asset.mimeType || 'image/jpeg',
+        width: asset.width,
+        height: asset.height,
+      });
 
       // --- Xử lý các kind bị từ chối như trên bản Web ---
       const REJECTED_KINDS = ['not_receipt', 'low_quality', 'handwritten', 'draft'];

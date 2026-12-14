@@ -61,8 +61,8 @@ export const budgetApi = {
    * Lấy tổng quan ngân sách tháng hiện tại
    */
   async getMonthlyBudgetOverview(year: number, month: number): Promise<BudgetOverviewResponse | null> {
-    const token = await authStorage.getToken();
-    if (!token) return null;
+    if (!authStorage.getToken()) return null;
+    const epoch = authStorage.sessionEpoch();
 
     return fetchMobileWithCache(
       `budgets:monthly:${year}-${month}`,
@@ -75,6 +75,7 @@ export const budgetApi = {
         }
 
         const json = await res.json();
+        if (epoch !== authStorage.sessionEpoch()) return null;
         const budgets: any[] = json?.data?.budgets || [];
         if (!budgets || budgets.length === 0) {
           return null;
@@ -89,6 +90,7 @@ export const budgetApi = {
 
       if (detailRes.ok) {
         const detailJson = await detailRes.json();
+        if (epoch !== authStorage.sessionEpoch()) return null;
         const detailData = detailJson?.data;
         if (detailData?.items && Array.isArray(detailData.items)) {
           items = detailData.items.map((it: any) => {
@@ -146,7 +148,9 @@ export const budgetApi = {
       },
       { freshTimeMs: 15_000, staleTimeMs: 60_000 }
     ).catch((e) => {
-      console.warn('Lỗi gọi API /budgets:', e);
+      if (epoch === authStorage.sessionEpoch()) {
+        console.warn('Lỗi gọi API /budgets:', e);
+      }
       return null;
     });
   },

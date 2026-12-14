@@ -197,7 +197,6 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     if (attachmentPreviewUrl) return () => URL.revokeObjectURL(attachmentPreviewUrl);
   }, [attachmentPreviewUrl]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Lightbox Modal View Full Image State
@@ -669,20 +668,19 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
     }
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('Vui lòng chọn tệp hình ảnh.');
+      return;
+    }
     if (file.size > 100 * 1024 * 1024) {
       onNotify('File vượt quá kích thước cho phép (tối đa 100MB)');
       return;
     }
     setSelectedAttachment(file);
-    if (file.type.startsWith('image/')) {
-      const url = URL.createObjectURL(file);
-      setAttachmentPreviewUrl(url);
-    } else {
-      setAttachmentPreviewUrl(null);
-    }
+    setAttachmentPreviewUrl(URL.createObjectURL(file));
   };
 
   useEffect(() => {
@@ -699,7 +697,6 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
   const handleClearAttachment = () => {
     setSelectedAttachment(null);
     setAttachmentPreviewUrl(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
 
@@ -3681,19 +3678,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                           </div>
                         )}
 
-                        {/* Hidden File / Image inputs */}
                         <input
                           type="file"
                           ref={imageInputRef}
                           accept="image/*"
                           className="hidden"
-                          onChange={handleFileSelect}
-                        />
-                        <input
-                          type="file"
-                          ref={fileInputRef}
-                          className="hidden"
-                          onChange={handleFileSelect}
+                          onChange={handleImageSelect}
                         />
 
                         {/* Edit Message Banner */}
@@ -3742,7 +3732,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                 />
                               ) : (
                                 <div className="size-10 rounded-lg bg-emerald-100 text-[#007F53] grid place-items-center">
-                                  <FinanceIcon name="paperclip" size={18} />
+                                  <FinanceIcon name="image" size={18} />
                                 </div>
                               )}
                               <div className="min-w-0">
@@ -3758,7 +3748,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                               type="button"
                               onClick={handleClearAttachment}
                               className="size-7 rounded-lg hover:bg-emerald-200/60 text-emerald-800 dark:text-emerald-300 grid place-items-center transition"
-                              title="Xóa tệp đính kèm"
+                              title="Xóa ảnh đã chọn"
                             >
                               <FinanceIcon name="close" size={14} />
                             </button>
@@ -3799,19 +3789,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                               type="button"
                               onClick={() => imageInputRef.current?.click()}
                               title="Gửi hình ảnh"
+                              aria-label="Gửi hình ảnh"
                               className="size-8 sm:size-10 rounded-lg sm:rounded-xl border border-gray-200 dark:border-slate-700 hover:border-emerald-300 hover:bg-emerald-50 dark:hover:bg-slate-800 text-gray-500 hover:text-[#007F53] dark:text-slate-400 grid place-items-center transition shrink-0"
                             >
                               <FinanceIcon name="image" size={15} />
-                            </button>
-
-                            {/* Attach Document / File Button (Hidden on very small mobile to give space to input) */}
-                            <button
-                              type="button"
-                              onClick={() => fileInputRef.current?.click()}
-                              title="Đính kèm tệp"
-                              className="hidden sm:grid size-10 rounded-xl border border-gray-200 dark:border-slate-700 hover:border-emerald-300 hover:bg-emerald-50 dark:hover:bg-slate-800 text-gray-500 hover:text-[#007F53] dark:text-slate-400 place-items-center transition shrink-0"
-                            >
-                              <FinanceIcon name="paperclip" size={17} />
                             </button>
 
                             {/* Emoji Button */}
@@ -3819,12 +3800,14 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                               type="button"
                               onClick={() => setShowEmojiPicker((prev) => !prev)}
                               title="Chèn biểu tượng cảm xúc"
-                              className={`size-8 sm:size-10 rounded-lg sm:rounded-xl border transition grid place-items-center shrink-0 text-sm sm:text-base ${showEmojiPicker
+                              aria-label="Chèn biểu tượng cảm xúc"
+                              aria-expanded={showEmojiPicker}
+                              className={`size-8 sm:size-10 rounded-lg sm:rounded-xl border transition grid place-items-center shrink-0 ${showEmojiPicker
                                 ? 'border-emerald-500 bg-emerald-50 text-[#007F53]'
                                 : 'border-gray-200 dark:border-slate-700 hover:border-emerald-300 hover:bg-emerald-50 dark:hover:bg-slate-800 text-gray-500 hover:text-[#007F53]'
                                 }`}
                             >
-                              😊
+                              <FinanceIcon name="smile" size={15} />
                             </button>
                           </div>
 
