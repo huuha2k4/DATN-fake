@@ -6,6 +6,7 @@ import com.finance.finance.modules.account.service.AccountService;
 import com.finance.finance.modules.budget.repository.BudgetRepository;
 import com.finance.finance.modules.budget.service.BudgetService;
 import com.finance.finance.modules.category.repository.CategoryRepository;
+import com.finance.finance.modules.category.entity.Category;
 import com.finance.finance.modules.debt.service.DebtService;
 import com.finance.finance.modules.debt.dto.response.DebtListResponse;
 import com.finance.finance.common.enums.*;
@@ -23,11 +24,15 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -102,6 +107,41 @@ class FinAiToolExecutorTest {
         verify(transactions).getTransactionSummary(user,
                 java.time.LocalDate.parse("2026-10-01"), java.time.LocalDate.parse("2026-10-31"), "day", null);
         verifyNoInteractions(accounts, budgets, goals, debts);
+    }
+
+    @Test
+    void categoryExpenseUsesCanonicalCategoryAndOnlyTheRequestedAccountAndDates() {
+        UUID user = UUID.randomUUID();
+        UUID account = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        LocalDate from = LocalDate.parse("2026-12-01");
+        LocalDate to = LocalDate.parse("2026-12-11");
+        Category food = Category.builder().id(categoryId).name("Ăn uống").build();
+        when(categoryRepository.findByUserIdOrSystemAndKind(user, CategoryKind.EXPENSE)).thenReturn(List.of(food));
+        when(transactions.getCategoryExpense(user, from, to, account, categoryId)).thenReturn(BigDecimal.ZERO);
+
+        Map<?, ?> envelope = (Map<?, ?>) executor.executeRead(user, "get_financial_overview", Map.of(
+                "fromDate", from.toString(), "toDate", to.toString(), "accountId", account.toString(),
+                "categoryName", "an uong", "timezone", "Asia/Ho_Chi_Minh"));
+        Map<?, ?> result = (Map<?, ?>) envelope.get("data");
+
+        assertEquals(Map.of("status", "FOUND", "categoryId", categoryId, "categoryName", "Ăn uống",
+                "transactionType", TransactionType.EXPENSE, "amount", BigDecimal.ZERO), result.get("categoryExpense"));
+        assertFalse(result.containsKey("cashflow"));
+    }
+
+    @Test
+    void missingCategoryDoesNotFallBackToAllCategories() {
+        UUID user = UUID.randomUUID();
+        when(categoryRepository.findByUserIdOrSystemAndKind(user, CategoryKind.EXPENSE)).thenReturn(List.of());
+
+        Map<?, ?> envelope = (Map<?, ?>) executor.executeRead(user, "get_financial_overview",
+                Map.of("categoryName", "Unknown"));
+        Map<?, ?> result = (Map<?, ?>) envelope.get("data");
+
+        assertEquals(Map.of("status", "NOT_FOUND"), result.get("categoryExpense"));
+        assertFalse(result.containsKey("cashflow"));
+        verifyNoInteractions(transactions);
     }
 
     @Test

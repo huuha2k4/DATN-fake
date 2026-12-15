@@ -30,6 +30,12 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID> 
     Object[] getRecognizedSummary(@Param("userId") UUID userId, @Param("fromDate") LocalDate fromDate,
                                   @Param("toDate") LocalDate toDate, @Param("accountId") UUID accountId);
 
+    @Query(value = "select coalesce(sum(r.amount), 0) " + REPORT_FILTER +
+            "and r.type = 'EXPENSE' and r.category_id = :categoryId", nativeQuery = true)
+    BigDecimal getRecognizedCategoryExpense(@Param("userId") UUID userId, @Param("fromDate") LocalDate fromDate,
+                                            @Param("toDate") LocalDate toDate, @Param("accountId") UUID accountId,
+                                            @Param("categoryId") UUID categoryId);
+
     @Query(value = "select r.category_id, sum(r.amount), count(*), avg(r.amount) " + REPORT_FILTER +
             "and r.type='EXPENSE' and r.category_id is not null group by r.category_id order by sum(r.amount) desc", nativeQuery = true)
     List<Object[]> getRecognizedCategories(@Param("userId") UUID userId, @Param("fromDate") LocalDate fromDate,

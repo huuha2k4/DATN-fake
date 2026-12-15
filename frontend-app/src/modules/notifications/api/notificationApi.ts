@@ -85,12 +85,11 @@ export const notificationApi = {
    */
   async getUnreadCount(): Promise<number> {
     try {
-      const token = await authStorage.getToken();
+      const token = authStorage.getToken();
       if (!token) return 0;
 
-      const res = await fetch(`${API_BASE_URL}/notifications/unread-count`, {
+      const res = await authFetch(`${API_BASE_URL}/notifications/unread-count`, {
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json',
         },
       });
@@ -109,13 +108,12 @@ export const notificationApi = {
    */
   async markAsRead(id: string): Promise<boolean> {
     try {
-      const token = await authStorage.getToken();
-      if (!token) return true;
+      const token = authStorage.getToken();
+      if (!token) return false;
 
-      const res = await fetch(`${API_BASE_URL}/notifications/${id}/read`, {
+      const res = await authFetch(`${API_BASE_URL}/notifications/${id}/read`, {
         method: 'PUT',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json',
         },
       });
@@ -131,13 +129,12 @@ export const notificationApi = {
    */
   async markAllAsRead(): Promise<boolean> {
     try {
-      const token = await authStorage.getToken();
-      if (!token) return true;
+      const token = authStorage.getToken();
+      if (!token) return false;
 
-      const res = await fetch(`${API_BASE_URL}/notifications/read-all`, {
+      const res = await authFetch(`${API_BASE_URL}/notifications/read-all`, {
         method: 'PUT',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json',
         },
       });
@@ -153,13 +150,12 @@ export const notificationApi = {
    */
   async deleteNotification(id: string): Promise<boolean> {
     try {
-      const token = await authStorage.getToken();
-      if (!token) return true;
+      const token = authStorage.getToken();
+      if (!token) return false;
 
-      const res = await fetch(`${API_BASE_URL}/notifications/${id}`, {
+      const res = await authFetch(`${API_BASE_URL}/notifications/${id}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json',
         },
       });
@@ -175,13 +171,12 @@ export const notificationApi = {
    */
   async clearAllRead(): Promise<boolean> {
     try {
-      const token = await authStorage.getToken();
-      if (!token) return true;
+      const token = authStorage.getToken();
+      if (!token) return false;
 
-      const res = await fetch(`${API_BASE_URL}/notifications/clear-all`, {
+      const res = await authFetch(`${API_BASE_URL}/notifications/clear-all`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json',
         },
       });

@@ -698,13 +698,33 @@ class ActionAgentSchemaTests(unittest.TestCase):
                 ]},
             },
         }
-        answer = _simple_read_fast_path("Tháng này tui tiêu bao nhiêu?", "get_financial_overview", overview)
-        self.assertIn("1.500.000đ", answer)
+        question = "Tháng này tui tiêu cho ăn uống bao nhiêu?"
+        self.assertIsNone(_simple_read_fast_path(question, "get_financial_overview", overview))
+        overview["data"]["categoryExpense"] = {
+            "status": "FOUND", "categoryName": "Ăn uống", "amount": 1200000,
+        }
+        answer = _simple_read_fast_path(question, "get_financial_overview", overview)
+        self.assertIn("1.200.000đ", answer)
+        self.assertNotIn("1.500.000đ", answer)
+        overview["data"]["categoryExpense"] = {"status": "NOT_FOUND"}
+        self.assertIn("không tìm thấy", _simple_read_fast_path(question, "get_financial_overview", overview))
+        overview["data"].pop("categoryExpense")
         self.assertIsNone(_simple_read_fast_path("Cho tui tổng quan", "get_financial_overview", overview))
         self.assertIn("chưa có ngân sách", _simple_read_fast_path(
             "Ngân sách?", "get_budgets",
             {"status": "SUCCESS", "tool": "get_budgets", "data": {"budgets": []}},
         ))
+
+    def test_cost_wording_without_chi_routes_to_financial_overview(self):
+        route = _route_tools("Tháng này riêng tiền ăn uống của tôi hết bao nhiêu?")
+        self.assertIn("get_financial_overview", route.available_tools)
+
+    def test_explicit_report_period_is_not_replaced_by_current_month(self):
+        args = _apply_overview_authoritative_filters(
+            "Tổng chi tiêu từ 03/11/2026 đến 2026-11-08?",
+            {"fromDate": "2026-11-01", "toDate": "2026-11-19"}, self.temporal,
+        )
+        self.assertEqual(("2026-11-03", "2026-11-08"), (args["fromDate"], args["toDate"]))
 
     def test_category_enrichment_uses_unique_authorized_read_candidate_only(self):
         cached = [{"data": {"content": [

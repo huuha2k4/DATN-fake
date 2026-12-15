@@ -1,0 +1,71 @@
+# Local Phase 4 demo. Use with docker-compose.demo.yml, project finora-demo.
+services:
+  demo-seeder:
+    image: finora-demo-seeder:phase4
+  demo-redis:
+    volumes:
+      - demo-redis-data:/data
+  backend:
+    image: finance_app-backend:latest
+    entrypoint: ["java", "-Duser.timezone=Asia/Ho_Chi_Minh", "-jar", "/demo/finora.jar"]
+    command: []
+    working_dir: /demo
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://demo-db:5432/finora_demo
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${FINORA_DEMO_DB_PASSWORD:?Set FINORA_DEMO_DB_PASSWORD}
+      SPRING_DATA_REDIS_HOST: demo-redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      JWT_SECRET: ${FINORA_DEMO_JWT_SECRET:?Set FINORA_DEMO_JWT_SECRET}
+      FINAI_SERVICE_SECRET: ${FINORA_DEMO_AI_SERVICE_SECRET:?Set FINORA_DEMO_AI_SERVICE_SECRET}
+      FINAI_INTERNAL_SECRET: ${FINORA_DEMO_AI_INTERNAL_SECRET:?Set FINORA_DEMO_AI_INTERNAL_SECRET}
+      FINAI_SERVICE_URL: http://finai:8000
+      OCR_SERVICE_URL: http://ocr:8000
+      WEB_AUTH_COOKIE_SECURE: "false"
+    ports:
+      - "127.0.0.1:15737:8080"
+    volumes:
+      - ./.finora-demo-local/finora.jar:/demo/finora.jar:ro
+      - demo-uploads:/demo/uploads
+    depends_on:
+      demo-db:
+        condition: service_healthy
+      demo-redis:
+        condition: service_healthy
+  finai:
+    image: finance_app-pfm-ai-service:latest
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:${FINORA_DEMO_DB_PASSWORD}@demo-db:5432/finora_demo
+      FINAI_BACKEND_URL: http://backend:8080
+      FINAI_SERVICE_SECRET: ${FINORA_DEMO_AI_SERVICE_SECRET}
+      FINAI_INTERNAL_SECRET: ${FINORA_DEMO_AI_INTERNAL_SECRET}
+      AI_GATEWAY_REDIS_HOST: demo-redis
+      AI_GATEWAY_REDIS_NAMESPACE: finora:demo:gemini:v1
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+    volumes:
+      - ./pfm-ai-service/action_agent.py:/app/action_agent.py:ro
+    depends_on:
+      demo-db:
+        condition: service_healthy
+      demo-redis:
+        condition: service_healthy
+  ocr:
+    image: finance_app-ocr-service:latest
+    volumes:
+      - demo-ocr-models:/root/.paddleocr
+  web:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:15739:80"
+    volumes:
+      - ./.finora-demo-local/web:/usr/share/nginx/html:ro
+      - ./nginx/demo-local.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+volumes:
+  demo-uploads:
+  demo-ocr-models:
+  demo-redis-data:

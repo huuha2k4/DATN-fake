@@ -122,6 +122,10 @@ class GetFinancialOverviewArgs(BaseModel):
     comparisonFromDate: str | None = None
     comparisonToDate: str | None = None
     accountId: str | None = None
+    categoryName: str | None = Field(
+        None, min_length=1, max_length=200,
+        description="For spending in a specific category, copy the category name from the user's request, including Vietnamese accents. Omit only for totals across categories.",
+    )
     sections: list[Literal["cashflow", "accounts", "budgets", "goals", "debts"]] = Field(
         default_factory=lambda: ["cashflow"], min_length=1, max_length=5
     )
@@ -495,7 +499,7 @@ TOOLS: dict[str, ToolSpec] = {
     ),
     "get_accounts": ToolSpec(name="get_accounts", mode="READ", description="Read the user's wallets, balances and total assets.", args_model=GetAccountsArgs),
     "get_child_wallet_info": ToolSpec(name="get_child_wallet_info", mode="READ", description="Read the signed-in child's wallet balance and allowance received in a date range.", args_model=GetChildWalletInfoArgs),
-    "get_financial_overview": ToolSpec(name="get_financial_overview", mode="READ", description="Read an aggregated financial overview for a period: cashflow, assets, budgets, goals and debts.", args_model=GetFinancialOverviewArgs),
+    "get_financial_overview": ToolSpec(name="get_financial_overview", mode="READ", description="Read aggregated cashflow for a period. Set categoryName for spending in one named category; set accountId for one account. Supports a comparison period and optional assets, budgets, goals and debts.", args_model=GetFinancialOverviewArgs),
     "get_budgets": ToolSpec(name="get_budgets", mode="READ", description="Read budgets, actual spending, remaining amount and exceeded categories.", args_model=GetBudgetsArgs),
     "get_goals": ToolSpec(name="get_goals", mode="READ", description="Read savings and financial goals, progress, accumulated amount and deadlines.", args_model=GetGoalsArgs),
     "get_debts": ToolSpec(name="get_debts", mode="READ", description="Read payable or receivable debts, overdue state, payments and debt calendar occurrences in a bounded date range.", args_model=GetDebtsArgs),
@@ -547,6 +551,7 @@ Respond naturally and concisely in the user's language, with VND amounts formatt
 For accounts other than CHILD_WALLET, count EXPENSE only and never count TRANSFER as spending unless the user explicitly asks about transfers. For CHILD_WALLET spending totals, lead with totalWalletOutflow, which includes purchases and deposits into goals, savings and investments. Use recentWalletOutflows for general child-wallet spending lists and recentExpenses for purchases specifically.
 READ results use a stable envelope: status, tool, data. For regular transaction expense totals use data.analysis.summary.totalExpense, and for the highest-spending category use the first item in data.analysis.byCategory.
 A total/summary or period comparison should use get_financial_overview; request only needed sections (cashflow is default) and add accounts/budgets/goals/debts only for combined overview questions. A raw recent-transaction list should use get_transactions. Wallet balances use get_accounts; budgets use get_budgets; goals use get_goals; debts use get_debts. A financial-calendar, reminder, upcoming-due, or calendar-item count question MUST call both get_schedules and get_debts for the same date range, because the calendar displays both recurring schedules and debt payment/collection occurrences. Count both sources and identify debt items as debt payments or collections. Resolve an accessible group with get_groups before get_group_finances and never invent a groupId.
+For a named spending category, set categoryName to the requested name even if it may not exist. Use categoryExpense.amount for that category, never the period's totalExpense. NOT_FOUND means no accessible category matches; FOUND with amount 0 means no spending in the period.
 A month comparison must request the current period in fromDate/toDate and the previous period in comparisonFromDate/comparisonToDate in one get_financial_overview call.
 A successful tool result with totalExpense 0 means no matching expense. A tool error or timeout never means 0 and never means no transactions.
 If the tool call fails, times out, or returns an error, state clearly that financial data could not be retrieved; do not speculate or say there are 0 transactions.
@@ -624,6 +629,20 @@ When answering, always reference the authoritative current month and date above;
 
 def _relative_period(message: str, context: TemporalContext) -> tuple[str, str] | None:
     text = message.casefold()
+    dates = re.findall(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4})\b", text)
+    if len(dates) in (1, 2):
+        try:
+            explicit_dates = []
+            for raw in dates:
+                if "/" in raw:
+                    day, month, year = map(int, raw.split("/"))
+                    explicit_dates.append(date(year, month, day).isoformat())
+                else:
+                    explicit_dates.append(date.fromisoformat(raw).isoformat())
+            return explicit_dates[0], explicit_dates[-1]
+        except ValueError:
+            # Leave validation of an invalid explicit date to the tool.
+            return None
     if re.search(r"\b(hôm qua|hom qua|yesterday)\b", text):
         return context.yesterday, context.yesterday
     if re.search(r"\b(tuần sau|tuan sau|next week)\b", text):
@@ -746,7 +765,14 @@ def _is_expense_question(message: str) -> bool:
     ))
     if is_general_advice:
         return False
-    return any(term in text for term in ("tiêu", "chi ", "chi?", "chi tiêu", "danh mục", "spend", "expense", "category"))
+    return any(term in text for term in ("tiêu", "chi ", "chi?", "chi tiêu", "danh mục", "spend", "expense", "category")) or (
+        _is_cost_amount_question(_fold_text(message))
+    )
+
+
+def _is_cost_amount_question(folded: str) -> bool:
+    return bool(re.search(r"\b(het|ton|mat) (bao nhieu|may)\b", folded)
+                and re.search(r"\b(tien|thang|tuan|ngay|nam|hom|cua toi|cua minh|cua tui)\b", folded))
 
 
 def _mentions_goal_deposit(folded: str) -> bool:
@@ -806,6 +832,7 @@ def _apply_authoritative_filters(message: str, arguments: dict[str, Any], contex
 
 def _apply_overview_authoritative_filters(message: str, arguments: dict[str, Any], context: TemporalContext) -> dict[str, Any]:
     resolved = dict(arguments)
+    resolved["timezone"] = context.timezone
     if _is_month_comparison(message):
         resolved.update({
             "fromDate": context.currentMonthStart,
@@ -933,7 +960,9 @@ def _intent_tools(text: str) -> set[str]:
         tools.update(("get_debts", "get_schedules"))
     if re.search(r"\b(nhom|quy chung|group|family)\b", folded):
         tools.update(("get_groups", "get_group_finances"))
-    if re.search(r"\b(tong chi|thu chi|tieu bao nhieu|chi bao nhieu|danh muc|so voi|cashflow|overview|tong hop)\b", folded):
+    if _is_cost_amount_question(folded) or re.search(
+        r"\b(tong chi|tong thu|thu nhap|thu chi|tieu bao nhieu|chi bao nhieu|da chi|da tieu|danh muc|so voi|cashflow|overview|tong hop)\b", folded,
+    ):
         tools.add("get_financial_overview")
     return tools
 
@@ -1693,16 +1722,22 @@ def _simple_read_fast_path(message: str, tool_name: str, result: Any) -> str | N
         return _child_wallet_read_answer(_fold_text(message), data, True)
     if tool_name == "get_transactions" and isinstance(data, dict) and data.get("source") == "CHILD_WALLET":
         return _child_wallet_read_answer(_fold_text(message), data, False)
-    if tool_name == "get_financial_overview" and _is_expense_question(message) and not _is_month_comparison(message):
+    if tool_name == "get_financial_overview" and isinstance(data, dict) and "categoryExpense" in data:
         try:
-            summary = data["cashflow"]["summary"]
+            expense = data["categoryExpense"]
+            if expense["status"] == "NOT_FOUND":
+                return "Mình không tìm thấy danh mục chi tiêu có tên đó."
+            if expense["status"] == "AMBIGUOUS":
+                return "Có nhiều danh mục chi tiêu trùng tên. Bạn muốn xem danh mục nào?"
+            if expense["status"] != "FOUND":
+                return None
             period = data["period"]
-            total = _format_vnd(summary["totalExpense"])
-            answer = f"Từ {period['fromDate']} đến {period['toDate']}, tổng chi tiêu của bạn là {total}."
-            categories = data["cashflow"].get("byCategory") or []
-            if categories:
-                top = categories[0]
-                answer += f" Danh mục chi nhiều nhất là {str(top.get('categoryName', 'không xác định'))[:100]} với {_format_vnd(top['totalAmount'])}."
+            answer = (f"Từ {period['fromDate']} đến {period['toDate']}, chi tiêu cho danh mục "
+                      f"{expense['categoryName']} là {_format_vnd(expense['amount'])}.")
+            if "comparisonPeriod" in data:
+                comparison = data["comparisonPeriod"]
+                answer += (f" Từ {comparison['fromDate']} đến {comparison['toDate']}, "
+                           f"chi tiêu cùng danh mục là {_format_vnd(data['comparisonCategoryExpense'])}.")
             return answer
         except (KeyError, TypeError, ValueError):
             return None

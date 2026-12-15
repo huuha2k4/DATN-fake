@@ -206,7 +206,7 @@ Quét mã QR từ Expo CLI trên điện thoại hoặc mở máy ảo bằng `n
 - **Web với Vite** · Chạy `npm ci --legacy-peer-deps` rồi `npm run dev` trong `frontend-web/`. Vite chuyển tiếp API đến `http://localhost:1116` theo mặc định. Nếu đổi cổng Nginx, đặt `VITE_BACKEND_URL` trong `frontend-web/.env.local`.
 - **Web trong Docker** · Compose phục vụ bản build tĩnh. Sau khi sửa mã Web hoặc biến `VITE_*` dùng lúc build, chạy `docker compose up -d --build frontend-web`.
 - **Migration** · Các tệp SQL nằm trong [`backend/src/main/resources/db/migration/`](./backend/src/main/resources/db/migration/). Flyway lưu lịch sử tại `core.flyway_schema_history`. Có thể mở `psql` bằng `docker compose exec postgres psql -U postgres -d finance_db` và thay tên người dùng, cơ sở dữ liệu nếu đã đổi cấu hình.
-- **Dữ liệu demo** · Sau khi backend chạy xong migration, chạy `docker compose --profile demo run --rm demo-seeder` trên môi trường demo. Xem tài khoản và quy trình kiểm tra trong [hướng dẫn seed](./docs/demo-data/SEED_INSTRUCTIONS.md).
+- **Dữ liệu demo** · Dùng [quy trình PostgreSQL cô lập](./DEMO_DATA.md) để tạo dữ liệu, đối soát và chuẩn bị các kịch bản bảo vệ.
 
 Để dừng hệ thống và giữ các volume dữ liệu, chạy `docker compose down`. Tùy chọn `-v` xóa các volume của stack, bao gồm cơ sở dữ liệu, Redis và tệp tải lên.
 

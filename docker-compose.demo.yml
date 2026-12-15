@@ -1,0 +1,41 @@
+services:
+  demo-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: finora_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${FINORA_DEMO_DB_PASSWORD:?Set FINORA_DEMO_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${FINORA_DEMO_DB_PORT:-15436}:5432"
+    volumes:
+      - demo-postgres:/var/lib/postgresql/data
+      - ./database/demo-seed/init-demo.sql:/docker-entrypoint-initdb.d/01-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "finora_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  demo-redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${FINORA_DEMO_REDIS_PORT:-15438}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  demo-seeder:
+    build:
+      context: ./database/demo-seed
+    profiles: ["seed"]
+    environment:
+      FINORA_DEMO_DB_HOST: demo-db
+      FINORA_DEMO_DB_PASSWORD: ${FINORA_DEMO_DB_PASSWORD:?Set FINORA_DEMO_DB_PASSWORD}
+      FINORA_DEMO_PASSWORD: ${FINORA_DEMO_PASSWORD:-}
+      DEMO_DATE: ${DEMO_DATE:-}
+    depends_on:
+      demo-db:
+        condition: service_healthy
+    command: ["seed"]
+volumes:
+  demo-postgres:

@@ -45,6 +45,7 @@ public class FinAiToolRegistry {
                         "comparisonFromDate", Map.of("type", "string", "format", "date"),
                         "comparisonToDate", Map.of("type", "string", "format", "date"),
                         "accountId", Map.of("type", "string", "format", "uuid"),
+                        "categoryName", Map.of("type", "string", "minLength", 1, "maxLength", 200),
                         "timezone", Map.of("type", "string", "maxLength", 64),
                         "sections", Map.of("type", "array", "maxItems", 5, "uniqueItems", true,
                                 "items", Map.of("type", "string", "enum", List.of("cashflow", "accounts", "budgets", "goals", "debts"))),

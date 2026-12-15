@@ -89,6 +89,50 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
     }
 
     @Test
+    @Transactional
+    void foreignWalletAndReceiptAreIndistinguishableFromMissingResources() throws Exception {
+        User owner = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test").build());
+        User other = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test").build());
+        UUID accountId = UUID.randomUUID();
+        UUID receiptId = UUID.randomUUID();
+        jdbc.update("INSERT INTO core.accounts (id, user_id, name, account_type) VALUES (?, ?, ?, 'CASH')",
+                accountId, owner.getId(), "Private wallet");
+        jdbc.update("INSERT INTO core.receipts (id, user_id, total_amount, kind) VALUES (?, ?, 75000, 'paid')",
+                receiptId, owner.getId());
+
+        var mvc = MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build();
+        String ownerAuth = "Bearer " + issue(tokens, testSessions, owner);
+        String otherAuth = "Bearer " + issue(tokens, testSessions, other);
+        mvc.perform(get("/api/v1/accounts/{id}", accountId).header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("Private wallet"));
+        mvc.perform(get("/api/v1/accounts/{id}", accountId)).andExpect(status().isUnauthorized());
+
+        for (UUID id : List.of(accountId, UUID.randomUUID())) {
+            mvc.perform(get("/api/v1/accounts/{id}", id).header("Authorization", otherAuth))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.errorCode").value("RESOURCE_NOT_FOUND"))
+                    .andExpect(jsonPath("$.message").value("Tài nguyên không tồn tại"));
+        }
+        for (UUID id : List.of(receiptId, UUID.randomUUID())) {
+            mvc.perform(post("/api/v1/ocr/receipts/{id}/create-transaction", id)
+                            .header("Authorization", otherAuth).contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("accountId", accountId))))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.errorCode").value("RECEIPT_NOT_FOUND"))
+                    .andExpect(jsonPath("$.message").value("Hóa đơn không tồn tại"));
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .delete("/api/v1/ocr/receipts/{id}", id).header("Authorization", otherAuth))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.errorCode").value("RECEIPT_NOT_FOUND"));
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM core.receipts WHERE id=? AND transaction_id IS NULL",
+                Integer.class, receiptId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM core.transactions WHERE receipt_id=?",
+                Integer.class, receiptId)).isZero();
+    }
+
+    @Test
     void invalidJwtReturnsUnauthorizedWithoutCallingAgent() throws Exception {
         MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build()
                 .perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)

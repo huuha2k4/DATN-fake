@@ -347,13 +347,18 @@ abstract class FinAiWriteAcceptance {
         var request = new CreateSettlementRequest();
         request.setSourceAccountId(otherAccount); request.setToUserId(owner);
         request.setAmount(BigDecimal.valueOf(600000)); request.setSettlementDate(today);
-        UUID first = settlements.createSettlement(group, request, other).getId();
-        UUID second = settlements.createSettlement(group, request, other).getId();
+        var winner = new java.util.concurrent.atomic.AtomicReference<UUID>();
+        Runnable submit = () -> tolerateStateConflict(
+                () -> winner.set(settlements.createSettlement(group, request, other).getId()));
+        race(submit, submit);
+        assertThat(winner.get()).isNotNull();
+        assertThat(database.queryForObject("select count(*) from core.group_settlements where group_id=?",
+                Long.class, group)).isEqualTo(1);
         var confirm = new ConfirmSettlementRequest();
         confirm.setReceivingAccountId(destination);
         assertThat(accountBalance(otherAccount)).isEqualTo(1000000);
-        race(() -> tolerateStateConflict(() -> settlements.confirmSettlement(group, first, confirm, owner)),
-                () -> tolerateStateConflict(() -> settlements.confirmSettlement(group, second, confirm, owner)));
+        Runnable confirmWinner = () -> settlements.confirmSettlement(group, winner.get(), confirm, owner);
+        race(confirmWinner, confirmWinner);
         assertThat(accountBalance(otherAccount)).isEqualTo(400000);
         assertThat(accountBalance(account)).isEqualTo(200000);
         assertThat(accountBalance(destination)).isEqualTo(1600000);

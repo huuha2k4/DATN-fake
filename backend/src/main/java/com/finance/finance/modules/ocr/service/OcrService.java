@@ -18,7 +18,6 @@ import com.finance.finance.modules.transaction.dto.response.TransactionResponse;
 import com.finance.finance.modules.transaction.service.TransactionService;
 import com.finance.finance.common.upload.FileUploadValidator;
 import com.finance.finance.common.upload.MediaThumbnails;
-import jakarta.persistence.EntityNotFoundException;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -344,9 +343,7 @@ public class OcrService {
      */
     @Transactional
     public TransactionResponse createTransactionFromOcr(UUID userId, CreateTransactionFromOcrRequest req) {
-        Receipt receipt = receiptRepository.findByIdAndUserId(req.getReceiptId(), userId)
-                .orElseThrow(() -> new EntityNotFoundException(
-                        "Không tìm thấy receipt: " + req.getReceiptId()));
+        Receipt receipt = lockedReceipt(req.getReceiptId(), userId);
 
         if (receipt.getTransactionId() != null) {
             throw new BusinessException("Hóa đơn này đã được tạo giao dịch trước đó.", HttpStatus.CONFLICT);
@@ -444,9 +441,7 @@ public class OcrService {
      */
     @Transactional
     public void deleteReceipt(UUID userId, UUID receiptId) {
-        Receipt receipt = receiptRepository.findByIdAndUserId(receiptId, userId)
-                .orElseThrow(() -> new EntityNotFoundException(
-                        "Không tìm thấy receipt: " + receiptId));
+        Receipt receipt = lockedReceipt(receiptId, userId);
         // A legacy image can also be referenced by a different receipt, transaction or spend request.
         // Deleting the receipt revokes its grants while retaining the shared source file.
         receiptRepository.delete(receipt);
@@ -455,6 +450,12 @@ public class OcrService {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    private Receipt lockedReceipt(UUID receiptId, UUID userId) {
+        return receiptRepository.findLockedByIdAndUserId(receiptId, userId)
+                .orElseThrow(() -> new BusinessException("Hóa đơn không tồn tại",
+                        "RECEIPT_NOT_FOUND", HttpStatus.NOT_FOUND));
+    }
 
     private OcrReceiptResponse toResponse(Receipt r) {
         String signedImageUrl = (attachmentUrlSigner != null && r.getImageUrl() != null)

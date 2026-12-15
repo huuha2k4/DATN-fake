@@ -6,7 +6,7 @@ export function useMobileQueryRevalidation(
   onRevalidate: () => void
 ): void {
   const callbackRef = useRef(onRevalidate);
-  callbackRef.current = onRevalidate;
+  useEffect(() => { callbackRef.current = onRevalidate; }, [onRevalidate]);
   const prefixKey = Array.isArray(prefixes) ? prefixes.join('|') : prefixes;
 
   useEffect(() => {

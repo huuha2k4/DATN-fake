@@ -943,6 +943,12 @@ public class TransactionService {
     }
 
     @Transactional(readOnly = true)
+    public BigDecimal getCategoryExpense(UUID userId, LocalDate fromDate, LocalDate toDate,
+                                         UUID accountId, UUID categoryId) {
+        return transactionRepository.getRecognizedCategoryExpense(userId, fromDate, toDate, accountId, categoryId);
+    }
+
+    @Transactional(readOnly = true)
     public TransactionSummaryResponse getTransactionSummary(UUID userId, LocalDate fromDate, LocalDate toDate, String groupBy, UUID accountId) {
         log.debug("Getting transaction summary for user: {}, from: {}, to: {}, account: {}", userId, fromDate, toDate, accountId);
         

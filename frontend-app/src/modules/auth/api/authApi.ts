@@ -91,14 +91,12 @@ const INACTIVITY_LIMIT_MS = 3 * 24 * 60 * 60 * 1000; // 3 ngày không vào app 
 interface StoredSession {
   user: User;
   lastActiveTime: number; // Timestamp ms
-  tokens?: AuthTokens; // Fallback only if SecureStore fails on device/Expo Go
 }
 
 // Memory cache token phục vụ phiên đăng nhập
 let currentAccessToken: string | null = null;
 let currentRefreshToken: string | null = null;
 let currentUser: User | null = null;
-let usedFileFallback = false;
 
 let onSessionExpiredCallback: (() => void) | null = null;
 
@@ -175,14 +173,13 @@ async function deleteSecureCredentials() {
   await SecureStore.deleteItemAsync(CREDENTIALS_KEY, SECURE_OPTIONS);
 }
 
-async function saveSessionMetadata(user: User, fallbackTokens?: AuthTokens) {
+async function saveSessionMetadata(user: User) {
   try {
     const dir = FileSystem.documentDirectory;
     if (dir) {
       const session: StoredSession = {
         user,
         lastActiveTime: Date.now(),
-        ...(fallbackTokens ? { tokens: fallbackTokens } : {}),
       };
       await FileSystem.writeAsStringAsync(`${dir}${AUTH_FILE_NAME}`, JSON.stringify(session));
     }
@@ -216,18 +213,16 @@ export const authStorage = {
     announce();
 
     void writeSession(async () => {
-      let secureSaved = false;
       try {
-        await saveSecureCredentials(
-          JSON.stringify({ userId: user.id, user, lastActiveTime: Date.now(), tokens })
-        );
-        const verified = await readSecureCredentials();
-        secureSaved = Boolean(verified);
-      } catch (err) {
-        console.warn('[Auth] SecureStore save failed, using FileSystem fallback:', err);
+        const payload = JSON.stringify({ userId: user.id, user, lastActiveTime: Date.now(), tokens });
+        await saveSecureCredentials(payload);
+        if (await readSecureCredentials() !== payload) throw new Error('SecureStore verification failed');
+      } catch {
+        // Keep the current session in memory. Never persist credentials in the app document directory.
+        await deleteSecureCredentials().catch(() => {});
+        console.warn('[Auth] Secure credential persistence unavailable');
       }
-      usedFileFallback = !secureSaved;
-      await saveSessionMetadata(user, secureSaved ? undefined : tokens);
+      await saveSessionMetadata(user);
     });
   },
 
@@ -263,11 +258,7 @@ export const authStorage = {
     if (!currentUser) return;
     currentUser = { ...currentUser, ...partial };
     const user = currentUser;
-    const fallbackTokens =
-      usedFileFallback && currentAccessToken && currentRefreshToken
-        ? { access_token: currentAccessToken, refresh_token: currentRefreshToken, token_type: 'Bearer', expires_in: 900 }
-        : undefined;
-    if (currentAccessToken) void writeSession(() => saveSessionMetadata(user, fallbackTokens));
+    if (currentAccessToken) void writeSession(() => saveSessionMetadata(user));
   },
 
   /**
@@ -335,11 +326,7 @@ export const authStorage = {
 
   touchActivity() {
     const user = currentUser;
-    const fallbackTokens =
-      usedFileFallback && currentAccessToken && currentRefreshToken
-        ? { access_token: currentAccessToken, refresh_token: currentRefreshToken, token_type: 'Bearer', expires_in: 900 }
-        : undefined;
-    if (user && currentAccessToken) void writeSession(() => saveSessionMetadata(user, fallbackTokens));
+    if (user && currentAccessToken) void writeSession(() => saveSessionMetadata(user));
   },
 
   async loadPersistedSession(): Promise<{ user: User; tokens: AuthTokens } | null> {
@@ -376,6 +363,8 @@ export const authStorage = {
         console.warn('[Auth] SecureStore read failed:', err);
       }
 
+      if (epoch !== sessionEpoch) return null;
+
       const resolvedUser = fileSession?.user?.id ? fileSession.user : secureCreds?.user;
       const lastActive = fileSession?.lastActiveTime || secureCreds?.lastActiveTime || 0;
 
@@ -394,8 +383,6 @@ export const authStorage = {
         (!secureCreds.userId || secureCreds.userId === resolvedUser.id)
       ) {
         tokens = secureCreds.tokens;
-      } else if (fileSession?.tokens?.access_token && fileSession?.tokens?.refresh_token) {
-        tokens = fileSession.tokens;
       }
 
       if (!tokens) {
@@ -463,13 +450,18 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
     } else {
       newToken = await refresh;
     }
-    if (newToken && !signal?.aborted) {
+    if (newToken && epoch === sessionEpoch && !signal?.aborted) {
       headers['Authorization'] = `Bearer ${newToken}`;
       // Thử lại request với token mới
       response = await fetch(url, { ...options, headers });
     }
   }
 
+  if (epoch !== sessionEpoch) {
+    const error = new Error('Authentication session changed');
+    error.name = 'AbortError';
+    throw error;
+  }
   return response;
 }
 

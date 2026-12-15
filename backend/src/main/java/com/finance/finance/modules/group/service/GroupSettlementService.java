@@ -57,7 +57,9 @@ public class GroupSettlementService {
 
         var sourceAccount = accountRepository.findByIdAndUserId(request.getSourceAccountId(), currentUserId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ví nguồn"));
-        var group = groupRepository.findByIdAndNotDeleted(groupId).orElseThrow();
+        // Serialize pending reservations with other settlement and split writes in the same group.
+        var group = groupRepository.findByIdForUpdate(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group not found"));
         if (!group.getBaseCurrency().equalsIgnoreCase(sourceAccount.getCurrencyCode())) {
             throw new IllegalArgumentException("Ví nguồn phải cùng loại tiền với nhóm");
         }
@@ -122,7 +124,7 @@ public class GroupSettlementService {
                 .orElseThrow(() -> new ResourceNotFoundException("Settlement not found"));
         
         if (!settlement.getToUserId().equals(currentUserId)) {
-            throw new ResourceNotFoundException("Only the receiver can confirm the settlement");
+            throw new ResourceNotFoundException("Settlement not found");
         }
         if (settlement.getStatus() == SettlementStatus.CONFIRMED) return buildSettlementResponse(settlement);
         if (settlement.getStatus() != SettlementStatus.PENDING) {
@@ -186,7 +188,7 @@ public class GroupSettlementService {
                 .orElseThrow(() -> new ResourceNotFoundException("Settlement not found"));
         
         if (!settlement.getToUserId().equals(currentUserId)) {
-            throw new ResourceNotFoundException("Only the receiver can reject the settlement");
+            throw new ResourceNotFoundException("Settlement not found");
         }
         if (settlement.getStatus() != SettlementStatus.PENDING) {
             throw new IllegalStateException("Khoản thanh toán không còn chờ xác nhận");

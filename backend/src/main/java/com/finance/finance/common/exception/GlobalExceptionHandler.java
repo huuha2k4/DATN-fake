@@ -1,5 +1,13 @@
 package com.finance.finance.common.exception;
 
+import com.finance.finance.modules.account.exception.AccountNotFoundException;
+import com.finance.finance.modules.budget.exception.BudgetNotFoundException;
+import com.finance.finance.modules.category.exception.CategoryNotFoundException;
+import com.finance.finance.modules.debt.exception.DebtNotFoundException;
+import com.finance.finance.modules.goal.exception.GoalNotFoundException;
+import com.finance.finance.modules.schedule.exception.OccurrenceNotFoundException;
+import com.finance.finance.modules.schedule.exception.ScheduleNotFoundException;
+import com.finance.finance.modules.transaction.exception.TransactionNotFoundException;
 import com.finance.finance.modules.audit.model.AuditEventType;
 import com.finance.finance.modules.audit.model.AuditFailurePolicy;
 import com.finance.finance.modules.audit.model.AuditOutcome;
@@ -135,6 +143,21 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(error);
     }
     
+    @ExceptionHandler({
+            AccountNotFoundException.class, BudgetNotFoundException.class, CategoryNotFoundException.class,
+            DebtNotFoundException.class, GoalNotFoundException.class, ScheduleNotFoundException.class,
+            OccurrenceNotFoundException.class, TransactionNotFoundException.class
+    })
+    public ResponseEntity<ErrorResponse> handleOwnedResourceNotFound() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ErrorResponse.builder()
+                .timestamp(Instant.now())
+                .status(HttpStatus.NOT_FOUND.value())
+                .error(HttpStatus.NOT_FOUND.getReasonPhrase())
+                .message("Tài nguyên không tồn tại")
+                .errorCode("RESOURCE_NOT_FOUND")
+                .build());
+    }
+
     @ExceptionHandler(NotificationNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotificationNotFoundException(NotificationNotFoundException ex) {
         log.error("Notification not found: {}", ex.getMessage());
@@ -197,14 +220,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoResourceFoundException(NoResourceFoundException ex) {
         log.warn("Resource not found: {}", ex.getResourcePath());
-        ErrorResponse error = ErrorResponse.builder()
-                .timestamp(Instant.now())
-                .status(HttpStatus.NOT_FOUND.value())
-                .error("Not Found")
-                .message("Tài nguyên không tồn tại")
-                .errorCode("RESOURCE_NOT_FOUND")
-                .build();
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
+        return handleOwnedResourceNotFound();
     }
 
     @ExceptionHandler(Exception.class)

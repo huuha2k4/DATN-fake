@@ -194,7 +194,7 @@ public class FinAiToolExecutor {
                     "analysis", Map.of("summary", report.summary(), "byCategory", report.byCategory()));
         }
         Object transactions = transactionService.listTransactions(userId, filter);
-        if (filter.getFromDate() != null && filter.getToDate() != null) {
+        if (filter.getFromDate() != null && filter.getToDate() != null && filter.getCategoryId() == null) {
             Object analysis = transactionService.getTransactionSummary(userId, filter.getFromDate(),
                     filter.getToDate(), "day", filter.getAccountId());
             return Map.of("transactions", transactions, "analysis", analysis);
@@ -263,8 +263,7 @@ public class FinAiToolExecutor {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("period", Map.of("fromDate", from, "toDate", to));
         ChildWallet child = childWalletRepository.findByUserId(userId).orElse(null);
-        result.put("cashflow", child == null ? transactionService.getTransactionSummary(userId, from, to, groupBy, accountId)
-                : childCashflow(child, from, to, zone, accountId, groupBy));
+        String categoryName = string(args, "categoryName", null, 200);
         LocalDate comparisonFrom = date(args, "comparisonFromDate", null);
         LocalDate comparisonTo = date(args, "comparisonToDate", null);
         if ((comparisonFrom == null) != (comparisonTo == null))
@@ -274,6 +273,14 @@ public class FinAiToolExecutor {
             if (java.time.temporal.ChronoUnit.DAYS.between(comparisonFrom, comparisonTo) > 3660)
                 throw schema("comparison date range is too large");
             result.put("comparisonPeriod", Map.of("fromDate", comparisonFrom, "toDate", comparisonTo));
+        }
+        if (categoryName != null) {
+            if (child != null) throw schema("categoryName is only supported for personal accounts");
+            return readCategoryExpense(userId, accountId, categoryName, from, to, comparisonFrom, comparisonTo, result);
+        }
+        result.put("cashflow", child == null ? transactionService.getTransactionSummary(userId, from, to, groupBy, accountId)
+                : childCashflow(child, from, to, zone, accountId, groupBy));
+        if (comparisonFrom != null) {
             result.put("comparisonCashflow", child == null ? transactionService.getTransactionSummary(
                     userId, comparisonFrom, comparisonTo, groupBy, accountId)
                     : childCashflow(child, comparisonFrom, comparisonTo, zone, accountId, groupBy));
@@ -282,6 +289,33 @@ public class FinAiToolExecutor {
         if (sections.contains("budgets")) result.put("budgets", budgetService.getBudgetsSummary(userId, "current"));
         if (sections.contains("goals")) result.put("goals", goalService.getGoalsSummary(userId));
         if (sections.contains("debts")) result.put("debts", debtService.getSummary(userId));
+        return result;
+    }
+
+    private Map<String, Object> readCategoryExpense(UUID userId, UUID accountId, String categoryName,
+                                                    LocalDate from, LocalDate to, LocalDate comparisonFrom,
+                                                    LocalDate comparisonTo, Map<String, Object> result) {
+        List<Category> categories = categoryRepository.findByUserIdOrSystemAndKind(userId, CategoryKind.EXPENSE);
+        List<Category> matches = categories.stream()
+                .filter(category -> category.getName().equalsIgnoreCase(categoryName)).toList();
+        if (matches.isEmpty()) {
+            String normalized = normalize(categoryName);
+            matches = categories.stream()
+                    .filter(category -> !normalized.isEmpty() && normalize(category.getName()).equals(normalized)).toList();
+        }
+        if (matches.size() != 1) {
+            result.put("categoryExpense", Map.of("status", matches.isEmpty() ? "NOT_FOUND" : "AMBIGUOUS"));
+            return result;
+        }
+
+        Category category = matches.getFirst();
+        result.put("categoryExpense", Map.of("status", "FOUND", "categoryId", category.getId(),
+                "categoryName", category.getName(), "transactionType", TransactionType.EXPENSE,
+                "amount", transactionService.getCategoryExpense(userId, from, to, accountId, category.getId())));
+        if (comparisonFrom != null) {
+            result.put("comparisonCategoryExpense",
+                    transactionService.getCategoryExpense(userId, comparisonFrom, comparisonTo, accountId, category.getId()));
+        }
         return result;
     }
 
