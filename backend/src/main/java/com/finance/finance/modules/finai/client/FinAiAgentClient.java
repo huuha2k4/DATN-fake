@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.modules.audit.context.AuditContext;
 import com.finance.finance.modules.audit.context.AuditContextHolder;
+import com.finance.finance.modules.finai.observability.FinAiP0Trace;
 import com.finance.finance.modules.finai.dto.FinAiTemporalContext;
 import com.finance.finance.modules.finai.dto.FinAiClarification;
 import lombok.*;
@@ -51,32 +52,60 @@ public class FinAiAgentClient {
     public AgentResponse chat(UUID conversationId, String message, String contextToken,
                               List<HistoryItem> history, FinAiTemporalContext temporalContext,
                               AgentDraft draft, String selectedOption, boolean childWalletAccount) {
+        return chat(conversationId, message, contextToken, history, temporalContext, draft, selectedOption, childWalletAccount, null);
+    }
+
+    public AgentResponse chat(UUID conversationId, String message, String contextToken,
+                              List<HistoryItem> history, FinAiTemporalContext temporalContext,
+                              AgentDraft draft, String selectedOption, boolean childWalletAccount,
+                              FinAiIntentContext.Request intentContext) {
+        return chat(conversationId, message, contextToken, history, temporalContext, draft, selectedOption,
+                childWalletAccount, intentContext, null);
+    }
+
+    public AgentResponse chat(UUID conversationId, String message, String contextToken,
+                              List<HistoryItem> history, FinAiTemporalContext temporalContext,
+                              AgentDraft draft, String selectedOption, boolean childWalletAccount,
+                              FinAiIntentContext.Request intentContext, VoiceInput voiceInput) {
         long started = System.nanoTime();
+        String outcome = "error";
         try {
             ResponseEntity<AgentResponse> entity = client.post().uri("/api/v1/agent/chat")
                     .contentType(MediaType.APPLICATION_JSON)
                     .header("X-FinAI-Service-Secret", serviceSecret)
                     .header("X-Request-Id", currentRequestId())
-                    .body(new AgentRequest(conversationId, message, contextToken, history, temporalContext, draft, selectedOption, childWalletAccount))
+                    .headers(headers -> {
+                        String trace = FinAiP0Trace.id();
+                        if (trace != null) headers.set(FinAiP0Trace.HEADER, trace);
+                    })
+                    .body(new AgentRequest(conversationId, message, contextToken, history, temporalContext, draft,
+                            selectedOption, childWalletAccount, intentContext, voiceInput))
                     .retrieve().toEntity(AgentResponse.class);
             observe(entity.getHeaders());
             AgentResponse response = entity.getBody();
             if (response == null || response.message == null || response.message.isBlank())
                 throw new BusinessException("FinAI trả về phản hồi không hợp lệ.", "AI_INTERNAL_ERROR", HttpStatus.BAD_GATEWAY);
+            response.setPublicationHeader(entity.getHeaders().getFirst("X-Finora-Internal-Publication"));
             log.info("[FINAI_PIPELINE] stage=spring_to_python durationMs={} outcome=success", elapsedMillis(started));
+            outcome = "success";
             return response;
         } catch (HttpStatusCodeException e) {
+            outcome = "http_error";
             observe(e.getResponseHeaders());
             log.warn("[FINAI_PIPELINE] stage=spring_to_python durationMs={} outcome=http_error status={}", elapsedMillis(started), e.getStatusCode().value());
             throw mapUpstreamError(e);
         } catch (ResourceAccessException e) {
+            outcome = "transport_error";
             log.warn("[FINAI_PIPELINE] stage=spring_to_python durationMs={} outcome=transport_error type={}", elapsedMillis(started), e.getClass().getSimpleName());
             if (hasTimeoutCause(e))
                 throw new BusinessException("FinAI chưa xử lý kịp yêu cầu. Vui lòng thử lại.", "AI_TIMEOUT", HttpStatus.GATEWAY_TIMEOUT);
             throw new BusinessException("Không thể kết nối đến dịch vụ FinAI lúc này. Vui lòng thử lại sau.", "AI_PROVIDER_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE);
         } catch (RestClientException e) {
+            outcome = "invalid_response";
             log.warn("[FINAI_PIPELINE] stage=spring_to_python durationMs={} outcome=invalid_response type={}", elapsedMillis(started), e.getClass().getSimpleName());
             throw new BusinessException("FinAI trả về phản hồi không hợp lệ.", "AI_INTERNAL_ERROR", HttpStatus.BAD_GATEWAY);
+        } finally {
+            FinAiP0Trace.stage("spring_to_python", outcome, started);
         }
     }
     private BusinessException mapUpstreamError(HttpStatusCodeException error) {
@@ -102,6 +131,16 @@ public class FinAiAgentClient {
             return new BusinessException("Yêu cầu gửi đến FinAI không hợp lệ.", "INVALID_REQUEST", HttpStatus.BAD_REQUEST);
         if ("AI_PROVIDER_UNAVAILABLE".equals(code) || status == 503)
             return new BusinessException("Nhà cung cấp AI đang tạm gián đoạn. Vui lòng thử lại sau.", "AI_PROVIDER_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE);
+        if ("AI_DATA_ACCESS_DENIED".equals(code) && status == 403)
+            return new BusinessException("Dữ liệu này không còn khả dụng hoặc bạn không có quyền truy cập.", code, HttpStatus.FORBIDDEN);
+        if ("AI_ADVISOR_UNSAFE_RESPONSE".equals(code))
+            return new BusinessException("Phản hồi tư vấn không đạt kiểm tra an toàn.", code, HttpStatus.BAD_GATEWAY);
+        if ("AI_ADVISOR_FACT_CONFLICT".equals(code))
+            return new BusinessException("Phản hồi tư vấn có dữ kiện mâu thuẫn với dữ liệu nguồn.", code, HttpStatus.BAD_GATEWAY);
+        if ("AI_ADVISOR_UNVERIFIED".equals(code))
+            return new BusinessException("Chưa thể kiểm chứng đầy đủ phản hồi tư vấn từ dữ liệu hiện có.", code, HttpStatus.BAD_GATEWAY);
+        if ("AI_ADVISOR_INVALID_RESPONSE".equals(code))
+            return new BusinessException("FinAI nhận được phản hồi tư vấn không hợp lệ.", code, HttpStatus.BAD_GATEWAY);
         return new BusinessException("FinAI đang tạm gián đoạn. Vui lòng thử lại sau.", "AI_INTERNAL_ERROR", HttpStatus.BAD_GATEWAY);
     }
     private static String text(JsonNode body, String field) {
@@ -134,9 +173,13 @@ public class FinAiAgentClient {
     private static long elapsedMillis(long started) {
         return (System.nanoTime() - started) / 1_000_000;
     }
+    public record VoiceInput(int version, UUID voiceTurnId, long deadlineMs) {}
+
     public record AgentRequest(UUID conversationId, String message, String contextToken,
                                List<HistoryItem> history, FinAiTemporalContext temporalContext,
-                               AgentDraft draft, String selectedOption, boolean childWalletAccount) {}
+                               AgentDraft draft, String selectedOption, boolean childWalletAccount,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                               FinAiIntentContext.Request intentContext, VoiceInput voiceInput) {}
     public record AgentDraft(String route, String field, List<String> turns, Map<String, String> slots,
                              List<FinAiClarification.Option> options) {}
     public record HistoryItem(String role, String content) {}
@@ -146,6 +189,9 @@ public class FinAiAgentClient {
         private List<Proposal> proposals = List.of();
         private AgentDraft draft;
         private boolean preserveDraft;
+        private Map<String, Object> contextDelta;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private String publicationHeader;
     }
     @Data @NoArgsConstructor
     public static class Proposal { private String toolName; private Map<String, Object> arguments; private UUID planId; }

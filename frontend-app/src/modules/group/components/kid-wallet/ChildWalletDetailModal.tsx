@@ -69,6 +69,8 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
   // - Bố mẹ tự quản lý (MODE_1): wallet.userId / childUsername không có -> KHÔNG có chức năng Yêu cầu xin tiền và Nhiệm vụ
   // - Bé có tài khoản riêng (MODE_2): có userId hoặc childUsername -> Đầy đủ tính năng
   const isParentManagedOnly = !wallet?.userId && !wallet?.childUsername;
+  // A member who is not a guardian may only top up: the server sends no balance, history or chores.
+  const depositOnly = wallet?.access === 'DEPOSIT_ONLY';
 
   // 5 Tabs:
   // 1. REQUESTS: Yêu cầu xin tiền (PENDING / [MONEY_REQUEST]) - Chỉ cho tài khoản riêng của bé
@@ -79,7 +81,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'REQUESTS' | 'SPENDS' | 'CHORES' | 'DEPOSIT' | 'SETTINGS'>(initialTab || 'SPENDS');
 
   useEffect(() => {
-    if (visible && initialTab) {
+    if (visible && initialTab && !depositOnly) {
       setActiveTab(initialTab);
     }
   }, [visible, initialTab]);
@@ -157,7 +159,9 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
 
   useEffect(() => {
     if (visible && wallet && groupId) {
-      if (!isParentManagedOnly) {
+      if (depositOnly) {
+        setActiveTab('DEPOSIT');
+      } else if (!isParentManagedOnly) {
         loadRequests();
         loadChores();
         setActiveTab('REQUESTS');
@@ -177,7 +181,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
       setEditNotes(wallet.notes || '');
       setSaveSuccessMsg('');
     }
-  }, [visible, wallet?.id, groupId, isParentManagedOnly, members]);
+  }, [visible, wallet?.id, groupId, isParentManagedOnly, depositOnly, members]);
 
   useEffect(() => {
     if (accounts && accounts.length > 0 && !selectedAccountId) {
@@ -562,9 +566,11 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                 <Text style={[styles.headerChildName, isDark && { color: themeColors.textPrimary }]} numberOfLines={1}>
                   {wallet.childName}
                 </Text>
+                {!depositOnly && (
                 <Text style={[styles.headerSubtitle, isDark && { color: themeColors.textSecondary }]}>
                   Số dư: <Text style={[styles.headerBalanceBold, isDark && { color: themeColors.accentGreen }]}>{formatVND(wallet.balance)} đ</Text>
                 </Text>
+                )}
               </View>
             </View>
 
@@ -607,7 +613,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
           >
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScrollWrap}>
               {/* TAB 1: YÊU CẦU XIN TIỀN - Chỉ hiển thị khi bé có tài khoản riêng */}
-              {!isParentManagedOnly && (
+              {!isParentManagedOnly && !depositOnly && (
                 <Pressable
                   onPress={() => setActiveTab('REQUESTS')}
                   style={[
@@ -637,6 +643,7 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                 </Pressable>
               )}
 
+              {!depositOnly && (
               <Pressable
                 onPress={() => setActiveTab('SPENDS')}
                 style={[
@@ -657,9 +664,10 @@ export const ChildWalletDetailModal: React.FC<ChildWalletDetailModalProps> = ({
                   Lịch sử thu & chi ({spendsList.length})
                 </Text>
               </Pressable>
+              )}
 
               {/* TAB 3: NHIỆM VỤ - Chỉ hiển thị khi bé có tài khoản riêng để nhận nhiệm vụ */}
-              {!isParentManagedOnly && (
+              {!isParentManagedOnly && !depositOnly && (
                 <Pressable
                   onPress={() => setActiveTab('CHORES')}
                   style={[

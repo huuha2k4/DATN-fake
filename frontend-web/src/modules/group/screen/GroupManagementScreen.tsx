@@ -2523,7 +2523,12 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                         members={members}
                         memberName={memberName}
                         childWalletsCount={childWallets.length}
-                        childWalletsTotal={childWallets.reduce((acc, cw) => acc + (cw.balance || 0), 0)}
+                        childWalletsTotal={(() => {
+                          const visible = childWallets.filter((cw) => cw.access !== 'DEPOSIT_ONLY');
+                          return childWallets.length > 0 && visible.length === 0
+                            ? null
+                            : visible.reduce((acc, cw) => acc + (cw.balance || 0), 0);
+                        })()}
                         isFullySettled={Boolean(balances?.isFullySettled)}
                         simplifiedDebtsCount={balances?.simplifiedDebts?.length || 0}
                         onOpenDepositNow={() => {
@@ -4880,6 +4885,8 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                               const effectiveAvatar = linkedMember?.user?.avatarUrl || linkedMember?.user?.avatarKey || cw.avatarKey;
                               const isGirl = effectiveAvatar === 'kid_girl' || effectiveAvatar?.includes('girl') || idx % 2 === 1;
                               const avatarSrc = getKidAvatarSrc(effectiveAvatar, isGirl);
+                              // A member who is not a guardian may only top up: no balance, history or chores.
+                              const depositOnly = cw.access === 'DEPOSIT_ONLY';
 
                               return (
                                 <div
@@ -4937,6 +4944,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                     )}
                                   </div>
 
+                                  {!depositOnly && (
                                   <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 flex items-center justify-between">
                                     <div>
                                       <span className="text-[11px] text-[#64748B] block">Số dư hiện tại</span>
@@ -4953,9 +4961,10 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                       </div>
                                     )}
                                   </div>
+                                  )}
 
                                   {/* Action Buttons */}
-                                  <div className={`grid ${!isChildAccount ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
+                                  <div className={`grid ${depositOnly ? 'grid-cols-1' : !isChildAccount ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                                     {!isChildAccount && (
                                       <button
                                         type="button"
@@ -4971,6 +4980,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                       </button>
                                     )}
 
+                                    {!depositOnly && (<>
                                     <button
                                       type="button"
                                       onClick={() => handleOpenSpendRequests(cw)}
@@ -5005,6 +5015,7 @@ export function GroupManagementScreen({ onNotify }: GroupManagementScreenProps) 
                                         <span>Nhiệm vụ</span>
                                       </button>
                                     )}
+                                    </>)}
                                   </div>
                                 </div>
                               );

@@ -70,7 +70,7 @@ public interface DebtRepository extends JpaRepository<Debt, UUID> {
      * Lấy các debts có payment trong tương lai gần (cho reminder)
      */
     @Query("SELECT d FROM Debt d WHERE d.user.id = :userId " +
-           "AND d.status = 'ACTIVE' AND d.deletedAt IS NULL " +
+           "AND d.status IN ('ACTIVE', 'OVERDUE') AND d.deletedAt IS NULL " +
            "AND d.nextPaymentDate IS NOT NULL " +
            "AND d.nextPaymentDate BETWEEN :fromDate AND :toDate " +
            "ORDER BY d.nextPaymentDate ASC")
@@ -106,6 +106,31 @@ public interface DebtRepository extends JpaRepository<Debt, UUID> {
             @Param("type") DebtType type,
             @Param("status") DebtStatus status
     );
+
+    /** Every debt of a type, whatever its status. */
+    @Query("SELECT COUNT(d) FROM Debt d WHERE d.user.id = :userId " +
+           "AND d.debtType = :type AND d.deletedAt IS NULL")
+    Long countByType(@Param("userId") UUID userId, @Param("type") DebtType type);
+
+    @Query("SELECT COUNT(d) FROM Debt d WHERE d.user.id = :userId " +
+           "AND d.debtType = :type AND d.status IN :statuses AND d.deletedAt IS NULL")
+    Long countByTypeAndStatusIn(@Param("userId") UUID userId, @Param("type") DebtType type,
+                                @Param("statuses") java.util.Collection<DebtStatus> statuses);
+
+    @Query("SELECT COALESCE(SUM(d.principalAmount - (d.paidAmount - d.interestPaid)), 0) FROM Debt d " +
+           "WHERE d.user.id = :userId AND d.debtType = :type " +
+           "AND d.status IN :statuses AND d.deletedAt IS NULL")
+    BigDecimal calculateTotalRemainingByTypeAndStatusIn(@Param("userId") UUID userId, @Param("type") DebtType type,
+                                                       @Param("statuses") java.util.Collection<DebtStatus> statuses);
+
+    /** Open debts past their due date with something left to pay: count and remaining. */
+    @Query("SELECT COUNT(d), COALESCE(SUM(d.principalAmount - (d.paidAmount - d.interestPaid)), 0) FROM Debt d " +
+           "WHERE d.user.id = :userId AND d.debtType = :type " +
+           "AND d.status IN (com.finance.finance.common.enums.DebtStatus.ACTIVE, com.finance.finance.common.enums.DebtStatus.OVERDUE) " +
+           "AND d.dueDate IS NOT NULL AND d.dueDate < :today " +
+           "AND d.principalAmount - (d.paidAmount - d.interestPaid) > 0 AND d.deletedAt IS NULL")
+    List<Object[]> overdueByType(@Param("userId") UUID userId, @Param("type") DebtType type,
+                                 @Param("today") LocalDate today);
 
     // ==================== Summary Calculations ====================
 
@@ -147,7 +172,7 @@ public interface DebtRepository extends JpaRepository<Debt, UUID> {
      */
     @Query("SELECT COALESCE(SUM(d.paymentAmount), 0) FROM Debt d " +
            "WHERE d.user.id = :userId AND d.debtType = 'BORROWING' " +
-           "AND d.status = 'ACTIVE' AND d.deletedAt IS NULL " +
+           "AND d.status IN ('ACTIVE', 'OVERDUE') AND d.deletedAt IS NULL " +
            "AND d.paymentFrequency = 'MONTHLY' " +
            "AND d.paymentAmount IS NOT NULL")
     BigDecimal calculateTotalMonthlyPayment(@Param("userId") UUID userId);

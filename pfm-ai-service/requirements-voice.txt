@@ -1,0 +1,3 @@
+# CPU inference and explicit Uvicorn websocket transport for Voice v1.
+onnxruntime==1.23.2
+websockets==15.0.1

@@ -956,6 +956,8 @@ public class TransactionService {
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
         Long transactionCount = 0L;
+        Integer incomeCount = null;
+        Integer expenseCount = null;
         Object raw = transactionRepository.getRecognizedSummary(userId, fromDate, toDate, accountId);
         Object[] summaryData = null;
         if (raw instanceof Object[] arr) {
@@ -969,6 +971,10 @@ public class TransactionService {
             totalIncome = toBigDecimal(summaryData[0]);
             totalExpense = toBigDecimal(summaryData[1]);
             if (summaryData[2] instanceof Number num) transactionCount = num.longValue();
+            if (summaryData.length >= 5) {
+                incomeCount = ((Number) summaryData[3]).intValue();
+                expenseCount = ((Number) summaryData[4]).intValue();
+            }
         }
         
         // Calculate net cash flow
@@ -1023,6 +1029,8 @@ public class TransactionService {
                 .walletNetCashFlow(walletIn.subtract(walletOut))
                 .averageDailyExpense(averageDailyExpense)
                 .transactionCount(transactionCount.intValue())
+                .incomeCount(incomeCount)
+                .expenseCount(expenseCount)
                 .largestExpense(largestExpense)
                 .mostFrequentCategory(mostFrequentCategory)
                 .build();
@@ -1061,20 +1069,34 @@ public class TransactionService {
         // Get by period (flow by day or month)
         List<TransactionSummaryResponse.PeriodItemDto> byPeriod = new ArrayList<>();
         try {
-            boolean isDaily = "day".equalsIgnoreCase(groupBy);
-            List<Object[]> flowData = transactionRepository.getRecognizedPeriods(userId, fromDate, toDate, accountId,
-                    isDaily ? "YYYY-MM-DD" : "YYYY-MM");
+            // Labels: day YYYY-MM-DD, week = its Monday (YYYY-MM-DD, as the child wallet ledger),
+            // month YYYY-MM, year YYYY. Anything else keeps the former monthly grouping.
+            String granularity = groupBy == null ? "month" : groupBy.toLowerCase(java.util.Locale.ROOT);
+            boolean weekly = "week".equals(granularity);
+            String pattern = switch (granularity) {
+                case "day", "week" -> "YYYY-MM-DD";
+                case "year" -> "YYYY";
+                default -> "YYYY-MM";
+            };
+            List<Object[]> flowData = transactionRepository.getRecognizedPeriods(userId, fromDate, toDate, accountId, pattern);
+            Map<String, Object[]> buckets = new java.util.TreeMap<>();
             for (Object[] item : flowData) {
-                String dateStr = (String) item[0];
-                BigDecimal inc = toBigDecimal(item[1]);
-                BigDecimal exp = toBigDecimal(item[2]);
-                Number count = (Number) item[3];
+                String label = (String) item[0];
+                if (weekly) label = LocalDate.parse(label).with(java.time.DayOfWeek.MONDAY).toString();
+                Object[] bucket = buckets.computeIfAbsent(label, key -> new Object[]{BigDecimal.ZERO, BigDecimal.ZERO, 0L});
+                bucket[0] = ((BigDecimal) bucket[0]).add(toBigDecimal(item[1]));
+                bucket[1] = ((BigDecimal) bucket[1]).add(toBigDecimal(item[2]));
+                bucket[2] = (Long) bucket[2] + (item[3] instanceof Number count ? count.longValue() : 0L);
+            }
+            for (Map.Entry<String, Object[]> bucket : buckets.entrySet()) {
+                BigDecimal inc = (BigDecimal) bucket.getValue()[0];
+                BigDecimal exp = (BigDecimal) bucket.getValue()[1];
                 byPeriod.add(TransactionSummaryResponse.PeriodItemDto.builder()
-                        .date(dateStr)
+                        .date(bucket.getKey())
                         .income(inc)
                         .expense(exp)
                         .net(inc.subtract(exp))
-                        .transactionCount(count != null ? count.intValue() : 0)
+                        .transactionCount(((Long) bucket.getValue()[2]).intValue())
                         .build());
             }
         } catch (Exception e) {
@@ -1276,15 +1298,24 @@ public class TransactionService {
                filter.getIsExcludedFromReport() != null;
     }
     
+    /**
+     * Totals of the listed transactions: every filter of the list applies. Without any date the
+     * period is the current month (as before); a single bound is kept open as in the list.
+     * The period used is returned with the totals.
+     */
     private TransactionListResponse.SummaryDto calculateSummary(UUID userId, TransactionFilter filter) {
-        LocalDate fromDate = filter.getFromDate() != null ? filter.getFromDate() : LocalDate.now().withDayOfMonth(1);
-        LocalDate toDate = filter.getToDate() != null ? filter.getToDate() : LocalDate.now();
+        boolean noDates = filter.getFromDate() == null && filter.getToDate() == null;
+        LocalDate fromDate = noDates ? LocalDate.now().withDayOfMonth(1) : filter.getFromDate();
+        LocalDate toDate = noDates ? LocalDate.now() : filter.getToDate();
         
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
         int transactionCount = 0;
 
-        Object raw = transactionRepository.getSummary(userId, fromDate, toDate, filter.getAccountId(), filter.getIsExcludedFromReport());
+        String search = filter.getSearch() != null && !filter.getSearch().isBlank() ? filter.getSearch().trim() : null;
+        Object raw = transactionRepository.getFilteredSummary(userId, fromDate, toDate, filter.getAccountId(),
+                filter.getCategoryId(), filter.getTransactionType(), filter.getMinAmount(), filter.getMaxAmount(),
+                filter.getCategoryStatus(), filter.getIsExcludedFromReport(), search);
         Object[] summaryData = null;
         if (raw instanceof Object[] arr) {
             if (arr.length > 0 && arr[0] instanceof Object[] nested) {
@@ -1306,6 +1337,8 @@ public class TransactionService {
                 .totalExpense(totalExpense)
                 .netCashFlow(netCashFlow)
                 .transactionCount(transactionCount)
+                .fromDate(fromDate)
+                .toDate(toDate)
                 .build();
     }
 

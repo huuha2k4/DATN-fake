@@ -40,3 +40,27 @@ Thumbs.db
 # Local AI skills
 skills-lock.json
 /.finora-demo-local/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+venv/
+.venv/
+
+# Test artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+coverage/
+
+# Local database backups
+/backups/
+# Local FinAI acceptance tooling (clone/live Gemini harness, run output, phase scripts): not part of the product
+/acceptance-finai/
+/tests/finai-acceptance/
+/tests/finai-p0/
+/tests/finai-p1/
+/tests/finai-voice/
+/tests/finai-security/

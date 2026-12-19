@@ -67,7 +67,7 @@ export const budgetApi = {
     return fetchMobileWithCache(
       `budgets:monthly:${year}-${month}`,
       async () => {
-        const url = `${API_BASE_URL}/budgets?year=${year}&month=${month}`;
+        const url = `${API_BASE_URL}/budgets?year=${year}&month=${month}&periodType=MONTHLY`;
         const res = await authFetch(url);
 
         if (!res.ok) {

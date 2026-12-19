@@ -2,7 +2,10 @@
   "expo": {
     "name": "Finora",
     "slug": "finora-personal-finance",
-    "scheme": ["finora", "com.finora.app"],
+    "scheme": [
+      "finora",
+      "com.finora.app"
+    ],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/modules/app/assets/icon.png",
@@ -27,7 +30,8 @@
       "expo-status-bar",
       "@react-native-community/datetimepicker",
       "expo-secure-store",
-      "expo-image"
+      "expo-image",
+      "expo-audio"
     ]
   }
 }

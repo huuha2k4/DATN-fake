@@ -47,10 +47,11 @@ public interface ChildWalletRepository extends JpaRepository<ChildWallet, UUID> 
                   AND COALESCE(entry.responded_at, entry.created_at) < :toExclusive
             ), 0) AS "allowanceReceived"
             FROM core.child_wallets wallet
-            WHERE wallet.user_id = :userId AND wallet.deleted_at IS NULL
+            WHERE wallet.user_id = :userId AND wallet.id = :walletId AND wallet.deleted_at IS NULL
             """, nativeQuery = true)
     Optional<AllowanceSummary> findAllowanceSummary(
             @Param("userId") UUID userId,
+            @Param("walletId") UUID walletId,
             @Param("fromInclusive") Instant fromInclusive,
             @Param("toExclusive") Instant toExclusive);
 

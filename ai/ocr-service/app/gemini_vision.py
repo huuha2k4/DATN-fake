@@ -57,8 +57,8 @@ def _generate(payload, prompt, key, timeout, request_id=None):
     if os.getenv("AI_GATEWAY_ENABLED") != "1":
         return _send(payload, key, timeout)
 
-    from ai_gateway import attempt_limit, estimate_text, gateway
-    from gateway_ops import context, operation
+    from gateway.ai_gateway import attempt_limit, estimate_text, gateway
+    from gateway.gateway_ops import context, operation
 
     deadline = time.monotonic() + timeout
     image_reserve = int(os.getenv("GEMINI_VISION_IMAGE_TOKEN_ESTIMATE", "2048"))
@@ -76,7 +76,7 @@ def _generate(payload, prompt, key, timeout, request_id=None):
 def is_gemini_vision_available() -> bool:
     """Kiểm tra xem hệ thống có API key của Gemini không."""
     if os.getenv("AI_GATEWAY_ENABLED") == "1":
-        from ai_gateway import GatewayError, gateway
+        from gateway.ai_gateway import GatewayError, gateway
         try:
             return bool(gateway().credentials)
         except GatewayError:

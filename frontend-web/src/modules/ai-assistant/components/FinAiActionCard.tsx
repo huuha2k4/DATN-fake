@@ -28,8 +28,8 @@ export function FinAiActionCard({
   const isFailed = status === 'FAILED';
 
   const formatCurrency = (amount?: number) => {
-    if (amount == null) return '0 ₫';
-    return Number(amount).toLocaleString('vi-VN') + ' ₫';
+    const currency = String(preview.currency || preview.currencyCode || 'VND');
+    return Number(amount ?? 0).toLocaleString('vi-VN') + (currency === 'VND' ? ' ₫' : ` ${currency}`);
   };
 
   const formatDateDisplay = (rawDate?: string | null) => {
@@ -125,7 +125,9 @@ export function FinAiActionCard({
       create_group_transaction: 'Đề xuất chi tiêu nhóm', contribute_group_fund: 'Đề xuất nộp quỹ nhóm',
       create_child_spend: 'Đề xuất chi tiêu ví trẻ em', deposit_child_wallet: 'Đề xuất cấp tiền ví trẻ em',
     };
-    const subTitle = actionLabels[toolName] || (toolName === 'create_budget' ? 'Đề xuất ngân sách' : 'Đề xuất giao dịch');
+    const budgetLabels = { MERGE: 'Thêm danh mục vào ngân sách', SET: 'Đặt lại hạn mức', INCREASE: 'Cộng thêm hạn mức', CREATE: 'Đề xuất ngân sách' };
+    const subTitle = toolName === 'create_budget' ? budgetLabels[preview.budgetOperation ?? 'CREATE']
+      : actionLabels[toolName] || 'Đề xuất giao dịch';
     const mainTitle = actionLabels[toolName]
       ? (preview.entityName || preview.name || title)
       : toolName === 'create_budget' ? (preview.name || 'Ngân sách') : typeLabel;
@@ -248,9 +250,10 @@ export function FinAiActionCard({
       <div className="action-card-body">
         {/* Hạn mức banner */}
         <div className="action-amount-box">
-          <span className="amount-label">Tổng hạn mức</span>
+          <span className="amount-label">{preview.afterTotalAmount != null ? 'Tổng hạn mức sau xác nhận'
+            : preview.budgetOperation === 'MERGE' ? 'Hạn mức thêm' : 'Tổng hạn mức'}</span>
           <span className="amount-number budget">
-            {formatCurrency(preview.totalAmount)}
+            {formatCurrency(preview.afterTotalAmount ?? preview.totalAmount)}
           </span>
         </div>
 
@@ -259,7 +262,7 @@ export function FinAiActionCard({
             <div className="action-detail-item">
               <div className="item-left">
                 <span className="item-icon"><FinanceIcon name="wallet" size={16} /></span>
-                <span className="item-label">Tên ngân sách</span>
+                <span className="item-label">{preview.budgetOperation === 'MERGE' ? 'Ngân sách nhận thêm' : 'Tên ngân sách'}</span>
               </div>
               <span className="item-value">{preview.name}</span>
             </div>
@@ -291,7 +294,9 @@ export function FinAiActionCard({
                     <span className="budget-cat-name">
                       {item.categoryName || item.category || 'Chung'}
                     </span>
-                    <span className="budget-cat-amt">{formatCurrency(item.amount)}</span>
+                    <span className="budget-cat-amt">
+                      {item.beforeAmount != null && `${formatCurrency(item.beforeAmount)} → `}{formatCurrency(item.amount)}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -303,6 +308,7 @@ export function FinAiActionCard({
   };
 
   const renderGenericPreview = () => {
+    const isGoal = toolName === 'create_goal';
     const isDebt = preview.entityType === 'DEBT' || action.toolName === 'create_debt' || toolName === 'create_debt';
     const isInstallment = isDebt && Boolean(
       preview.paymentFrequency &&
@@ -329,12 +335,30 @@ export function FinAiActionCard({
         ['Đối tượng', preview.entityName || preview.name],
         ['Loại', preview.goalType || preview.debtType || preview.scheduleType || preview.accountType || preview.paymentFrequency],
         ['Ví / tài khoản', preview.accountName],
-        ['Ngày thực hiện', preview.date || preview.targetDate || (!preview.nextPaymentDate ? preview.startDate : null)],
+        ['Hạn chót', isGoal ? (preview.targetDate ? formatDateDisplay(preview.targetDate) : 'Không đặt hạn') : null],
+        ['Ngày thực hiện', isGoal ? null : preview.date || preview.targetDate || (!preview.nextPaymentDate ? preview.startDate : null)],
+        ['Ví đích', preview.toAccountName],
+        ['Nhóm', preview.groupName],
+        ['Nguồn tiền', preview.sourceAccountName],
+        ['Danh mục', toolName === 'create_group_transaction' ? null : preview.categoryName],
+        ['Gốc thanh toán', preview.principalPaid == null ? null : formatCurrency(preview.principalPaid)],
+        ['Lãi thanh toán', preview.interestPaid == null ? null : formatCurrency(preview.interestPaid)],
         ['Ngày kỳ đầu', preview.nextPaymentDate],
         ['Ngày kỳ cuối', preview.dueDate],
         ['Số tiền mỗi kỳ', preview.paymentAmount != null ? formatCurrency(preview.paymentAmount) : null],
         ['Trước → sau', preview.beforeAmount != null && preview.afterAmount != null
           ? `${formatCurrency(preview.beforeAmount)} → ${formatCurrency(preview.afterAmount)}` : null],
+        ['Hạn mức tín dụng', preview.creditLimit == null ? null : formatCurrency(preview.creditLimit)],
+        ['Kỳ đóng góp', preview.periodName || (toolName === 'contribute_group_fund' && !preview.periodId ? 'Ngoài kỳ' : null)],
+        ['Lịch lặp', preview.beforeRecurrenceText && preview.recurrenceText
+          ? `${preview.beforeRecurrenceText} → ${preview.recurrenceText}` : preview.recurrenceText],
+        ['Ngưỡng cảnh báo', preview.beforeAlertThreshold !== preview.afterAlertThreshold && preview.afterAlertThreshold != null
+          ? `${preview.beforeAlertThreshold ?? '—'}% → ${preview.afterAlertThreshold}%` : null],
+        ['Chuyển dư sang kỳ sau', preview.beforeRolloverEnabled !== preview.afterRolloverEnabled
+          ? (preview.afterRolloverEnabled ? 'Có' : 'Không') : null],
+        ['Tự động ghi giao dịch', preview.autoExecute == null ? null : preview.autoExecute ? 'Có' : 'Không'],
+        ['Tên trước → sau', preview.beforeName && preview.afterName && preview.beforeName !== preview.afterName
+          ? `${preview.beforeName} → ${preview.afterName}` : null],
         ['Ghi chú', preview.note || description],
       ];
     }

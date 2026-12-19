@@ -87,11 +87,17 @@ class FinAiActionServiceTest {
         when(actions.findOwnedForUpdate(action.getId(), userId))
                 .thenReturn(Optional.of(action), Optional.of(rolledBack));
         when(actions.findByIdAndUserId(action.getId(), userId)).thenReturn(Optional.of(rolledBack));
-        when(executor.executeWrite(any(), any(), anyMap())).thenThrow(new BusinessException("Budget now overlaps"));
+        when(executor.executeWrite(any(), any(), anyMap())).thenThrow(new BusinessException("Budget now overlaps: INSERT INTO private_fixture -- audit-canary"));
         var response = service.confirm(userId, action.getId());
         assertEquals(FinAiActionStatus.FAILED, response.getStatus());
         assertNull(response.getResult());
-        assertTrue(response.getError().contains("overlaps"));
+        assertNotNull(response.getError());
+        assertFalse(response.getError().contains("audit-canary"));
+        assertNull(response.getExecutedAt());
+        assertEquals("The business operation was rejected.", rolledBack.getError());
+        verify(audits).save(argThat(audit -> "FAILED".equals(audit.getEvent())
+                && "FINAI_EXECUTION_REJECTED The business operation was rejected.".equals(audit.getDetail())));
+        verify(audits, never()).save(argThat(audit -> "EXECUTED".equals(audit.getEvent())));
     }
 
     @Test

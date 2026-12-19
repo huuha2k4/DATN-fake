@@ -170,6 +170,7 @@ export const KidWalletTab: React.FC<KidWalletTabProps> = ({
 
                   {/* Số dư ví + Mũi tên */}
                   <View style={styles.balanceCol}>
+                    {wallet.access !== 'DEPOSIT_ONLY' && (
                     <Text
                       style={[
                         styles.balanceText,
@@ -178,6 +179,7 @@ export const KidWalletTab: React.FC<KidWalletTabProps> = ({
                     >
                       {formatVND(wallet.balance)} đ
                     </Text>
+                    )}
                     <FinanceIcon
                       name="chevron-right"
                       size={16}

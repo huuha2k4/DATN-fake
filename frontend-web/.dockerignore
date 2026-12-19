@@ -3,5 +3,8 @@ dist/
 .git
 .gitignore
 *.log
-.env
-.env.local
+.env*
+**/.env*
+coverage/
+test-results/
+playwright-report/

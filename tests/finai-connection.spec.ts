@@ -151,7 +151,6 @@ test('keeps the prompt, distinguishes HTTP errors, and preserves the key on retr
 
 test('shows slow progress, guards rapid submit, and cancels waiting', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.clock.install();
   let requests = 0;
   let release!: () => void;
   const holdRequest = new Promise<void>((resolve) => { release = resolve; });
@@ -169,14 +168,15 @@ test('shows slow progress, guards rapid submit, and cancels waiting', async ({ p
     await expect(page.getByText('FinAI đang suy nghĩ...')).toBeVisible();
     await prompt.fill('Câu hỏi khác');
     await prompt.press('Enter');
-    await page.clock.fastForward(10_500);
-    await expect(page.getByText('FinAI vẫn đang xử lý yêu cầu của bạn...')).toBeVisible();
+    await expect(page.getByText('FinAI vẫn đang xử lý yêu cầu của bạn...')).toBeVisible({ timeout: 12_000 });
     expect(requests).toBe(1);
     await prompt.fill('');
-    await page.getByRole('button', { name: 'Hủy chờ' }).click();
+    const stop = page.getByRole('button', { name: 'Dừng phản hồi' });
+    await expect(stop).toBeVisible();
+    await stop.click();
     await expect(prompt).toHaveValue('Câu hỏi xử lý chậm');
     await expect(page.getByText(/Không thể kết nối đến máy chủ/)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Hủy chờ' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Dừng phản hồi' })).toHaveCount(0);
   } finally {
     release();
   }
@@ -193,8 +193,10 @@ test('reports a real network failure separately from an HTTP outage', async ({ p
   await prompt.fill('Mạng và HTTP');
   await prompt.press('Enter');
   await expect(page.getByText(/kiểm tra kết nối mạng/i)).toBeVisible();
+  await expect(prompt).toHaveValue('Mạng và HTTP');
   await prompt.press('Enter');
   await expect(page.getByText(/Dịch vụ AI đang tạm gián đoạn/)).toBeVisible();
+  expect(attempts).toBe(2);
 });
 
 test('renders trusted clarification choices and disables them after selection', async ({ page }) => {
@@ -226,4 +228,66 @@ test('renders trusted clarification choices and disables them after selection', 
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual({ message: 'Nhóm phòng trọ', conversationId: 'test-group-chat',
     draftId: 'server-draft', optionId: 'group-1' });
+});
+
+test('deletes a FinAI conversation only after confirmation and clears the active chat', async ({ page }) => {
+  const id = '00000000-0000-4000-8000-000000000501';
+  const title = 'Cuộc trò chuyện kiểm thử xóa';
+  let deleted = 0;
+  await page.route('**/api/v1/finai/conversations', route => route.fulfill({
+    json: deleted ? [] : [{ conversationId: id, title }],
+  }));
+  await page.route(`**/api/v1/finai/conversations/${id}`, async route => {
+    if (route.request().method() === 'DELETE') {
+      deleted++;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { conversationId: id, messages: [
+      { id: 'test-message', author: 'assistant', text: 'Nội dung hội thoại kiểm thử xóa' },
+    ], actions: [] } });
+  });
+  await page.goto(`${origin}/ai-assistant`);
+  await page.locator('.walkthrough-content-topbar button').click({ timeout: 2000 }).catch(() => {});
+  await page.getByText(title, { exact: true }).click();
+  await expect(page.getByText('Nội dung hội thoại kiểm thử xóa')).toBeVisible();
+  const remove = page.getByRole('button', { name: `Xóa cuộc trò chuyện ${title}` });
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.click();
+  expect(deleted).toBe(0);
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByText('Nội dung hội thoại kiểm thử xóa')).toHaveCount(0);
+  expect(deleted).toBe(1);
+});
+
+test('monthly budget setup skips configured categories and preserves the entered total', async ({ page }) => {
+  const posts: Array<{categoryId: string; amount: number}> = [];
+  let listType: string | null = null;
+  await page.route('**/api/v1/budgets?*', route => {
+    listType = new URL(route.request().url()).searchParams.get('periodType');
+    return route.fulfill({ json: { data: { budgets: [{ id: 'monthly' }] } } });
+  });
+  await page.route('**/api/v1/budgets/monthly', route => route.fulfill({ json: { data: {
+    id: 'monthly', totalAmount: 1000, spentAmount: 0, remaining: 1000, percentageUsed: 0,
+    items: [{ id: 'allocated', categoryId: 'used', category: { id: 'used', name: 'Ăn uống đã có' }, amount: 1000 }],
+  } } }));
+  await page.route(/\/api\/v1\/categories(?:\?|$)/, route => route.fulfill({ json: { data: { categories: [
+    { id: 'used', name: 'Ăn uống đã có' }, { id: 'new-one', name: 'Đi lại' }, { id: 'new-two', name: 'Học tập' },
+  ] } } }));
+  await page.route('**/api/v1/budgets/category-item?*', route => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { data: {} } });
+  });
+  await page.goto(`${origin}/budget`);
+  await page.locator('.walkthrough-content-topbar button').click({ timeout: 2000 }).catch(() => {});
+  await page.getByRole('button', { name: 'Thêm ngân sách', exact: true }).click();
+  const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Lưu ngân sách' }) });
+  await expect(form.getByRole('button', { name: 'Đi lại' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Ăn uống đã có' })).toHaveCount(0);
+  await form.getByRole('button', { name: 'Chọn tất cả' }).click();
+  await form.getByPlaceholder('Ví dụ: 2,500,000').fill('1001');
+  await form.getByRole('button', { name: 'Lưu ngân sách' }).click();
+  await expect.poll(() => posts.map(({ categoryId, amount }) => [categoryId, amount])).toEqual([['new-one', 501], ['new-two', 500]]);
+  expect(listType).toBe('MONTHLY');
 });

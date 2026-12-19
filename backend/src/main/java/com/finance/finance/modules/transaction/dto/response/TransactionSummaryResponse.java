@@ -45,6 +45,8 @@ public class TransactionSummaryResponse {
         private BigDecimal walletNetCashFlow;
         private BigDecimal averageDailyExpense;
         private Integer transactionCount;
+        private Integer incomeCount;
+        private Integer expenseCount;
         private LargestExpenseDto largestExpense;
         private MostFrequentCategoryDto mostFrequentCategory;
     }

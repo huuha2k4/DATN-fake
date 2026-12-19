@@ -30,6 +30,7 @@ export default defineConfig(({ mode }) => {
       hmr: false,
       proxy: {
         '/ws/realtime': { target: backendTarget, ws: true, changeOrigin: true },
+        ...(env.VITE_FINAI_VOICE_ENABLED === 'true' ? { '/ws/voice': { target: backendTarget, ws: true } } : {}),
         '/api': {
           target: backendTarget,
           changeOrigin: true,

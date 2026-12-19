@@ -355,6 +355,8 @@ export interface GroupInvitationResponse {
 
 export interface ChildWalletResponse {
   id: string;
+  /** CHILD, GUARDIAN, or DEPOSIT_ONLY: a member who may only top up sees no balance or history. */
+  access?: 'CHILD' | 'GUARDIAN' | 'DEPOSIT_ONLY';
   groupId: string;
   userId?: string;
   childUsername?: string;

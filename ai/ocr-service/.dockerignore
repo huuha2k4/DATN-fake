@@ -13,6 +13,8 @@
 !classify_data/
 !classify_data/brands.csv
 !classify_data/taxonomy.json
-!classify_data/user_memory.db
+**/.env*
+**/*.db
+**/*.db-*
 **/__pycache__
 **/*.py[cod]

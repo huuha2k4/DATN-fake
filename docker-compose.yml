@@ -5,6 +5,7 @@ x-gemini-gateway-env: &gemini-gateway-env
   GEMINI_QUOTA_MODEL_ALIASES: ${GEMINI_QUOTA_MODEL_ALIASES:-}
   GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
   AI_GATEWAY_REDIS_HOST: redis
+  AI_GATEWAY_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
   AI_GATEWAY_REDIS_NAMESPACE: ${AI_GATEWAY_REDIS_NAMESPACE:-finora:gemini:v1}
   AI_GATEWAY_QUEUE_SIZE: ${AI_GATEWAY_QUEUE_SIZE:-32}
   AI_GATEWAY_QUEUE_SECONDS: ${AI_GATEWAY_QUEUE_SECONDS:-1.5}
@@ -16,9 +17,9 @@ services:
     image: postgres:15-alpine
     container_name: postgres
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-finance_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       TZ: Asia/Ho_Chi_Minh
       PGTZ: Asia/Ho_Chi_Minh
     # Port chỉ dùng internal, không expose ra ngoài
@@ -27,7 +28,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,14 +40,23 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
-    command: redis-server --appendonly yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+        fi
+        exec redis-server --appendonly yes
     # Port chỉ dùng internal, không expose ra ngoài
     expose:
       - "6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -60,6 +70,7 @@ services:
       context: ./ai/ocr-service
       target: pooled
       additional_contexts:
+        # OCR copies the shared gateway package from the FinAI build context.
         finora_ai: ./pfm-ai-service
     container_name: ocr-service
     environment:
@@ -68,11 +79,22 @@ services:
       OCR_MAX_CONCURRENT_SCANS: ${OCR_MAX_CONCURRENT_SCANS:-1}
       GEMINI_VISION_TIMEOUT_SECONDS: ${GEMINI_VISION_TIMEOUT_SECONDS:-15}
       GEMINI_VISION_IMAGE_TOKEN_ESTIMATE: ${GEMINI_VISION_IMAGE_TOKEN_ESTIMATE:-2048}
+      OCR_USER_MEMORY_DB: /var/lib/finora-ocr/user_memory.db
     expose:
       - "8000"
     volumes:
       # Cache PaddleOCR models (~/.paddleocr) để tránh download lại mỗi lần restart
       - ocr_models:/root/.paddleocr
+      - ocr_memory:/var/lib/finora-ocr
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      start_period: 45s
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      redis:
+        condition: service_healthy
     networks:
       - finance_network
     restart: unless-stopped
@@ -83,19 +105,84 @@ services:
       context: ./pfm-ai-service
       dockerfile: Dockerfile
     container_name: pfm-ai-service
+    # The image owns its command (api.main:app). Older rollback images keep their own CMD.
     environment:
+      FINAI_VOICE_ENABLED: "${FINAI_VOICE_ENABLED:-false}"
+      FINAI_STT_ENABLED: "${FINAI_STT_ENABLED:-false}"
+      FINAI_TTS_ENABLED: "${FINAI_TTS_ENABLED:-false}"
+      GROQ_API_KEY_1: "${GROQ_API_KEY_1:-}"
+      GROQ_API_KEY_2: "${GROQ_API_KEY_2:-}"
+      GROQ_API_KEY_3: "${GROQ_API_KEY_3:-}"
+      GROQ_API_KEY_4: "${GROQ_API_KEY_4:-}"
+      GROQ_API_KEY_5: "${GROQ_API_KEY_5:-}"
+      GROQ_STT_KEY_GROUPS: "${GROQ_STT_KEY_GROUPS:-}"
+      GROQ_STT_QUOTAS: "${GROQ_STT_QUOTAS:-}"
+      FINAI_STT_MODEL: "${FINAI_STT_MODEL:-whisper-large-v3}"
+      FINAI_STT_LANGUAGE: "${FINAI_STT_LANGUAGE:-vi}"
+      FINAI_STT_TEMPERATURE: "${FINAI_STT_TEMPERATURE:-0}"
+      FINAI_STT_PROMPT_FILE: "${FINAI_STT_PROMPT_FILE:-/run/finai/voice/stt-prompt.txt}"
+      FINAI_STT_MAX_AUDIO_BYTES: "${FINAI_STT_MAX_AUDIO_BYTES:-1048576}"
+      FINAI_STT_MAX_AUDIO_SECONDS: "${FINAI_STT_MAX_AUDIO_SECONDS:-30}"
+      FINAI_STT_MAX_CONCURRENT: "${FINAI_STT_MAX_CONCURRENT:-2}"
+      FINAI_STT_MAX_WAITERS: "${FINAI_STT_MAX_WAITERS:-2}"
+      FINAI_STT_QUEUE_TIMEOUT_MS: "${FINAI_STT_QUEUE_TIMEOUT_MS:-350}"
+      FINAI_STT_CONNECT_TIMEOUT_MS: "${FINAI_STT_CONNECT_TIMEOUT_MS:-3000}"
+      FINAI_STT_ATTEMPT_TIMEOUT_MS: "${FINAI_STT_ATTEMPT_TIMEOUT_MS:-12000}"
+      FINAI_STT_DEADLINE_MS: "${FINAI_STT_DEADLINE_MS:-15000}"
+      FINAI_STT_MAX_ATTEMPTS: "${FINAI_STT_MAX_ATTEMPTS:-1}"
+      FINAI_STT_BREAKER_FAILURES: "${FINAI_STT_BREAKER_FAILURES:-3}"
+      FINAI_STT_BREAKER_COOLDOWN_SECONDS: "${FINAI_STT_BREAKER_COOLDOWN_SECONDS:-30}"
+      SPEECHIFY_API_KEY: "${SPEECHIFY_API_KEY:-}"
+      SPEECHIFY_TTS_MAX_TEXT_CHARS: "${SPEECHIFY_TTS_MAX_TEXT_CHARS:-1800}"
+      SPEECHIFY_TTS_MAX_AUDIO_BYTES: "${SPEECHIFY_TTS_MAX_AUDIO_BYTES:-2880000}"
+      SPEECHIFY_TTS_LOCAL_RPM: "${SPEECHIFY_TTS_LOCAL_RPM:-50}"
+      FINAI_TTS_MAX_CONCURRENT: "${FINAI_TTS_MAX_CONCURRENT:-2}"
+      FINAI_TTS_MAX_WAITERS: "${FINAI_TTS_MAX_WAITERS:-2}"
+      FINAI_TTS_QUEUE_TIMEOUT_MS: "${FINAI_TTS_QUEUE_TIMEOUT_MS:-350}"
+      FINAI_TTS_CONNECT_TIMEOUT_MS: "${FINAI_TTS_CONNECT_TIMEOUT_MS:-3000}"
+      FINAI_TTS_FIRST_AUDIO_TIMEOUT_MS: "${FINAI_TTS_FIRST_AUDIO_TIMEOUT_MS:-6000}"
+      FINAI_TTS_IDLE_TIMEOUT_MS: "${FINAI_TTS_IDLE_TIMEOUT_MS:-4000}"
+      FINAI_TTS_DEADLINE_MS: "${FINAI_TTS_DEADLINE_MS:-15000}"
+      FINAI_TTS_BREAKER_FAILURES: "${FINAI_TTS_BREAKER_FAILURES:-3}"
+      FINAI_TTS_BREAKER_COOLDOWN_SECONDS: "${FINAI_TTS_BREAKER_COOLDOWN_SECONDS:-30}"
+      FINAI_STT_REDIS_NAMESPACE: "${FINAI_STT_REDIS_NAMESPACE:-finora:voice:stt:v1}"
+      FINAI_TTS_REDIS_NAMESPACE: "${FINAI_TTS_REDIS_NAMESPACE:-finora:voice:tts:v1}"
+      FINAI_VOICE_STATE_WORKERS: "${FINAI_VOICE_STATE_WORKERS:-2}"
+      FINAI_VOICE_TELEMETRY_ENABLED: "${FINAI_VOICE_TELEMETRY_ENABLED:-true}"
+      FINAI_VOICE_WS_ENABLED: "${FINAI_VOICE_WS_ENABLED:-false}"
+      FINAI_VOICE_CHAT_ENABLED: "${FINAI_VOICE_CHAT_ENABLED:-false}"
+      FINAI_VOICE_CHAT_DEADLINE_MS: "${FINAI_VOICE_CHAT_DEADLINE_MS:-30000}"
+      FINAI_VOICE_WS_ALLOW_NATIVE: "${FINAI_VOICE_WS_ALLOW_NATIVE:-false}"
+      FINAI_VOICE_WS_ALLOWED_ORIGINS: "${FINAI_VOICE_WS_ALLOWED_ORIGINS:-}"
+      FINAI_VOICE_INTERNAL_SECRET: "${FINAI_VOICE_INTERNAL_SECRET:-}"
+      FINAI_VOICE_SPRING_INTERNAL_URL: "${FINAI_VOICE_SPRING_INTERNAL_URL:-http://backend:8080}"
+      FINAI_VOICE_TICKET_TTL_S: "${FINAI_VOICE_TICKET_TTL_S:-30}"
+      FINAI_VOICE_WS_MAX_AGE_S: "${FINAI_VOICE_WS_MAX_AGE_S:-600}"
+      FINAI_VOICE_WS_IDLE_S: "${FINAI_VOICE_WS_IDLE_S:-90}"
+      FINAI_VOICE_WS_PING_S: "${FINAI_VOICE_WS_PING_S:-15}"
+      FINAI_VOICE_WS_HEARTBEAT_TIMEOUT_S: "${FINAI_VOICE_WS_HEARTBEAT_TIMEOUT_S:-35}"
+      FINAI_VOICE_WS_LEASE_TTL_S: "${FINAI_VOICE_WS_LEASE_TTL_S:-45}"
+      FINAI_VOICE_AUTH_RECHECK_S: "${FINAI_VOICE_AUTH_RECHECK_S:-10}"
+      FINAI_VOICE_AUTH_TIMEOUT_MS: "${FINAI_VOICE_AUTH_TIMEOUT_MS:-750}"
+      FINAI_VOICE_WS_MAX_SESSIONS: "${FINAI_VOICE_WS_MAX_SESSIONS:-2}"
+      FINAI_VOICE_VAD_WORKERS: "${FINAI_VOICE_VAD_WORKERS:-1}"
+      FINAI_VOICE_WS_STT_DEADLINE_MS: "${FINAI_VOICE_WS_STT_DEADLINE_MS:-15000}"
+      FINAI_VOICE_VAD_PREROLL_MS: "${FINAI_VOICE_VAD_PREROLL_MS:-320}"
+      FINAI_VOICE_VAD_START_MS: "${FINAI_VOICE_VAD_START_MS:-224}"
+      FINAI_VOICE_VAD_END_MS: "${FINAI_VOICE_VAD_END_MS:-704}"
+      FINAI_VOICE_VAD_START_THRESHOLD: "${FINAI_VOICE_VAD_START_THRESHOLD:-0.50}"
+      FINAI_VOICE_VAD_END_THRESHOLD: "${FINAI_VOICE_VAD_END_THRESHOLD:-0.35}"
       <<: *gemini-gateway-env
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URLENCODED:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}}@postgres:5432/${POSTGRES_DB:-finance_db}
       USE_LOCAL_LLM: ${USE_LOCAL_LLM:-false}
       LOCAL_MODEL_NAME: ${LOCAL_MODEL_NAME:-qwen2.5:1.5b}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
       FINAI_BACKEND_URL: http://backend:8080
-      FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:-dev-only-finai-service-secret-change-me}
-      FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:-dev-only-finai-internal-secret-change-me}
+      FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:?Set FINAI_SERVICE_SECRET}
+      FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:?Set FINAI_INTERNAL_SECRET}
       FINAI_MODEL_TIMEOUT_SECONDS: ${FINAI_MODEL_TIMEOUT_SECONDS:-18}
       FINAI_MAX_CONCURRENT_CHATS: ${FINAI_MAX_CONCURRENT_CHATS:-6}
       FINAI_REQUEST_BUDGET_SECONDS: ${FINAI_REQUEST_BUDGET_SECONDS:-60}
-      AI_GATEWAY_LIVE_TEST_VERIFIED: ${AI_GATEWAY_LIVE_TEST_VERIFIED:-0}
       AI_GATEWAY_QUOTA_PROJECTS: ${AI_GATEWAY_QUOTA_PROJECTS:-}
       FINAI_TOOL_TIMEOUT_SECONDS: ${FINAI_TOOL_TIMEOUT_SECONDS:-8}
       FINAI_DEADLINE_RESERVE_SECONDS: ${FINAI_DEADLINE_RESERVE_SECONDS:-2}
@@ -105,9 +192,17 @@ services:
     expose:
       - "8000"
     volumes:
-      - ./pfm-ai-service:/app
+      - ./docs/FINAI_VOICE_STT_PROMPT.txt:/run/finai/voice/stt-prompt.txt:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      start_period: 25s
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - finance_network
@@ -117,26 +212,30 @@ services:
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.prod
     container_name: backend
     environment:
       APP_REALTIME_ENABLED: ${APP_REALTIME_ENABLED:-false}
       APP_REALTIME_ALLOWED_ORIGINS: ${APP_REALTIME_ALLOWED_ORIGINS:-}
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE}
-      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_SERVER}:5432/${POSTGRES_DB}
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SPRING_FLYWAY_VALIDATE_ON_MIGRATE: ${SPRING_FLYWAY_VALIDATE_ON_MIGRATE:-true}
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "false"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-finance_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      SPRING_DATA_REDIS_HOST: ${REDIS_HOST}
-      SPRING_DATA_REDIS_PORT: ${REDIS_PORT}
-      JWT_SECRET: ${JWT_SECRET}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-900000}
       ATTACHMENT_URL_SIGNING_SECRET: ${ATTACHMENT_URL_SIGNING_SECRET:-}
       ATTACHMENT_URL_TTL_SECONDS: ${ATTACHMENT_URL_TTL_SECONDS:-300}
-      WEB_AUTH_COOKIE_SECURE: ${WEB_AUTH_COOKIE_SECURE:-false}
+      WEB_AUTH_COOKIE_SECURE: ${WEB_AUTH_COOKIE_SECURE:-true}
       SUPER_ADMIN_USER: ${SUPER_ADMIN_USER:-}
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
       FINAI_SERVICE_URL: http://pfm-ai-service:8000
+      APP_ANALYTICS_DAILY_BRIEFING_ENABLED: ${APP_ANALYTICS_DAILY_BRIEFING_ENABLED:-true}
       MONITOR_FINAI_URL: http://pfm-ai-service:8000
       MONITOR_TELEMETRY_ENABLED: ${MONITOR_TELEMETRY_ENABLED:-true}
       MONITOR_OCR_URL: http://ocr-service:8000
@@ -144,23 +243,28 @@ services:
       MONITOR_NGINX_URL: http://nginx:80
       MONITOR_FRONTEND_URL: http://frontend-web:80
       MONITOR_MINIO_URL: ${MONITOR_MINIO_URL:-}
-      FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:-dev-only-finai-service-secret-change-me}
-      FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:-dev-only-finai-internal-secret-change-me}
+      FINAI_SERVICE_SECRET: ${FINAI_SERVICE_SECRET:?Set FINAI_SERVICE_SECRET}
+      FINAI_INTERNAL_SECRET: ${FINAI_INTERNAL_SECRET:?Set FINAI_INTERNAL_SECRET}
       FINAI_ACTION_TTL_MINUTES: ${FINAI_ACTION_TTL_MINUTES:-15}
+      FINAI_VOICE_WS_ENABLED: "${FINAI_VOICE_WS_ENABLED:-false}"
+      FINAI_VOICE_CHAT_ENABLED: "${FINAI_VOICE_CHAT_ENABLED:-false}"
+      FINAI_VOICE_CHAT_DEADLINE_MS: "${FINAI_VOICE_CHAT_DEADLINE_MS:-30000}"
+      FINAI_VOICE_INTERNAL_SECRET: "${FINAI_VOICE_INTERNAL_SECRET:-}"
+      FINAI_VOICE_AUTH_TIMEOUT_MS: "${FINAI_VOICE_AUTH_TIMEOUT_MS:-750}"
       FINAI_CONNECT_TIMEOUT_MS: ${FINAI_CONNECT_TIMEOUT_MS:-3000}
       FINAI_READ_TIMEOUT_MS: ${FINAI_READ_TIMEOUT_MS:-70000}
       AI_ANALYTICS_CONNECT_TIMEOUT_MS: ${AI_ANALYTICS_CONNECT_TIMEOUT_MS:-3000}
       AI_ANALYTICS_READ_TIMEOUT_MS: ${AI_ANALYTICS_READ_TIMEOUT_MS:-35000}
       TZ: Asia/Ho_Chi_Minh
       OCR_SERVICE_URL: http://ocr-service:8000
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-      GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID}
-      GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID:-}
+      GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER}
-      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SYSTEM_AUDIT_VIEW_PASSWORD: ${SYSTEM_AUDIT_VIEW_PASSWORD:-}
       SYSTEM_AUDIT_TOKEN_TTL_SECONDS: ${SYSTEM_AUDIT_TOKEN_TTL_SECONDS:-600}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-${JWT_SECRET}}
@@ -168,9 +272,6 @@ services:
     expose:
       - "8080"
     volumes:
-      - ./backend/src:/app/src
-      - ./backend/pom.xml:/app/pom.xml
-      - maven_cache:/root/.m2
       - upload_data:/app/uploads
     depends_on:
       postgres:
@@ -178,7 +279,7 @@ services:
       redis:
         condition: service_healthy
       ocr-service:
-        condition: service_started
+        condition: service_healthy
     networks:
       - finance_network
     restart: unless-stopped
@@ -192,38 +293,39 @@ services:
         - VITE_API_URL=${VITE_API_URL:-/api/v1}
         - VITE_REALTIME_ENABLED=${VITE_REALTIME_ENABLED:-false}
         - VITE_REALTIME_URL=${VITE_REALTIME_URL:-}
-        - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID:-${GOOGLE_CLIENT_ID}}
+        - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID:-${GOOGLE_CLIENT_ID:-}}
         - VITE_FINAI_TIMEOUT_MS=${VITE_FINAI_TIMEOUT_MS:-90000}
         - VITE_AI_ANALYTICS_TIMEOUT_MS=${VITE_AI_ANALYTICS_TIMEOUT_MS:-40000}
+        - VITE_FINAI_VOICE_ENABLED=${VITE_FINAI_VOICE_ENABLED:-false}
     container_name: frontend-web
-    environment:
-      - VITE_API_URL=${VITE_API_URL:-/api/v1}
-      - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID:-${GOOGLE_CLIENT_ID}}
-      - VITE_FINAI_TIMEOUT_MS=${VITE_FINAI_TIMEOUT_MS:-90000}
-      - VITE_AI_ANALYTICS_TIMEOUT_MS=${VITE_AI_ANALYTICS_TIMEOUT_MS:-40000}
     # Port chỉ dùng internal, không expose ra ngoài
     expose:
       - "80"
-    depends_on:
-      - backend
-      - pfm-ai-service
     networks:
       - finance_network
     restart: unless-stopped
 
   # Nginx Reverse Proxy
   nginx:
-    image: nginx:alpine
+    image: nginx:1.31-alpine
     container_name: nginx
     ports:
-      - "${WEB_PORT}:80"
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-1116}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ${FINORA_TRUSTED_PROXY_CONFIG:-./nginx/trusted-proxies.conf}:/etc/nginx/finora-trusted-proxies.conf:ro
     depends_on:
-      - backend
-      - pfm-ai-service
-      - frontend-web
+      backend:
+        condition: service_healthy
+      pfm-ai-service:
+        condition: service_healthy
+      frontend-web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - finance_network
     restart: unless-stopped
@@ -231,10 +333,9 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  maven_cache:
-  frontend_node_modules:
   upload_data:
   ocr_models:
+  ocr_memory:
 
 networks:
   finance_network:

@@ -19,7 +19,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class CreateBudgetRequest {
     
-    @NotBlank(message = "Tên ngân sách không được để trống")
     @Size(min = 1, max = 100, message = "Tên ngân sách phải từ 1-100 ký tự")
     private String name;
     

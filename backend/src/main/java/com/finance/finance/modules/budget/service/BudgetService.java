@@ -26,8 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -51,11 +53,21 @@ public class BudgetService {
      */
     @Transactional
     public BudgetResponse createBudget(UUID userId, CreateBudgetRequest request) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Creating budget for user: {}, name: {}", userId, request.getName());
 
         // Validate dates
         if (request.getEndDate().isBefore(request.getStartDate())) {
             throw new IllegalArgumentException("Ngày kết thúc phải sau ngày bắt đầu");
+        }
+
+        if (request.getPeriodType() == BudgetPeriodType.MONTHLY) {
+            YearMonth month = YearMonth.from(request.getStartDate());
+            request.setName(monthlyBudgetName(month));
+            request.setStartDate(month.atDay(1));
+            request.setEndDate(month.atEndOfMonth());
+        } else if (request.getName() == null || request.getName().isBlank()) {
+            throw new IllegalArgumentException("Tên ngân sách không được để trống");
         }
 
         // Check overlapping budgets (auto-clean empty 0đ shells that have no items)
@@ -93,8 +105,8 @@ public class BudgetService {
                 .endDate(request.getEndDate())
                 .totalAmount(request.getTotalAmount())
                 .currencyCode(request.getCurrencyCode())
-                .rolloverEnabled(request.getRolloverEnabled())
-                .alertThresholdPercentage(request.getAlertThresholdPercentage())
+                .rolloverEnabled(Boolean.TRUE.equals(request.getRolloverEnabled()))
+                .alertThresholdPercentage(Objects.requireNonNullElse(request.getAlertThresholdPercentage(), 80))
                 .spentAmount(BigDecimal.ZERO)
                 .status(BudgetStatus.ON_TRACK)
                 .build();
@@ -112,7 +124,7 @@ public class BudgetService {
                         .budget(budget)
                         .categoryId(itemRequest.getCategoryId())
                         .amount(itemRequest.getAmount())
-                        .alertThresholdPercentage(itemRequest.getAlertThresholdPercentage())
+                        .alertThresholdPercentage(Objects.requireNonNullElse(itemRequest.getAlertThresholdPercentage(), 80))
                         .spentAmount(BigDecimal.ZERO)
                         .alertLevel(AlertLevel.OK)
                         .transactionCount(0)
@@ -178,19 +190,112 @@ public class BudgetService {
      */
     @Transactional
     public BudgetResponse createOrMergeBudget(UUID userId, CreateBudgetRequest request) {
+        return createOrMergeBudget(userId, request, false, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<Budget> findFinAiBudgetMergeTarget(UUID userId, CreateBudgetRequest request) {
+        return budgetRepository.findOverlappingBudgets(
+                userId, request.getPeriodType(), request.getStartDate(), request.getEndDate(), null)
+                .stream().filter(budget -> !isEmptyBudget(budget)).findFirst();
+    }
+
+    private boolean isEmptyBudget(Budget budget) {
+        return (budget.getTotalAmount() == null || budget.getTotalAmount().signum() <= 0)
+                && budgetItemRepository.findAllByBudgetId(budget.getId()).isEmpty();
+    }
+
+    public static String monthlyBudgetName(YearMonth month) {
+        return String.format(Locale.ROOT, "Ngân sách tháng %02d/%d", month.getMonthValue(), month.getYear());
+    }
+
+    private Optional<Budget> monthlyBudget(UUID userId, YearMonth month) {
+        var plans = budgetRepository.findBudgetForMonth(userId, month.getYear(), month.getMonthValue());
+        if (plans.size() > 1) throw new OverlappingBudgetException("Có nhiều kế hoạch tháng. Hãy kiểm tra trong Quản lý ngân sách.");
+        return plans.stream().findFirst();
+    }
+
+    public enum AllocationOperation { ADD, SET, INCREASE }
+
+    public record AllocationChange(UUID categoryId, Integer itemVersion, BigDecimal before, BigDecimal after) {}
+
+    public record MonthlyAllocationPlan(UUID budgetId, Integer version, String name, LocalDate start, LocalDate end,
+                                        BigDecimal afterTotal, List<AllocationChange> changes) {
+        public String revision() {
+            return UUID.nameUUIDFromBytes(toString().getBytes(StandardCharsets.UTF_8)).toString();
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public MonthlyAllocationPlan previewMonthlyAllocation(UUID userId, CreateBudgetRequest request,
+                                                           AllocationOperation operation) {
+        YearMonth month = YearMonth.from(request.getStartDate());
+        Budget budget = monthlyBudget(userId, month).orElse(null);
+        var changes = new ArrayList<AllocationChange>();
+        BigDecimal total = budget == null ? BigDecimal.ZERO : budget.getTotalAmount();
+        for (var item : request.getItems()) {
+            var existing = budget == null ? Optional.<BudgetItem>empty() : budget.getItems().stream()
+                    .filter(row -> row.getCategoryId().equals(item.getCategoryId())).findFirst();
+            if (operation == AllocationOperation.ADD && existing.isPresent()) {
+                throw new DuplicateCategoryInBudgetException("Danh mục đã có hạn mức. Bạn muốn đặt thành số tiền mới hay cộng thêm?");
+            }
+            if (operation != AllocationOperation.ADD && existing.isEmpty()) {
+                throw new DuplicateCategoryInBudgetException("Danh mục chưa có hạn mức trong tháng này. Hãy yêu cầu thêm khoản mới.");
+            }
+            BigDecimal before = existing.map(BudgetItem::getAmount).orElse(BigDecimal.ZERO);
+            BigDecimal after = operation == AllocationOperation.INCREASE ? before.add(item.getAmount()) : item.getAmount();
+            changes.add(new AllocationChange(item.getCategoryId(), existing.map(BudgetItem::getVersion).orElse(null), before, after));
+            total = total.add(after.subtract(before));
+        }
+        return new MonthlyAllocationPlan(budget == null ? null : budget.getId(), budget == null ? null : budget.getVersion(),
+                budget == null ? monthlyBudgetName(month) : budget.getName(),
+                budget == null ? month.atDay(1) : budget.getStartDate(), budget == null ? month.atEndOfMonth() : budget.getEndDate(),
+                total, List.copyOf(changes));
+    }
+
+    @Transactional
+    public BudgetResponse applyMonthlyAllocation(UUID userId, CreateBudgetRequest request, AllocationOperation operation,
+                                                  String expectedRevision) {
+        budgetRepository.lockBudgetWrites(userId);
+        var current = previewMonthlyAllocation(userId, request, operation);
+        if (!current.revision().equals(expectedRevision)) {
+            throw new OverlappingBudgetException("Hạn mức hoặc kế hoạch đích đã thay đổi. Hãy tạo lại đề xuất.");
+        }
+        if (current.budgetId() == null) return createBudget(userId, request);
+        Budget budget = budgetRepository.findByIdAndUserId(current.budgetId(), userId).orElseThrow();
+        for (int index = 0; index < request.getItems().size(); index++) {
+            var item = request.getItems().get(index);
+            var change = current.changes().get(index);
+            if (operation == AllocationOperation.ADD) {
+                addBudgetItem(userId, budget.getId(), BudgetItemRequest.builder().categoryId(item.getCategoryId())
+                        .amount(change.after()).alertThresholdPercentage(item.getAlertThresholdPercentage()).build());
+            } else {
+                var existing = budget.getItems().stream().filter(row -> row.getCategoryId().equals(item.getCategoryId()))
+                        .findFirst().orElseThrow();
+                updateBudgetItem(userId, budget.getId(), existing.getId(), UpdateBudgetItemRequest.builder()
+                        .amount(change.after()).version(change.itemVersion()).build());
+            }
+        }
+        return getBudgetById(userId, budget.getId());
+    }
+
+    @Transactional
+    public BudgetResponse createOrMergeBudget(UUID userId, CreateBudgetRequest request, boolean verifyTarget,
+                                               UUID expectedBudgetId) {
+        budgetRepository.lockBudgetWrites(userId);
         List<Budget> overlapping = budgetRepository.findOverlappingBudgets(
                 userId, request.getPeriodType(), request.getStartDate(), request.getEndDate(), null);
-        Budget nonEmptyExisting = null;
-        for (Budget existing : overlapping) {
-            List<BudgetItem> existingItems = budgetItemRepository.findAllByBudgetId(existing.getId());
-            boolean isEmptyShell = (existing.getTotalAmount() == null || existing.getTotalAmount().signum() <= 0)
-                    && existingItems.isEmpty();
-            if (isEmptyShell) {
-                existing.setDeletedAt(LocalDateTime.now());
-                budgetRepository.save(existing);
-            } else if (nonEmptyExisting == null) {
-                nonEmptyExisting = existing;
-            }
+        List<Budget> empty = overlapping.stream().filter(this::isEmptyBudget).toList();
+        Budget nonEmptyExisting = overlapping.stream().filter(existing -> !empty.contains(existing)).findFirst().orElse(null);
+        UUID actualBudgetId = nonEmptyExisting == null ? null : nonEmptyExisting.getId();
+        if (verifyTarget && !Objects.equals(expectedBudgetId, actualBudgetId)) {
+            throw new com.finance.finance.common.exception.BusinessException(
+                    "Ngân sách đích đã thay đổi. Hãy tạo lại đề xuất.",
+                    "FINAI_STALE_PROPOSAL", org.springframework.http.HttpStatus.CONFLICT);
+        }
+        for (Budget existing : empty) {
+            existing.setDeletedAt(LocalDateTime.now());
+            budgetRepository.save(existing);
         }
 
         if (nonEmptyExisting == null) {
@@ -225,14 +330,15 @@ public class BudgetService {
         LocalDate startDate = LocalDate.of(year, month, 1);
         LocalDate endDate = startDate.plusMonths(1).minusDays(1);
 
-        List<Budget> existingBudgets = budgetRepository.findBudgetForMonth(userId, year, month);
+        budgetRepository.lockBudgetWrites(userId);
+        var existingBudget = monthlyBudget(userId, YearMonth.of(year, month));
         Budget targetBudget;
 
-        if (!existingBudgets.isEmpty()) {
-            targetBudget = existingBudgets.get(0);
+        if (existingBudget.isPresent()) {
+            targetBudget = existingBudget.get();
         } else {
             // Tự động tạo ngân sách khung cho tháng
-            String budgetName = String.format("Ngân sách Tháng %02d/%d", month, year);
+            String budgetName = monthlyBudgetName(YearMonth.of(year, month));
             targetBudget = Budget.builder()
                     .userId(userId)
                     .name(budgetName)
@@ -258,6 +364,13 @@ public class BudgetService {
     @Transactional(readOnly = true)
     public BudgetListResponse getBudgets(UUID userId, BudgetStatus status, 
                                         BudgetPeriodType periodType, Integer year, Integer month) {
+        return getBudgets(userId, status, periodType, year, month, false);
+    }
+
+    @Transactional(readOnly = true)
+    public BudgetListResponse getBudgets(UUID userId, BudgetStatus status,
+                                        BudgetPeriodType periodType, Integer year, Integer month,
+                                        boolean filterStatusWithPeriod) {
         log.info("Getting budgets for user: {}", userId);
 
         List<Budget> budgets;
@@ -267,9 +380,21 @@ public class BudgetService {
             budgets = budgetRepository.findByUserIdWithFilters(userId, null, periodType);
         }
 
+        return summarizeBudgets(budgets, status, filterStatusWithPeriod || year == null, filterStatusWithPeriod);
+    }
+
+    @Transactional(readOnly = true)
+    public BudgetListResponse getFinAiBudgetsInWindow(UUID userId, BudgetStatus status,
+                                                     BudgetPeriodType periodType, LocalDate from, LocalDate to) {
+        var budgets = budgetRepository.findFinAiBudgetsInWindow(userId, periodType, from, to);
+        return summarizeBudgets(budgets, status, true, true);
+    }
+
+    private BudgetListResponse summarizeBudgets(List<Budget> budgets, BudgetStatus status,
+                                                boolean filterStatus, boolean includeCategoryLimits) {
         List<BudgetListResponse.BudgetSummaryItem> summaryItems = budgets.stream()
-                .map(this::mapToSummaryItem)
-                .filter(item -> year != null || status == null || item.getStatus() == status)
+                .map(budget -> mapToSummaryItem(budget, includeCategoryLimits))
+                .filter(item -> status == null || !filterStatus || item.getStatus() == status)
                 .collect(Collectors.toList());
 
         // Calculate summary
@@ -299,6 +424,7 @@ public class BudgetService {
      */
     @Transactional
     public BudgetResponse updateBudget(UUID userId, UUID budgetId, UpdateBudgetRequest request) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Updating budget: {}", budgetId);
 
         Budget budget = budgetRepository.findByIdAndUserId(budgetId, userId)
@@ -346,6 +472,7 @@ public class BudgetService {
      */
     @Transactional
     public void deleteBudget(UUID userId, UUID budgetId, Integer version) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Deleting budget: {}", budgetId);
 
         Budget budget = budgetRepository.findByIdAndUserId(budgetId, userId)
@@ -435,6 +562,7 @@ public class BudgetService {
     @Transactional
     public BudgetResponse.BudgetItemResponse addBudgetItem(UUID userId, UUID budgetId, 
                                                           BudgetItemRequest request) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Adding budget item to budget: {}", budgetId);
 
         Budget budget = budgetRepository.findByIdAndUserId(budgetId, userId)
@@ -454,7 +582,7 @@ public class BudgetService {
                 .categoryId(request.getCategoryId())
                 .name(request.getName())
                 .amount(request.getAmount())
-                .alertThresholdPercentage(request.getAlertThresholdPercentage())
+                .alertThresholdPercentage(Objects.requireNonNullElse(request.getAlertThresholdPercentage(), 80))
                 .spentAmount(BigDecimal.ZERO)
                 .alertLevel(AlertLevel.OK)
                 .transactionCount(0)
@@ -480,6 +608,7 @@ public class BudgetService {
     @Transactional
     public BudgetResponse.BudgetItemResponse updateBudgetItem(UUID userId, UUID budgetId, 
                                                              UUID itemId, UpdateBudgetItemRequest request) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Updating budget item: {}", itemId);
 
         BudgetItem item = budgetItemRepository.findByIdAndBudgetId(itemId, budgetId)
@@ -519,6 +648,7 @@ public class BudgetService {
      */
     @Transactional
     public void deleteBudgetItem(UUID userId, UUID budgetId, UUID itemId) {
+        budgetRepository.lockBudgetWrites(userId);
         log.info("Deleting budget item: {}", itemId);
 
         // Verify budget ownership
@@ -787,17 +917,8 @@ public class BudgetService {
     }
 
     private BudgetSummaryResponse.Trends calculateTrends(UUID userId) {
-        // TODO: Implement actual trend calculation
-        return BudgetSummaryResponse.Trends.builder()
-                .vsLastMonth(BudgetSummaryResponse.TrendComparison.builder()
-                        .spendingChange(0.0)
-                        .direction("STABLE")
-                        .build())
-                .vsAvg3Months(BudgetSummaryResponse.TrendComparison.builder()
-                        .spendingChange(0.0)
-                        .direction("STABLE")
-                        .build())
-                .build();
+        // No trend calculation exists; report no data instead of a constant 0% / STABLE.
+        return null;
     }
 
     private BudgetListResponse.Summary calculateListSummary(List<BudgetListResponse.BudgetSummaryItem> budgets) {
@@ -818,7 +939,7 @@ public class BudgetService {
                 .build();
     }
 
-    private BudgetListResponse.BudgetSummaryItem mapToSummaryItem(Budget budget) {
+    private BudgetListResponse.BudgetSummaryItem mapToSummaryItem(Budget budget, boolean includeCategoryLimits) {
         long daysRemaining = ChronoUnit.DAYS.between(LocalDate.now(), budget.getEndDate());
         Map<UUID, BigDecimal> spending = actualSpendingByCategory(budget);
         BigDecimal spent = totalBudgetSpending(budget, spending);
@@ -842,11 +963,23 @@ public class BudgetService {
                 .percentageUsed(percentage)
                 .status(budgetStatus(budget, alert))
                 .alertLevel(alert)
+                .overLimit(spent.compareTo(budget.getTotalAmount()) > 0)
                 .daysRemaining((int) daysRemaining)
                 .itemsCount(budget.getItems().size())
                 .categoriesExceeded(exceededCategories.size())
                 .exceededCategories(exceededCategories)
+                .categoryLimits(includeCategoryLimits ? budget.getItems().stream().map(item -> {
+                    BigDecimal actual = spending.getOrDefault(item.getCategoryId(), BigDecimal.ZERO);
+                    return new BudgetListResponse.CategoryLimit(item.getId(), getCategoryName(item.getCategoryId()),
+                            item.getAmount(), actual, item.getAmount().subtract(actual), itemAlert(item, actual), item.getCategoryId());
+                }).toList() : null)
                 .build();
+    }
+
+    private AlertLevel itemAlert(BudgetItem item, BigDecimal spent) {
+        double percentage = budgetPercentage(spent, item.getAmount());
+        if (percentage > 100) return AlertLevel.CRITICAL;
+        return percentage >= item.getAlertThresholdPercentage() ? AlertLevel.WARNING : AlertLevel.OK;
     }
 
     private BudgetResponse mapToResponse(Budget budget, boolean includeDetails) {
@@ -935,12 +1068,7 @@ public class BudgetService {
                 ? itemSpent.divide(item.getAmount(), 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).doubleValue()
                 : 0.0;
 
-        AlertLevel alertLevel = AlertLevel.OK;
-        if (itemPercentage > 100) {
-            alertLevel = AlertLevel.CRITICAL;
-        } else if (itemPercentage >= item.getAlertThresholdPercentage()) {
-            alertLevel = AlertLevel.WARNING;
-        }
+        AlertLevel alertLevel = item.getAmount() == null ? AlertLevel.OK : itemAlert(item, itemSpent);
 
         BigDecimal dailyAverage = elapsedDays > 0 ?
                 itemSpent.divide(BigDecimal.valueOf(elapsedDays), 2, RoundingMode.HALF_UP) :

@@ -267,7 +267,8 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
 
   // Tổng tài sản khả dụng thực tế
   const totalAssets = accountSummary?.summary?.totalAssets ??
-    accounts.filter(a => a.accountType !== 'CREDIT_CARD').reduce((s, a) => s + (a.balance || 0), 0);
+    accounts.filter(a => a.accountType !== 'CREDIT_CARD' && (!a.currencyCode || a.currencyCode === 'VND'))
+      .reduce((s, a) => s + (a.balance || 0), 0);
 
   // Tính tỷ lệ tăng / giảm % của Tổng số dư khả dụng so với tháng trước kề nó
   // Chuẩn tài chính kế toán:

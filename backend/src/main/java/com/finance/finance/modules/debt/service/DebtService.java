@@ -133,16 +133,15 @@ public class DebtService {
     public DebtListResponse getDebts(UUID userId, DebtType debtType, DebtStatus status) {
         log.info("Getting debts for user: {}, type: {}, status: {}", userId, debtType, status);
 
-        List<Debt> debts;
-
-        if (debtType != null && status != null) {
-            debts = debtRepository.findByUserIdAndTypeAndStatus(userId, debtType, status);
-        } else if (debtType != null) {
-            debts = debtRepository.findByUserIdAndType(userId, debtType);
+        List<Debt> debts = debtType != null
+                ? debtRepository.findByUserIdAndType(userId, debtType)
+                : debtRepository.findAllByUserId(userId);
+        // The status filter uses today's status: OVERDUE is derived from the due date. ACTIVE keeps
+        // its list meaning, every open debt (the web filter has no OVERDUE choice); OVERDUE narrows it.
+        if (status == DebtStatus.ACTIVE) {
+            debts = debts.stream().filter(Debt::isOpen).toList();
         } else if (status != null) {
-            debts = debtRepository.findByUserIdAndStatus(userId, status);
-        } else {
-            debts = debtRepository.findAllByUserId(userId);
+            debts = debts.stream().filter(debt -> debt.getEffectiveStatus() == status).toList();
         }
 
         // Map to summary items
@@ -562,18 +561,23 @@ public class DebtService {
         return nextDate;
     }
 
+    /** Debts still to be paid or collected: stored ACTIVE or OVERDUE. */
+    private static final List<DebtStatus> OPEN_STATUSES = List.of(DebtStatus.ACTIVE, DebtStatus.OVERDUE);
+
     private BigDecimal calculateRemainingByType(UUID userId, DebtType type) {
-        return debtRepository.calculateTotalRemainingByTypeAndStatus(userId, type, DebtStatus.ACTIVE);
+        return debtRepository.calculateTotalRemainingByTypeAndStatusIn(userId, type, OPEN_STATUSES);
     }
 
     private SummaryResponse.DebtTypeSummary calculateTypeSummary(UUID userId, DebtType type) {
-        Long totalCount = debtRepository.countByTypeAndStatus(userId, type, null);
-        Long activeCount = debtRepository.countByTypeAndStatus(userId, type, DebtStatus.ACTIVE);
+        Long totalCount = debtRepository.countByType(userId, type);
+        Long activeCount = debtRepository.countByTypeAndStatusIn(userId, type, OPEN_STATUSES);
         
         BigDecimal totalPrincipal = debtRepository.calculateTotalPrincipalByType(userId, type);
         BigDecimal totalPaid = debtRepository.calculateTotalPaidByType(userId, type);
         BigDecimal totalInterestPaid = debtRepository.calculateTotalInterestPaidByType(userId, type);
-        BigDecimal totalRemaining = debtRepository.calculateTotalRemainingByTypeAndStatus(userId, type, DebtStatus.ACTIVE);
+        BigDecimal totalRemaining = debtRepository.calculateTotalRemainingByTypeAndStatusIn(userId, type, OPEN_STATUSES);
+        List<Object[]> overdueRows = debtRepository.overdueByType(userId, type, LocalDate.now());
+        Object[] overdue = overdueRows.isEmpty() ? new Object[]{0L, BigDecimal.ZERO} : overdueRows.get(0);
 
         BigDecimal monthlyPayment = null;
         if (DebtType.BORROWING.equals(type)) {
@@ -588,6 +592,8 @@ public class DebtService {
                 .totalRemaining(totalRemaining)
                 .monthlyPayment(monthlyPayment)
                 .totalInterestPaid(totalInterestPaid)
+                .overdueCount(((Number) overdue[0]).intValue())
+                .overdueRemaining((BigDecimal) overdue[1])
                 .build();
     }
 
@@ -703,7 +709,7 @@ public class DebtService {
                 .paidAmount(debt.getPaidAmount())
                 .remaining(debt.getRemainingAmount())
                 .percentagePaid(debt.getPercentagePaid())
-                .status(debt.getStatus())
+                .status(debt.getEffectiveStatus())
                 .startDate(debt.getStartDate())
                 .dueDate(debt.getDueDate())
                 .nextPaymentDate(debt.getNextPaymentDate())

@@ -127,6 +127,10 @@ export function NotificationsScreen({ onBack, onNavigate }: NotificationsScreenP
     const body = (notif.body || '').toLowerCase();
     const actionUrl = (notif.actionUrl || '').toLowerCase();
     const urlParams = parseActionUrlParams(notif.actionUrl);
+    if (urlParams.briefing === 'today') {
+      onNavigate?.({ tab: 'home', action: 'daily-briefing' });
+      return;
+    }
     const data = notif.data || {};
     const groupId = data.groupId || data.group_id || urlParams.groupId;
     const financeTarget = (

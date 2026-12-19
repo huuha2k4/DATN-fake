@@ -73,7 +73,7 @@ flowchart LR
 | [backend/](./backend/) | Java 21, Spring Boot, Spring Security và Flyway |
 | [frontend-web/](./frontend-web/) | React, TypeScript, Vite và Tailwind CSS cho giao diện người dùng và quản trị |
 | [frontend-app/](./frontend-app/) | React Native, Expo và TypeScript cho Android và iOS |
-| [pfm-ai-service/](./pfm-ai-service/) | FastAPI, LangGraph và Gemini cho FinAI, dự báo và phát hiện bất thường |
+| [pfm-ai-service/](./pfm-ai-service/) | FastAPI, LangGraph và Gemini cho FinAI, dự báo và phát hiện bất thường. Cấu trúc package: [README](./pfm-ai-service/README.md) |
 | [ai/ocr-service/](./ai/ocr-service/) | FastAPI, PaddleOCR và mô hình phân loại hóa đơn |
 | [nginx/](./nginx/) | Reverse proxy cho Web, API và WebSocket tại `/ws/realtime` khi bật realtime |
 | [database/](./database/) | Tập lệnh và dữ liệu phục vụ demo |
@@ -158,9 +158,13 @@ cp .env.example .env
 | `APP_REALTIME_*`, `VITE_REALTIME_*`, `EXPO_PUBLIC_REALTIME_*` | Bật realtime và đồng bộ origin giữa backend và các client. Mặc định realtime tắt. |
 | `WEB_PORT` | Cổng truy cập từ máy host, mặc định theo tệp mẫu là `1116`. |
 
-Giữ `POSTGRES_SERVER=postgres`, `REDIS_HOST=redis` và `VITE_API_URL=/api/v1` khi chạy theo cấu hình Compose mặc định. Giữ thông tin xác thực trong tệp môi trường cục bộ.
+Compose tự cấu hình tên dịch vụ nội bộ cho PostgreSQL và Redis. Giữ `VITE_API_URL=/api/v1` để Web và API đi qua cùng Nginx. Đặt `WEB_AUTH_COOKIE_SECURE=false` trong `.env` khi thử qua HTTP local.
 
 ### 2. Khởi động và kiểm tra
+
+Với máy đang có dữ liệu, dùng đúng tên project hiện có và làm bước sao lưu ở mục triển khai trước khi thay image. Khi chạy thêm một môi trường song song, đặt `COMPOSE_PROJECT_NAME` và `WEB_PORT` riêng cho môi trường đó.
+
+Máy nghiệm thu 1116 hiện dùng database cũ có lịch sử Flyway riêng. Dùng lệnh khởi động đã ghim trong [mục bàn giao 1116](./docs/FINORA_SAFE_CLEANUP_REPORT.md#bàn-giao-compose-chuẩn--19122026) để giữ lựa chọn tương thích của môi trường đó.
 
 ```bash
 docker compose up -d --build
@@ -168,7 +172,7 @@ docker compose ps
 docker compose logs -f backend
 ```
 
-Flyway áp dụng migration khi backend khởi động. Nếu truy cập ngay sau khi khởi động và nhận HTTP 502, kiểm tra log backend và thử lại sau khi ứng dụng sẵn sàng.
+Flyway áp dụng migration khi backend khởi động. Nginx chờ Backend, FinAI và Web đạt healthcheck. Chạy `docker compose ps` để xem trạng thái từng dịch vụ.
 
 | Địa chỉ | Mục đích |
 | --- | --- |
@@ -188,6 +192,7 @@ EXPO_PUBLIC_API_URL=http://192.168.1.10:1116/api/v1
 ```
 
 - **Điện thoại thật** · Thay `192.168.1.10` bằng IP LAN của máy chạy Docker và kết nối hai thiết bị vào cùng mạng.
+  Đặt `WEB_BIND_ADDRESS` thành IP LAN đó nếu Nginx đang bind vào loopback.
 - **Android Emulator** · Dùng `http://10.0.2.2:1116/api/v1`.
 - **iOS Simulator** · Dùng `http://localhost:1116/api/v1` nếu simulator và Docker chạy trên cùng máy.
 
@@ -208,7 +213,7 @@ Quét mã QR từ Expo CLI trên điện thoại hoặc mở máy ảo bằng `n
 - **Migration** · Các tệp SQL nằm trong [`backend/src/main/resources/db/migration/`](./backend/src/main/resources/db/migration/). Flyway lưu lịch sử tại `core.flyway_schema_history`. Có thể mở `psql` bằng `docker compose exec postgres psql -U postgres -d finance_db` và thay tên người dùng, cơ sở dữ liệu nếu đã đổi cấu hình.
 - **Dữ liệu demo** · Dùng [quy trình PostgreSQL cô lập](./DEMO_DATA.md) để tạo dữ liệu, đối soát và chuẩn bị các kịch bản bảo vệ.
 
-Để dừng hệ thống và giữ các volume dữ liệu, chạy `docker compose down`. Tùy chọn `-v` xóa các volume của stack, bao gồm cơ sở dữ liệu, Redis và tệp tải lên.
+Để dừng hệ thống và giữ container cùng dữ liệu, chạy `docker compose stop`. Chạy `docker compose start` để dùng lại các container hiện có.
 
 ### Chạy thử các luồng chính
 
@@ -223,17 +228,65 @@ Sau khi seed, dùng các tài khoản mẫu được liệt kê trong [hướng 
 
 ## Triển khai production
 
-Dùng [`docker-compose.prod.yml`](./docker-compose.prod.yml). Tạo `.env.production` từ `.env.example`, thay thông tin xác thực mẫu, cấu hình `REDIS_PASSWORD` và đặt `WEB_PORT` theo môi trường triển khai. Compose production mặc định dùng cookie bảo mật và chỉ công bố cổng HTTP của Nginx. Cấu hình HTTPS ở reverse proxy phía trước Nginx hoặc bổ sung cấu hình TLS cho Nginx trước khi mở dịch vụ cho người dùng.
+Từ bản clone chứa đầy đủ source và tài nguyên Voice/OCR, dùng Docker Engine với Compose plugin từ 2.24 trở lên trên Linux amd64. Tạo `.env` từ [`.env.example`](./.env.example) và chỉ cho tài khoản vận hành đọc tệp này. File [`docker-compose.yml`](./docker-compose.yml) build Backend, Web, FinAI và OCR. Redis, PostgreSQL và Nginx dùng image upstream. `docker-compose.prod.yml` là điểm vào tương thích cho lệnh cũ và dùng chung cấu hình.
 
 ```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
-docker compose --env-file .env.production -f docker-compose.prod.yml ps
+cp .env.example .env
+chmod 600 .env
+# Điền cấu hình bên dưới trước khi chạy.
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 backend pfm-ai-service ocr-service nginx
+curl -fsS http://127.0.0.1:1116/actuator/health
 ```
 
-Cập nhật origin Web và URL Mobile theo tên miền triển khai. Dùng cùng tệp Compose và tệp môi trường cho các lệnh vận hành như `ps` và `logs`. Khi nâng cấp, sao lưu PostgreSQL và volume tệp tải lên trước khi backend mới chạy migration.
+| Nhóm | Biến và giá trị cần đặt |
+| --- | --- |
+| Database và Redis | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`. Dùng lại thông tin hiện tại nếu volume đã có dữ liệu. Với mật khẩu PostgreSQL chứa ký tự đặc biệt trong URL, đặt thêm `POSTGRES_PASSWORD_URLENCODED` bằng bản percent-encoded của mật khẩu, giữ giá trị gốc cho PostgreSQL và Backend. |
+| Xác thực | `JWT_SECRET`, `FINAI_SERVICE_SECRET`, `FINAI_INTERNAL_SECRET`, `ATTACHMENT_URL_SIGNING_SECRET` dùng các giá trị riêng. Có thể tạo chuỗi hex mới bằng `openssl rand -hex 32` cho hệ thống mới. Dùng lại khóa hiện tại khi nâng cấp để tránh làm gián đoạn phiên hoặc URL đã cấp. |
+| Ingress và trình duyệt | Giữ `WEB_BIND_ADDRESS=127.0.0.1` khi reverse proxy TLS chạy trên cùng VPS. Đặt `WEB_PORT` theo cổng mà proxy chuyển tới và giữ `WEB_AUTH_COOKIE_SECURE=true`. Chỉ tin cậy địa chỉ proxy đã cấu hình trong `FINORA_TRUSTED_PROXY_CONFIG`. |
+| FinAI và OCR | Cấu hình `GEMINI_API_KEY` hoặc `GEMINI_KEY_POOL` cùng quota theo dự án. `APP_ANALYTICS_DAILY_BRIEFING_ENABLED=true` bật Daily Briefing. |
+| Voice | Để dùng WebSocket Voice, bật `FINAI_VOICE_ENABLED`, `FINAI_STT_ENABLED` và `FINAI_VOICE_WS_ENABLED`. Đặt origin HTTPS chính xác trong `FINAI_VOICE_WS_ALLOWED_ORIGINS` và khóa riêng trong `FINAI_VOICE_INTERNAL_SECRET`. Mỗi `GROQ_API_KEY_n` cần ánh xạ `key_n` đến nhóm trong `GROQ_STT_KEY_GROUPS` và quota đã xác minh trong `GROQ_STT_QUOTAS`. Bật `FINAI_VOICE_CHAT_ENABLED` cho hội thoại và `FINAI_TTS_ENABLED` khi đã cấu hình Speechify. Bật cờ giao diện tương ứng `VITE_FINAI_VOICE_ENABLED` hoặc `EXPO_PUBLIC_FINAI_VOICE_ENABLED` rồi build client. |
+| Email, Google và quản trị | Khai báo `SMTP_*`, `GOOGLE_*`, `VITE_GOOGLE_CLIENT_ID` nếu sử dụng. Trên database chưa có tài khoản ADMIN, cần cả `SUPER_ADMIN_USER`, `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` và mật khẩu ít nhất 12 ký tự để Backend khởi tạo quản trị viên. |
 
-Nếu cần SMTP hoặc đăng nhập Google, khai báo các biến tương ứng cho container `backend` trong cấu hình triển khai. Tệp Compose production hiện chưa truyền các biến này vào backend.
+Phục vụ HTTPS từ reverse proxy trước khi mở ứng dụng cho người dùng. Cho phép proxy chuyển tiếp kết nối Upgrade đối với Voice và realtime. Dùng origin HTTPS tương ứng cho realtime, OAuth và Mobile. Cấu hình demo và lệnh seed nằm trong hướng dẫn demo riêng.
+
+### Cập nhật và quay lui
+
+Giữ nguyên tên project để Compose dùng đúng các volume đang hoạt động. Trước khi cập nhật, giữ các image cũ bằng tag riêng và lưu bản cấu hình môi trường hiện tại trong kho bảo mật. Sao lưu PostgreSQL, tệp tải lên và bộ nhớ OCR. OCR dùng volume `ocr_memory` để lưu phân loại do người dùng ghi nhớ. Nếu chuyển từ image OCR cũ, sao lưu SQLite hiện tại và chuyển sang volume mới trong thời gian bảo trì rồi kiểm tra tính toàn vẹn trước khi khởi động OCR mới.
+
+```bash
+umask 077
+mkdir -p backups
+docker compose exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backups/finora-before-update.dump
+docker compose exec -T postgres pg_restore --list < backups/finora-before-update.dump
+release=$(date -u +%Y%m%dT%H%M%SZ)
+for service in backend frontend-web pfm-ai-service ocr-service nginx; do
+  docker image tag "$(docker compose images -q "$service")" "finora-rollback/$service:$release" || exit 1
+done
+docker compose build
+docker compose up -d --no-build
+docker compose ps
+docker compose logs --tail=100 backend nginx
+```
+
+Với database đã có dữ liệu, đối chiếu lịch sử Flyway, checksum và quyền trên volume upload trước khi nâng cấp. Compose bật kiểm tra checksum và tắt tự động baseline. Nếu thấy lịch sử khác hoặc migration chưa được duyệt, dừng để đối chiếu với bản đang chạy. Giữ cấu hình mặc định cho bản cài mới.
+
+Để quay lui ứng dụng khi schema còn tương thích, dùng các tag đã giữ và cấu hình tương ứng với phiên bản cũ. Với các bản build từ Compose chuẩn, có thể tạo override chỉ chọn các image cũ như sau.
+
+```bash
+{
+  echo 'services:'
+  for service in backend frontend-web pfm-ai-service ocr-service nginx; do
+    printf '  %s:\n    image: finora-rollback/%s:%s\n' "$service" "$service" "$release"
+  done
+} > backups/compose.rollback.yml
+docker compose -f docker-compose.yml -f backups/compose.rollback.yml \
+  up -d --no-deps --no-build --pull never backend frontend-web pfm-ai-service ocr-service nginx
+```
+
+Rollback image giữ dữ liệu hiện tại. Nếu đã có migration mới hoặc cần thay đổi schema, phải xác minh phương án dữ liệu trên bản sao trước. Dùng `docker compose stop` để dừng và `docker compose logs -f backend nginx` để theo dõi log.
 
 ## Kiểm thử
 
@@ -248,13 +301,13 @@ Nếu cần SMTP hoặc đăng nhập Google, khai báo các biến tương ứn
 Để chạy hai bộ test AI trên máy phát triển, dùng SQLite trong bộ nhớ. Đặt giới hạn 50 hội thoại trong tiến trình test để chạy được kịch bản đồng thời lớn nhất.
 
 ```bash
-DATABASE_URL='sqlite:///:memory:' FINAI_MAX_CONCURRENT_CHATS=50 python -m pytest test_action_agent.py test_ai_gateway.py -m "not integration"
+DATABASE_URL='sqlite:///:memory:' FINAI_MAX_CONCURRENT_CHATS=50 python -m pytest tests/test_action_agent.py tests/test_ai_gateway.py -m "not integration"
 ```
 
 ```powershell
 $env:DATABASE_URL = 'sqlite:///:memory:'
 $env:FINAI_MAX_CONCURRENT_CHATS = '50'
-python -m pytest test_action_agent.py test_ai_gateway.py -m "not integration"
+python -m pytest tests/test_action_agent.py tests/test_ai_gateway.py -m "not integration"
 ```
 
 Hai bài kiểm thử kết nối Redis cần đặt `FINORA_GATEWAY_TEST_REDIS_PORT` trỏ tới một Redis dùng riêng cho kiểm thử.

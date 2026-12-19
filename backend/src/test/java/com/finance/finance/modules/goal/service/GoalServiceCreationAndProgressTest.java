@@ -39,6 +39,7 @@ class GoalServiceCreationAndProgressTest {
     @Mock AccountRepository accountRepository;
     @Mock CategoryRepository categoryRepository;
     @Mock NotificationService notificationService;
+    @Mock com.finance.finance.modules.notification.engine.GoalMilestones goalMilestones;
     @Mock ChildWalletRepository childWalletRepository;
     @Mock ChildSpendRequestRepository childSpendRequestRepository;
 
@@ -181,7 +182,8 @@ class GoalServiceCreationAndProgressTest {
                 .currencyCode("VND")
                 .build();
 
-        when(goalRepository.findByIdAndUserId(goalId, userId)).thenReturn(Optional.of(goal));
+        // contribute() locks the owned goal (findOwnedForUpdate), as the service does since the concurrency fix.
+        when(goalRepository.findOwnedForUpdate(goalId, userId)).thenReturn(Optional.of(goal));
         when(contributionRepository.save(any(GoalContribution.class))).thenAnswer(inv -> {
             GoalContribution c = inv.getArgument(0);
             c.setId(UUID.randomUUID());
@@ -197,8 +199,7 @@ class GoalServiceCreationAndProgressTest {
         assertEquals(0, new BigDecimal("500000").compareTo(res.getNewCurrentAmount()));
         assertEquals(0, new BigDecimal("500000").compareTo(res.getRemaining()));
         assertEquals(50.0, res.getNewPercentage());
-        verify(notificationService).createNotification(eq(userId),
-                eq(com.finance.finance.common.enums.NotificationType.GOAL_MILESTONE),
-                any(), any(), any(), any(), any());
+        // Milestone notifications are decided by the GoalMilestones engine from the amount before the contribution.
+        verify(goalMilestones).evaluate(eq(goal), eq(BigDecimal.ZERO), eq(new BigDecimal("1000000")));
     }
 }

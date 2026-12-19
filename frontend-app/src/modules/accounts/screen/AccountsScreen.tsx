@@ -153,7 +153,8 @@ export function AccountsScreen({ onBack, onAddTransaction }: Props) {
       return summaryData.summary.totalAssets;
     }
     return accounts
-      .filter((a) => a.isActive !== false && a.accountType !== 'CREDIT_CARD')
+      .filter((a) => a.isActive !== false && a.accountType !== 'CREDIT_CARD'
+        && (!a.currencyCode || a.currencyCode === 'VND'))
       .reduce((acc, curr) => acc + (Number(curr.balance) || 0), 0);
   }, [accounts, summaryData]);
 
@@ -162,7 +163,8 @@ export function AccountsScreen({ onBack, onAddTransaction }: Props) {
       return summaryData.summary.totalLiabilities;
     }
     return accounts
-      .filter((a) => a.isActive !== false && a.accountType === 'CREDIT_CARD')
+      .filter((a) => a.isActive !== false && a.accountType === 'CREDIT_CARD'
+        && (!a.currencyCode || a.currencyCode === 'VND'))
       .reduce((acc, curr) => acc + (Number(curr.balance) || 0), 0);
   }, [accounts, summaryData]);
 

@@ -18,11 +18,25 @@ import java.util.UUID;
 @Repository
 public interface BudgetRepository extends JpaRepository<Budget, UUID> {
 
+    @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended(cast(:userId as text), 32691))",
+            nativeQuery = true)
+    int lockBudgetWrites(@Param("userId") UUID userId);
+
     /**
      * Tìm budget theo ID và userId
      */
     @Query("SELECT b FROM Budget b WHERE b.id = :id AND b.userId = :userId AND b.deletedAt IS NULL")
     Optional<Budget> findByIdAndUserId(@Param("id") UUID id, @Param("userId") UUID userId);
+
+    interface VersionStamp {
+        UUID getId();
+        Integer getVersion();
+        String getCurrencyCode();
+    }
+
+    @Query("SELECT b.id AS id, b.version AS version, b.currencyCode AS currencyCode FROM Budget b "
+            + "WHERE b.userId = :userId AND b.deletedAt IS NULL AND b.id IN :ids")
+    List<VersionStamp> findFinAiVersions(@Param("userId") UUID userId, @Param("ids") List<UUID> ids);
 
     /**
      * Lấy tất cả budgets của user
@@ -67,6 +81,14 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
         @Param("year") Integer year,
         @Param("month") Integer month
     );
+
+    @Query("""
+           SELECT b FROM Budget b WHERE b.userId = :userId AND b.deletedAt IS NULL
+           AND (:periodType IS NULL OR b.periodType = :periodType)
+           AND b.startDate <= :to AND b.endDate >= :from ORDER BY b.startDate DESC
+           """)
+    List<Budget> findFinAiBudgetsInWindow(@Param("userId") UUID userId,
+            @Param("periodType") BudgetPeriodType periodType, @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     /**
      * Tìm budget current period (tháng hiện tại)
@@ -168,8 +190,9 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
     @Query(value = 
            "SELECT " +
            "    COUNT(*) as total_budgets, " +
-           "    SUM(CASE WHEN status IN ('ON_TRACK', 'COMPLETED') THEN 1 ELSE 0 END) as on_track_count, " +
-           "    SUM(CASE WHEN status = 'EXCEEDED' THEN 1 ELSE 0 END) as exceeded_count, " +
+           // A finished budget is COMPLETED whatever it spent: its overspend still counts as exceeded.
+           "    SUM(CASE WHEN status = 'ON_TRACK' OR (status = 'COMPLETED' AND spent_amount <= total_amount) THEN 1 ELSE 0 END) as on_track_count, " +
+           "    SUM(CASE WHEN status = 'EXCEEDED' OR (status = 'COMPLETED' AND spent_amount > total_amount) THEN 1 ELSE 0 END) as exceeded_count, " +
            "    AVG(percentage_used) as avg_utilization " +
            "FROM core.budgets " +
            "WHERE user_id = :userId AND deleted_at IS NULL " +

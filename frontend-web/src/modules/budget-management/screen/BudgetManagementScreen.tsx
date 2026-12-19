@@ -101,7 +101,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
       const year = parseInt(yStr, 10);
       const month = parseInt(mStr, 10);
 
-      const res = await budgetApi.getBudgets({ year, month });
+      const res = await budgetApi.getBudgets({ year, month, periodType: 'MONTHLY' });
       const found = res.budgets && res.budgets.length > 0 ? res.budgets[0] : null;
 
       if (found) {
@@ -191,7 +191,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
 
   // Chọn tất cả danh mục
   const handleSelectAllCategories = () => {
-    setSelectedCatIds(categories.map((c) => c.id));
+    setSelectedCatIds(unconfiguredCategories.map((c) => c.id));
   };
 
   // Bỏ chọn tất cả danh mục
@@ -202,30 +202,33 @@ export function BudgetManagementScreen({ onNotify }: Props) {
   // Submit thêm hạn mức danh mục (Hỗ trợ cả Grouped & Batch Setup chuẩn như App)
   const handleAddItemSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    const availableIds = new Set(unconfiguredCategories.map(category => category.id));
     const [yStr, mStr] = selectedMonth.split('-');
     const year = parseInt(yStr, 10);
     const month = parseInt(mStr, 10);
 
     if (createMode === 'grouped') {
+      const ids = selectedCatIds.filter(id => availableIds.has(id));
       const amtNum = parseFloat(newAmount.replace(/\D/g, ''));
-      if (selectedCatIds.length === 0) {
+      if (ids.length === 0) {
         onNotify('Vui lòng chọn ít nhất 1 danh mục chi tiêu');
         return;
       }
-      if (!amtNum || amtNum <= 0) {
-        onNotify('Vui lòng nhập số tiền hạn mức hợp lệ (> 0)');
+      if (!Number.isSafeInteger(amtNum) || amtNum < ids.length) {
+        onNotify('Tổng hạn mức phải đủ để phân bổ ít nhất 1 đồng cho mỗi danh mục.');
         return;
       }
 
+      const saved = new Set<string>();
+      const base = Math.floor(amtNum / ids.length);
+      const remainder = amtNum % ids.length;
       try {
         setIsSubmitting(true);
-        const perCategoryAmount = Math.round(amtNum / selectedCatIds.length);
-        let successCount = 0;
-
-        for (const catId of selectedCatIds) {
+        for (const [index, catId] of ids.entries()) {
           const cat = categories.find((c) => c.id === catId);
           const itemName = newBudgetName.trim()
-            ? (selectedCatIds.length > 1 ? `${newBudgetName.trim()} - ${cat?.name}` : newBudgetName.trim())
+            ? (ids.length > 1 ? `${newBudgetName.trim()} - ${cat?.name}` : newBudgetName.trim())
             : (cat?.name || 'Ngân sách danh mục');
 
           await budgetApi.addCategoryBudgetForMonth({
@@ -233,30 +236,36 @@ export function BudgetManagementScreen({ onNotify }: Props) {
             month,
             categoryId: catId,
             name: itemName,
-            amount: perCategoryAmount,
+            amount: base + (index < remainder ? 1 : 0),
             alertThresholdPercentage: parseInt(newThreshold, 10) || 80,
           });
-          successCount++;
+          saved.add(catId);
         }
 
         onNotify(
-          selectedCatIds.length > 1
-            ? `Đã thiết lập hạn mức cho ${selectedCatIds.length} danh mục thành công!`
+          ids.length > 1
+            ? `Đã thiết lập hạn mức cho ${ids.length} danh mục thành công!`
             : 'Đã thêm ngân sách cho danh mục thành công!'
         );
         setIsAddModalOpen(false);
         loadBudgetForSelectedMonth();
       } catch (err: any) {
         const msg = err.response?.data?.message || 'Thêm ngân sách thất bại. Vui lòng thử lại';
-        onNotify(msg);
+        if (saved.size) {
+          setSelectedCatIds(ids.filter(id => !saved.has(id)));
+          const remaining = amtNum - base * saved.size - Math.min(remainder, saved.size);
+          setNewAmount(remaining.toLocaleString('vi-VN'));
+        }
+        onNotify(saved.size ? `Đã lưu ${saved.size}/${ids.length} danh mục. ${msg}` : msg);
+        await loadBudgetForSelectedMonth();
       } finally {
         setIsSubmitting(false);
       }
     } else {
       // Chế độ Batch (Bảng cả tháng)
-      const validEntries = Object.entries(batchAmounts).filter(([_, str]) => {
+      const validEntries = Object.entries(batchAmounts).filter(([id, str]) => {
         const n = Number(str.replace(/\D/g, ''));
-        return n > 0;
+        return availableIds.has(id) && Number.isSafeInteger(n) && n > 0;
       });
 
       if (validEntries.length === 0) {
@@ -264,9 +273,9 @@ export function BudgetManagementScreen({ onNotify }: Props) {
         return;
       }
 
+      const saved = new Set<string>();
       try {
         setIsSubmitting(true);
-        let count = 0;
         for (const [catId, str] of validEntries) {
           const cat = categories.find((c) => c.id === catId);
           const amount = Number(str.replace(/\D/g, ''));
@@ -278,15 +287,18 @@ export function BudgetManagementScreen({ onNotify }: Props) {
             amount,
             alertThresholdPercentage: 80,
           });
-          count++;
+          saved.add(catId);
         }
 
-        onNotify(`Đã thiết lập ngân sách cho ${count} danh mục chi tiêu!`);
+        onNotify(`Đã thiết lập ngân sách cho ${saved.size} danh mục chi tiêu!`);
         setIsAddModalOpen(false);
         setBatchAmounts({});
         loadBudgetForSelectedMonth();
       } catch (err: any) {
-        onNotify(err.response?.data?.message || 'Không thể lưu ngân sách.');
+        setBatchAmounts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !saved.has(id))));
+        const msg = err.response?.data?.message || 'Không thể lưu ngân sách.';
+        onNotify(saved.size ? `Đã lưu ${saved.size}/${validEntries.length} danh mục. ${msg}` : msg);
+        await loadBudgetForSelectedMonth();
       } finally {
         setIsSubmitting(false);
       }
@@ -920,7 +932,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto p-2 bg-[#F8FAFC] dark:bg-slate-900/60 rounded-xl border border-[#E2E8F0] dark:border-slate-700/80">
-                        {categories.map((cat) => {
+                        {unconfiguredCategories.map((cat) => {
                           const isSelected = selectedCatIds.includes(cat.id);
                           const iconName = getCategoryIcon(cat.icon, cat.name);
                           const catTheme = getCategoryTheme(cat);
@@ -1019,7 +1031,7 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                         Nhập trực tiếp số tiền hạn mức dự kiến cho từng danh mục chi tiêu của tháng này:
                       </p>
                       <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                        {categories.map((cat) => {
+                        {unconfiguredCategories.map((cat) => {
                           const val = batchAmounts[cat.id] || '';
                           const iconName = getCategoryIcon(cat.icon, cat.name);
                           const catTheme = getCategoryTheme(cat);

@@ -81,8 +81,8 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query("SELECT COALESCE(SUM(a.balance), 0) FROM Account a " +
            "WHERE a.userId = :userId AND a.deletedAt IS NULL " +
            "AND a.isActive = true AND a.isIncludedInTotal = true " +
-           "AND a.balance > 0")
-    BigDecimal calculateTotalAssets(@Param("userId") UUID userId);
+           "AND a.balance > 0 AND a.currencyCode = :currency")
+    BigDecimal calculateTotalAssets(@Param("userId") UUID userId, @Param("currency") String currency);
 
     /**
      * Tính tổng liabilities (accounts có balance < 0)
@@ -90,16 +90,16 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query("SELECT COALESCE(SUM(ABS(a.balance)), 0) FROM Account a " +
            "WHERE a.userId = :userId AND a.deletedAt IS NULL " +
            "AND a.isActive = true AND a.isIncludedInTotal = true " +
-           "AND a.balance < 0")
-    BigDecimal calculateTotalLiabilities(@Param("userId") UUID userId);
+           "AND a.balance < 0 AND a.currencyCode = :currency")
+    BigDecimal calculateTotalLiabilities(@Param("userId") UUID userId, @Param("currency") String currency);
 
     /**
      * Tính net worth
      */
     @Query("SELECT COALESCE(SUM(a.balance), 0) FROM Account a " +
            "WHERE a.userId = :userId AND a.deletedAt IS NULL " +
-           "AND a.isActive = true AND a.isIncludedInTotal = true")
-    BigDecimal calculateNetWorth(@Param("userId") UUID userId);
+           "AND a.isActive = true AND a.isIncludedInTotal = true AND a.currencyCode = :currency")
+    BigDecimal calculateNetWorth(@Param("userId") UUID userId, @Param("currency") String currency);
 
     /**
      * Lấy summary theo account type
@@ -107,9 +107,9 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Query("SELECT a.accountType, COUNT(a), COALESCE(SUM(a.balance), 0) " +
            "FROM Account a " +
            "WHERE a.userId = :userId AND a.deletedAt IS NULL " +
-           "AND a.isActive = true AND a.isIncludedInTotal = true " +
+           "AND a.isActive = true AND a.isIncludedInTotal = true AND a.currencyCode = :currency " +
            "GROUP BY a.accountType")
-    List<Object[]> getSummaryByAccountType(@Param("userId") UUID userId);
+    List<Object[]> getSummaryByAccountType(@Param("userId") UUID userId, @Param("currency") String currency);
 
     /**
      * Lấy summary theo currency

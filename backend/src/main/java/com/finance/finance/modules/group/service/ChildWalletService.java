@@ -86,6 +86,7 @@ public class ChildWalletService {
     private final ObjectMapper objectMapper;
     private final FileUploadValidator fileUploadValidator;
     private final ImageCompressionHelper imageCompressionHelper;
+    private final ChildWalletAccess childWalletAccess;
 
     private static final String UPLOAD_DIR = "uploads/avatars";
 
@@ -191,9 +192,15 @@ public class ChildWalletService {
             throw new ResourceNotFoundException("User is not a member of this group");
         }
 
-        List<ChildWallet> wallets = walletRepository.findByGroupId(groupId);
+        // A guardian sees every wallet of the group in full; a child only its own; another adult member
+        // sees each wallet's identity, enough to top it up, never its balance or history.
+        List<ChildWallet> wallets = walletRepository.findByGroupId(groupId).stream()
+                .filter(wallet -> childWalletAccess.access(wallet, currentUserId) != null).toList();
+        int from = pageable.isPaged() ? (int) Math.min(pageable.getOffset(), wallets.size()) : 0;
+        int to = pageable.isPaged() ? Math.min(from + pageable.getPageSize(), wallets.size()) : wallets.size();
         return new org.springframework.data.domain.PageImpl<>(
-                wallets.stream().map(this::buildWalletResponse).collect(java.util.stream.Collectors.toList()),
+                wallets.subList(from, to).stream().map(wallet -> viewFor(wallet, currentUserId))
+                        .collect(java.util.stream.Collectors.toList()),
                 pageable,
                 wallets.size()
         );
@@ -206,14 +213,13 @@ public class ChildWalletService {
             throw new ResourceNotFoundException("User is not a member of this group");
         }
 
-        ChildWallet wallet = walletRepository.findById(walletId)
+        ChildWallet wallet = walletRepository.findByIdAndNotDeleted(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
 
         if (!wallet.getGroupId().equals(groupId)) {
             throw new ResourceNotFoundException("Wallet does not belong to this group");
         }
-
-        return buildWalletResponse(wallet);
+        return viewFor(wallet, currentUserId);
     }
 
     @Transactional
@@ -326,6 +332,7 @@ public class ChildWalletService {
         if (!wallet.getGroupId().equals(groupId)) {
             throw new ResourceNotFoundException("Wallet does not belong to this group");
         }
+        childWalletAccess.require(childWalletAccess.canDeposit(wallet, currentUserId), wallet, currentUserId, "nạp tiền");
 
         String source = request.getSource() != null ? request.getSource() : "allowance";
         String note = request.getDescription() != null && !request.getDescription().trim().isEmpty()
@@ -444,7 +451,8 @@ public class ChildWalletService {
             }
         }
 
-        return buildWalletResponse(wallet);
+        // Any adult member may top up a child wallet; only the child or a guardian sees its details.
+        return viewFor(wallet, currentUserId);
     }
 
 
@@ -588,6 +596,31 @@ public class ChildWalletService {
         }
     }
 
+    /** The wallet as the viewer may see it: full for the child or a guardian, identity only for a depositor. */
+    private ChildWalletResponse viewFor(ChildWallet wallet, UUID viewer) {
+        String access = childWalletAccess.access(wallet, viewer);
+        if (access == null) throw new ResourceNotFoundException("Child wallet not found");
+        if (!ChildWalletAccess.ACCESS_DEPOSIT_ONLY.equals(access)) {
+            ChildWalletResponse full = buildWalletResponse(wallet);
+            full.setAccess(access);
+            return full;
+        }
+        return ChildWalletResponse.builder().id(wallet.getId()).groupId(wallet.getGroupId())
+                .childName(wallet.getChildName()).avatarKey(effectiveAvatarKey(wallet))
+                .currency(wallet.getCurrency() != null ? wallet.getCurrency() : "VND")
+                .access(access).build();
+    }
+
+    private String effectiveAvatarKey(ChildWallet wallet) {
+        if (wallet.getUserId() != null) {
+            Optional<User> linkedUser = userRepository.findById(wallet.getUserId());
+            if (linkedUser.isPresent() && linkedUser.get().getAvatarUrl() != null && !linkedUser.get().getAvatarUrl().isBlank()) {
+                return linkedUser.get().getAvatarUrl();
+            }
+        }
+        return wallet.getAvatarKey();
+    }
+
     private ChildWalletResponse buildWalletResponse(ChildWallet wallet) {
         // Calculate stats
         long totalRequests = spendRequestRepository.countByWalletId(wallet.getId());
@@ -599,13 +632,7 @@ public class ChildWalletService {
         }
 
         // Resolve real-time avatarKey from linked User if child account exists
-        String effectiveAvatarKey = wallet.getAvatarKey();
-        if (wallet.getUserId() != null) {
-            Optional<User> linkedUser = userRepository.findById(wallet.getUserId());
-            if (linkedUser.isPresent() && linkedUser.get().getAvatarUrl() != null && !linkedUser.get().getAvatarUrl().isBlank()) {
-                effectiveAvatarKey = linkedUser.get().getAvatarUrl();
-            }
-        }
+        String effectiveAvatarKey = effectiveAvatarKey(wallet);
 
         return ChildWalletResponse.builder()
                 .id(wallet.getId())

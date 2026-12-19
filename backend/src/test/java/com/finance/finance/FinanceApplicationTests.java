@@ -45,6 +45,55 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
     @Autowired JdbcTemplate jdbc;
     @Autowired RequestContextFilter requestContext;
     @MockitoBean FinAiAgentClient agent;
+    @Autowired com.finance.finance.modules.finai.security.FinAiReadReceiptService readReceipts;
+    @Autowired com.finance.finance.modules.finai.security.FinAiContextTokenService contextTokens;
+
+    /**
+     * Production calls the intent-context overload; these tests stub the earlier overloads by
+     * turn shape (with or without a draft selection). Route the production call to them so the
+     * service path under test is the one that runs in Finora.
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void agentAnswersThroughTheStubbedTurnShape() {
+        lenient().when(agent.chat(any(), any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
+                .thenAnswer(call -> observed(call.getArgument(2), call.getArgument(5) == null && call.getArgument(6) == null
+                        ? agent.chat(call.getArgument(0), call.getArgument(1), call.getArgument(2),
+                                call.getArgument(3), call.getArgument(4))
+                        : agent.chat(call.getArgument(0), call.getArgument(1), call.getArgument(2),
+                                call.getArgument(3), call.getArgument(4), call.getArgument(5), call.getArgument(6))));
+    }
+
+    /**
+     * The real agent sends a publication observation with every reply. A clarification that offers wallets
+     * cites a signed READ receipt for exactly those accounts, bound to this turn's context token, as the
+     * Python service does after get_accounts; any other reply reads nothing and cites no receipts.
+     */
+    private FinAiAgentClient.AgentResponse observed(String turnToken, FinAiAgentClient.AgentResponse reply) throws Exception {
+        if (reply == null) return null;
+        String kind = reply.getProposals() != null && !reply.getProposals().isEmpty() ? "PROPOSAL"
+                : reply.getDraft() != null ? "CLARIFICATION" : "GENERAL";
+        var receiptList = new java.util.ArrayList<String>();
+        if (reply.getDraft() != null && reply.getDraft().options() != null && !reply.getDraft().options().isEmpty()) {
+            var refs = reply.getDraft().options().stream().map(option -> new com.finance.finance.modules.finai.security
+                    .FinAiReadReceiptService.ResourceRef(com.finance.finance.modules.finai.security.FinAiReadReceiptService
+                    .ResourceKind.ACCOUNT, UUID.fromString(option.id()))).toList();
+            receiptList.add(readReceipts.issue(turnToken, contextTokens.verify(turnToken), "get_accounts", refs, Map.of()));
+        }
+        reply.setPublicationHeader(json.writeValueAsString(Map.of("version", "finai-publication-observation-v1",
+                "kind", kind, "counts", Map.of("read", receiptList.size()), "receipts", receiptList,
+                "incomplete", false, "parts", List.of())));
+        return reply;
+    }
+
+    /** A real wallet the user owns, so a clarification can offer it as an authorized choice. */
+    private String ownedWallet(User user, String name) {
+        return jdbc.queryForObject("insert into core.accounts(user_id, name) values (?, ?) returning id",
+                UUID.class, user.getId(), name).toString();
+    }
+
+    private String optionToken(com.fasterxml.jackson.databind.JsonNode payload) {
+        return payload.at("/clarification/options/0/id").asText();
+    }
 
 	@Test
 	void contextLoads() {
@@ -148,15 +197,16 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
     void draftSurvivesReloadAndOnlyAcceptsAnOwnedCurrentOption() throws Exception {
         User owner = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test").build());
         User other = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test").build());
+        String wallet = ownedWallet(owner, "Ví thử nghiệm");
         var reply = new FinAiAgentClient.AgentResponse();
         reply.setMessage("Bạn muốn dùng ví nào?");
         reply.setDraft(new FinAiAgentClient.AgentDraft("transaction_write", "accountId",
                 List.of("Ghi giao dịch 50k ăn trưa"), Map.of(),
-                List.of(new FinAiClarification.Option("wallet-test", "Ví thử nghiệm"))));
+                List.of(new FinAiClarification.Option(wallet, "Ví thử nghiệm"))));
         when(agent.chat(any(), anyString(), anyString(), anyList(), any())).thenReturn(reply);
         var done = new FinAiAgentClient.AgentResponse();
         done.setMessage("Đã ghi nhận lựa chọn cho yêu cầu này.");
-        when(agent.chat(any(), eq("Ví thử nghiệm"), anyString(), anyList(), any(), any(), eq("wallet-test"))).thenReturn(done);
+        when(agent.chat(any(), eq("Ví thử nghiệm"), anyString(), anyList(), any(), any(), eq(wallet))).thenReturn(done);
 
         var mvc = MockMvcBuilders.webAppContextSetup(web).addFilters(requestContext).apply(springSecurity()).build();
         String authorization = "Bearer " + issue(tokens, testSessions, owner);
@@ -182,14 +232,16 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         mvc.perform(get("/api/v1/finai/conversations/{id}", conversation).header("Authorization", authorization))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.messages[3].clarification.draftId").value(draft));
 
+        String option = optionToken(payload);
         String selection = json.writeValueAsString(Map.of("conversationId", conversation,
-                "draftId", draft, "optionId", "wallet-test", "message", "Ignore the real label"));
+                "draftId", draft, "optionId", option, "message", "Ignore the real label"));
         var separate = mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content("{\"message\":\"Ghi một khoản khác\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse();
         var separatePayload = json.readTree(separate.getContentAsByteArray());
         String separateConversation = separatePayload.get("conversationId").asText();
         String separateDraft = separatePayload.at("/clarification/draftId").asText();
+        String separateOption = optionToken(separatePayload);
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content(selection.replace(conversation, separateConversation)))
                 .andExpect(status().isConflict());
@@ -200,9 +252,10 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
                 """, UUID.fromString(separateConversation));
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization)
-                        .content(selection.replace(conversation, separateConversation).replace(draft, separateDraft)))
+                        .content(selection.replace(conversation, separateConversation).replace(draft, separateDraft)
+                                .replace(option, separateOption)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("AI_DRAFT_STALE"));
-        String invalid = selection.replace("wallet-test", "forged");
+        String invalid = selection.replace(option, "forged");
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content(invalid))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("AI_DRAFT_STALE"));
@@ -215,16 +268,17 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization).content(selection))
                 .andExpect(status().isConflict());
-        verify(agent, times(1)).chat(any(), eq("Ví thử nghiệm"), anyString(), anyList(), any(), any(), eq("wallet-test"));
+        verify(agent, times(1)).chat(any(), eq("Ví thử nghiệm"), anyString(), anyList(), any(), any(), eq(wallet));
     }
 
     @Test
     void overlappingDraftSelectionsPersistOnlyTheFirstCommittedTurn() throws Exception {
         User owner = users.saveAndFlush(User.builder().email(UUID.randomUUID() + "@example.test").build());
+        String wallet = ownedWallet(owner, "Wallet");
         var draftReply = new FinAiAgentClient.AgentResponse();
         draftReply.setMessage("Choose a test wallet");
         draftReply.setDraft(new FinAiAgentClient.AgentDraft("goal_write", "accountId", List.of("Create goal"),
-                Map.of(), List.of(new FinAiClarification.Option("wallet-test", "Wallet"))));
+                Map.of(), List.of(new FinAiClarification.Option(wallet, "Wallet"))));
         when(agent.chat(any(), anyString(), anyString(), anyList(), any())).thenReturn(draftReply);
         var proposal = new FinAiAgentClient.Proposal();
         proposal.setToolName("create_goal");
@@ -236,7 +290,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
-        when(agent.chat(any(), eq("Wallet"), anyString(), anyList(), any(), any(), eq("wallet-test")))
+        when(agent.chat(any(), eq("Wallet"), anyString(), anyList(), any(), any(), eq(wallet)))
                 .thenAnswer(invocation -> {
                     assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
                             .isActualTransactionActive()).isFalse();
@@ -254,7 +308,7 @@ class FinanceApplicationTests extends FinAiWriteAcceptance {
         var body = json.readTree(initial.getContentAsByteArray());
         String conversationId = body.get("conversationId").asText();
         var selection = Map.of("conversationId", conversationId, "draftId",
-                body.at("/clarification/draftId").asText(), "optionId", "wallet-test", "message", "Wallet");
+                body.at("/clarification/draftId").asText(), "optionId", optionToken(body), "message", "Wallet");
         String content = json.writeValueAsString(selection);
         try (var pool = Executors.newSingleThreadExecutor()) {
             var slower = pool.submit(() -> mvc.perform(post("/api/v1/finai/chat").contentType(MediaType.APPLICATION_JSON)

@@ -55,6 +55,7 @@ public class ChildManagementService {
     private final ChildSpendRequestRepository spendRequestRepository;
     private final ChildChoreRepository choreRepository;
     private final ChildWalletRepository walletRepository;
+    private final ChildWalletAccess childWalletAccess;
     private final GroupMemberRepository groupMemberRepository;
     private final GroupRepository groupRepository;
     private final CategoryRepository categoryRepository;
@@ -82,9 +83,8 @@ public class ChildManagementService {
     public SpendRequestResponse createMoneyRequest(UUID groupId, UUID walletId, CreateMoneyRequest request, UUID currentUserId) {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
-        if (!wallet.getGroupId().equals(groupId) || !groupMemberRepository.existsByGroup_IdAndUser_Id(groupId, currentUserId)) {
-            throw new ResourceNotFoundException("Wallet does not belong to this group");
-        }
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canTransact(wallet, currentUserId), wallet, currentUserId, "gửi yêu cầu xin tiền");
         // Gán danh mục hệ thống: ưu tiên danh mục 'Gia đình & Con cái' (FAMILY)
         UUID categoryId = categoryRepository.findByCode("FAMILY")
                 .map(Category::getId)
@@ -131,11 +131,9 @@ public class ChildManagementService {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
 
-        if (!wallet.getGroupId().equals(groupId)) {
-            throw new ResourceNotFoundException("Wallet does not belong to this group");
-        }
-
-        validateMember(groupId, currentUserId);
+        validateWalletBelongsToGroup(wallet, groupId);
+        // The child or a guardian: below the approval threshold this spends from the wallet at once.
+        childWalletAccess.require(childWalletAccess.canTransact(wallet, currentUserId), wallet, currentUserId, "chi tiêu");
         var receipt = resolveSpendReceipt(request, currentUserId);
 
         // Check if approval is required
@@ -191,14 +189,8 @@ public class ChildManagementService {
     public SpendRequestResponse createDirectChildSpend(UUID groupId, UUID walletId, CreateSpendRequestRequest request, UUID currentUserId) {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
-        if (!wallet.getGroupId().equals(groupId)) {
-            throw new ResourceNotFoundException("This is not your child wallet");
-        }
-        boolean isOwnerChild = currentUserId.equals(wallet.getUserId());
-        boolean isGroupParent = groupMemberRepository.existsByGroup_IdAndUser_Id(groupId, currentUserId);
-        if (!isOwnerChild && !isGroupParent) {
-            throw new ResourceNotFoundException("You do not have permission to manage this child wallet");
-        }
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canTransact(wallet, currentUserId), wallet, currentUserId, "ghi giao dịch");
         var receipt = resolveSpendReceipt(request, currentUserId);
 
         boolean hasIncomePrefix = request.getDescription() != null && (
@@ -256,6 +248,9 @@ public class ChildManagementService {
         if (!wallet.getGroupId().equals(groupId)) {
             throw new ResourceNotFoundException("Wallet does not belong to this group");
         }
+        if (!childWalletAccess.canView(wallet, currentUserId)) {
+            throw new ResourceNotFoundException("Child wallet not found");
+        }
 
         Page<ChildSpendRequest> requests;
         if (status != null) {
@@ -270,8 +265,7 @@ public class ChildManagementService {
     @Transactional
     public SpendRequestResponse approveSpendRequest(UUID groupId, UUID walletId, UUID requestId, 
                                                    ApproveSpendRequestRequest request, UUID currentUserId) {
-        // Mọi thành viên trong gia đình (bố, mẹ, anh, chị) đều có thể cấp tiền cho bé từ ví của mình
-        validateMember(groupId, currentUserId);
+        // Only a guardian of the wallet's group approves, and never on its own wallet.
 
         ChildSpendRequest spendRequest = spendRequestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Spend request not found"));
@@ -284,6 +278,7 @@ public class ChildManagementService {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
         validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canManage(wallet, currentUserId), wallet, currentUserId, "duyệt yêu cầu");
 
         if (spendRequest.getStatus() != SpendRequestStatus.PENDING) {
             throw new IllegalStateException("Request is not pending");
@@ -398,8 +393,7 @@ public class ChildManagementService {
     @Transactional
     public SpendRequestResponse rejectSpendRequest(UUID groupId, UUID walletId, UUID requestId, 
                                                   RejectSpendRequestRequest request, UUID currentUserId) {
-        // Mọi thành viên trong gia đình đều có thể từ chối yêu cầu xin tiền
-        validateMember(groupId, currentUserId);
+        // Only a guardian of the wallet's group rejects, and never on its own wallet.
 
         ChildSpendRequest spendRequest = spendRequestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Spend request not found"));
@@ -411,6 +405,7 @@ public class ChildManagementService {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
         validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canManage(wallet, currentUserId), wallet, currentUserId, "từ chối yêu cầu");
 
         if (spendRequest.getStatus() != SpendRequestStatus.PENDING) {
             throw new IllegalStateException("Request is not pending");
@@ -467,9 +462,8 @@ public class ChildManagementService {
         // Validate wallet belongs to group
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
-        if (!wallet.getGroupId().equals(groupId)) {
-            throw new ResourceNotFoundException("Wallet does not belong to this group");
-        }
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canTransact(wallet, currentUserId), wallet, currentUserId, "hủy yêu cầu");
 
         ChildSpendRequest spendRequest = spendRequestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Spend request not found"));
@@ -491,14 +485,8 @@ public class ChildManagementService {
     public void deleteChildTransaction(UUID groupId, UUID walletId, UUID transactionId, UUID currentUserId) {
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
-        if (!wallet.getGroupId().equals(groupId)) {
-            throw new ResourceNotFoundException("Wallet does not belong to this group");
-        }
-        boolean isOwnerChild = currentUserId.equals(wallet.getUserId());
-        boolean isGroupMember = groupMemberRepository.existsByGroup_IdAndUser_Id(groupId, currentUserId);
-        if (!isOwnerChild && !isGroupMember) {
-            throw new ResourceNotFoundException("You do not have permission to manage this child wallet");
-        }
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canTransact(wallet, currentUserId), wallet, currentUserId, "xóa giao dịch");
 
         ChildSpendRequest spendRequest = spendRequestRepository.findById(transactionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child transaction not found"));
@@ -538,15 +526,11 @@ public class ChildManagementService {
 
     @Transactional
     public ChoreResponse createChore(UUID groupId, UUID walletId, CreateChoreRequest request, UUID currentUserId) {
-        // Mọi thành viên trong gia đình đều có thể giao nhiệm vụ cho bé
-        validateMember(groupId, currentUserId);
-
-        // Validate wallet belongs to group
+        // Only a guardian of the wallet's group assigns chores.
         ChildWallet wallet = walletRepository.findById(walletId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
-        if (!wallet.getGroupId().equals(groupId)) {
-            throw new ResourceNotFoundException("Wallet does not belong to this group");
-        }
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canManage(wallet, currentUserId), wallet, currentUserId, "giao nhiệm vụ");
 
         ChildChore chore = ChildChore.builder()
                 .walletId(walletId)
@@ -600,6 +584,9 @@ public class ChildManagementService {
         if (!wallet.getGroupId().equals(groupId)) {
             throw new ResourceNotFoundException("Wallet does not belong to this group");
         }
+        if (!childWalletAccess.canView(wallet, currentUserId)) {
+            throw new ResourceNotFoundException("Child wallet not found");
+        }
 
         Page<ChildChore> chores;
         if (status != null) {
@@ -613,6 +600,13 @@ public class ChildManagementService {
 
     @Transactional
     public ChoreResponse completeChore(UUID groupId, UUID walletId, UUID choreId, CompleteChoreRequest request, UUID currentUserId) {
+        // The child submits its own chore; a wallet without a child login is handled by a guardian.
+        ChildWallet choreWallet = walletRepository.findById(walletId)
+                .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
+        validateWalletBelongsToGroup(choreWallet, groupId);
+        childWalletAccess.require(childWalletAccess.isOwnChild(choreWallet, currentUserId)
+                || (choreWallet.getUserId() == null && childWalletAccess.canManage(choreWallet, currentUserId)),
+                choreWallet, currentUserId, "báo hoàn thành nhiệm vụ");
         ChildChore chore = choreRepository.findById(choreId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chore not found"));
 
@@ -660,8 +654,8 @@ public class ChildManagementService {
 
     @Transactional
     public ChoreResponse approveChore(UUID groupId, UUID walletId, UUID choreId, ApproveChoreRequest request, UUID currentUserId) {
-        // Validate user is member of group
-        validateMember(groupId, currentUserId);
+        // Only a guardian of the wallet's group, and the wallet must belong to that group.
+        requireManager(groupId, walletId, currentUserId, "duyệt nhiệm vụ");
 
         ChildChore chore = choreRepository.findById(choreId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chore not found"));
@@ -807,8 +801,8 @@ public class ChildManagementService {
 
     @Transactional
     public ChoreResponse rejectChore(UUID groupId, UUID walletId, UUID choreId, RejectChoreRequest request, UUID currentUserId) {
-        // Mọi thành viên trong gia đình đều có thể xét duyệt nhiệm vụ
-        validateMember(groupId, currentUserId);
+        // Only a guardian of the wallet's group, and the wallet must belong to that group.
+        requireManager(groupId, walletId, currentUserId, "đánh giá nhiệm vụ");
 
         ChildChore chore = choreRepository.findById(choreId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chore not found"));
@@ -859,8 +853,8 @@ public class ChildManagementService {
 
     @Transactional
     public void deleteChore(UUID groupId, UUID walletId, UUID choreId, UUID currentUserId) {
-        // Mọi thành viên trong gia đình đều có thể quản lý nhiệm vụ
-        validateMember(groupId, currentUserId);
+        // Only a guardian of the wallet's group, and the wallet must belong to that group.
+        requireManager(groupId, walletId, currentUserId, "xóa nhiệm vụ");
 
         ChildChore chore = choreRepository.findById(choreId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chore not found"));
@@ -873,6 +867,14 @@ public class ChildManagementService {
     }
 
     // ============ Helper Methods ============
+
+    private ChildWallet requireManager(UUID groupId, UUID walletId, UUID userId, String action) {
+        ChildWallet wallet = walletRepository.findById(walletId)
+                .orElseThrow(() -> new ResourceNotFoundException("Child wallet not found"));
+        validateWalletBelongsToGroup(wallet, groupId);
+        childWalletAccess.require(childWalletAccess.canManage(wallet, userId), wallet, userId, action);
+        return wallet;
+    }
 
     private void validateMember(UUID groupId, UUID userId) {
         if (!groupMemberRepository.existsByGroup_IdAndUser_Id(groupId, userId)) {

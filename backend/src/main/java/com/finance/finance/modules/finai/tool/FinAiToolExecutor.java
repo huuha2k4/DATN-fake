@@ -1,5 +1,9 @@
 package com.finance.finance.modules.finai.tool;
 
+import com.finance.finance.modules.finai.dto.FinAiTemporalContext;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.finance.finance.modules.finai.security.FinAiContextTokenService;
 import com.finance.finance.common.enums.*;
 import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.modules.analytics.client.AiAnalyticsClient;
@@ -18,11 +22,13 @@ import com.finance.finance.modules.budget.dto.response.BudgetResponse;
 import com.finance.finance.modules.budget.repository.BudgetRepository;
 import com.finance.finance.modules.budget.service.BudgetService;
 import com.finance.finance.modules.debt.service.DebtService;
+import com.finance.finance.modules.debt.repository.DebtRepository;
 import com.finance.finance.modules.debt.dto.response.DebtListResponse;
 import com.finance.finance.modules.debt.dto.response.DebtDetailResponse;
 import com.finance.finance.modules.debt.dto.request.CreateDebtRequest;
 import com.finance.finance.modules.debt.dto.request.RecordPaymentRequest;
 import com.finance.finance.modules.goal.service.GoalService;
+import com.finance.finance.modules.goal.repository.GoalRepository;
 import com.finance.finance.modules.goal.dto.request.CreateGoalRequest;
 import com.finance.finance.modules.goal.dto.request.ContributeRequest;
 import com.finance.finance.modules.goal.dto.response.GoalResponse;
@@ -42,6 +48,7 @@ import com.finance.finance.modules.category.entity.Category;
 import com.finance.finance.modules.category.repository.CategoryRepository;
 import com.finance.finance.modules.transaction.dto.request.*;
 import com.finance.finance.modules.transaction.service.TransactionService;
+import com.finance.finance.modules.transaction.repository.TransactionRepository;
 import jakarta.validation.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +57,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.*;
@@ -61,10 +71,13 @@ import java.util.*;
 public class FinAiToolExecutor {
     private final FinAiToolRegistry registry;
     private final TransactionService transactionService;
+    private final TransactionRepository transactionRepository;
     private final AccountService accountService;
     private final BudgetService budgetService;
     private final GoalService goalService;
+    private final GoalRepository goalRepository;
     private final DebtService debtService;
+    private final DebtRepository debtRepository;
     private final ScheduleService scheduleService;
     private final RecurrenceService recurrenceService;
     private final GroupService groupService;
@@ -77,67 +90,416 @@ public class FinAiToolExecutor {
     private final ChildWalletService childWalletService;
     private final ChildManagementService childManagementService;
     private final ChildWalletRepository childWalletRepository;
+    private final com.finance.finance.modules.group.service.ChildWalletAccess childWalletAccess;
     private final FinAiChildWalletLedger childWalletLedger;
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
     private final BudgetRepository budgetRepository;
     private final Validator validator;
     private final AiAnalyticsClient analyticsClient;
+    private final ObjectMapper json;
+    private final com.finance.finance.modules.analytics.service.FinancialSnapshotService financialSnapshot;
+    private final com.finance.finance.modules.analytics.service.FinancialAnalysisDataService financialAnalysis;
 
     public record PreparedAction(String title, String description, Map<String, Object> preview) {}
 
+    public void verifyReadScope(FinAiContextTokenService.ReadCapability capability) {
+        boolean hasChildWallet = childWalletRepository.findByUserId(capability.userId()).isPresent();
+        if (hasChildWallet != (capability.scope() == FinAiContextTokenService.Scope.CHILD_SELF))
+            throw new BusinessException("Internal context scope changed", "FINAI_CONTEXT_INVALID", HttpStatus.UNAUTHORIZED);
+    }
+
+    public void verifyReadResource(UUID userId, String toolName, Map<String, Object> args) {
+        if ("get_group_finances".equals(toolName)) {
+            groupService.getGroupDetail(uuid(args, "groupId", true), userId);
+        }
+        if (Set.of("get_transactions", "get_financial_overview").contains(toolName)) {
+            UUID accountId = uuid(args, "accountId", false);
+            if (accountId != null && childWalletRepository.findByUserId(userId).isEmpty()) {
+                ownedAccount(userId, accountId, "accountId");
+            }
+        }
+    }
+
+    /** Recheck preview access without rerunning funds, version, quota, or WRITE preparation. */
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public void verifyPreviewAccess(UUID userId, String toolName, Map<String, Object> args) {
+        UUID group = uuid(args, "groupId", false);
+        UUID child = uuid(args, "walletId", false);
+        if (group != null) {
+            groupService.getGroupDetail(group, userId);
+            UUID period = uuid(args, "periodId", false);
+            if (period != null) contributionPeriodService.get(group, period, userId);
+            if (args.get("splits") instanceof List<?> splits && !splits.isEmpty()) {
+                var members = groupService.getMembers(group, userId).stream()
+                        .map(MemberResponse::getUserId).collect(java.util.stream.Collectors.toSet());
+                for (Object split : splits) {
+                    if (!(split instanceof Map<?, ?> row) || members.stream()
+                            .noneMatch(member -> member.toString().equals(String.valueOf(row.get("userId"))))) {
+                        throw forbiddenResource("splits.userId");
+                    }
+                }
+            }
+        }
+        if (child != null) {
+            // Same policy as Spring REST: a deposit needs adult membership; anything else on a child wallet
+            // needs its child or a guardian.
+            if (group == null || childWalletRepository.findByIdAndNotDeleted(child)
+                    .filter(wallet -> group.equals(wallet.getGroupId()))
+                    .filter(wallet -> "deposit_child_wallet".equals(toolName)
+                            ? childWalletAccess.canDeposit(wallet, userId)
+                            : childWalletAccess.canTransact(wallet, userId)).isEmpty()) throw forbiddenResource("walletId");
+            requireChildTarget(userId, group, child);
+        }
+        for (String field : List.of("accountId", "toAccountId", "sourceAccountId", "paymentAccountId")) {
+            UUID account = uuid(args, field, false);
+            if (account == null) continue;
+            if ("contribute_to_goal".equals(toolName) && "sourceAccountId".equals(field)) {
+                contributionRequest(userId, args);
+            } else {
+                ownedAccount(userId, account, field);
+            }
+        }
+        UUID goal = uuid(args, "goalId", false);
+        if (goal != null) goalService.getGoalById(userId, goal);
+        UUID debt = uuid(args, "debtId", false);
+        if (debt != null) debtService.getDebtById(userId, debt);
+        UUID budget = uuid(args, "budgetId", false);
+        if (budget != null) budgetService.getBudgetById(userId, budget);
+        verifyPreviewCategory(userId, args.get("categoryId"));
+        if (args.get("items") instanceof List<?> items) {
+            for (Object item : items) {
+                if (!(item instanceof Map<?, ?> row)) throw schema("Each item must be an object");
+                verifyPreviewCategory(userId, row.get("categoryId"));
+            }
+        }
+        if (args.get("scheduleId") != null) scheduleService.getScheduleById(longValue(args, "scheduleId", true), userId);
+    }
+
+    private void verifyPreviewCategory(UUID userId, Object category) {
+        if (category != null && categoryRepository.findByIdAndUserIdOrSystem(
+                uuid(Map.of("categoryId", category), "categoryId", true), userId).isEmpty()) {
+            throw forbiddenResource("categoryId");
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Object executeRead(UUID userId, String toolName, Map<String, Object> args) {
         registry.validate(toolName, args, FinAiToolMode.READ);
+        ChildWallet evidenceChild = switch (toolName) {
+            case "get_spending_profile", "get_transactions", "get_accounts",
+                    "get_child_wallet_info", "get_financial_overview" -> childWalletRepository.findByUserId(userId).orElse(null);
+            default -> null;
+        };
+        var evidenceGroup = "get_group_finances".equals(toolName)
+                ? groupService.getGroupDetail(uuid(args, "groupId", true), userId) : null;
         Object data = switch (toolName) {
             case "get_categories" -> categoryRepository.findByUserIdOrSystemAndKind(
                     userId, enumValue(args, "kind", CategoryKind.class, null)).stream()
                     .map(category -> Map.of("id", category.getId(), "name", category.getName())).toList();
-            case "get_spending_profile" -> spendingProfile(userId);
-            case "get_transactions" -> readTransactions(userId, args);
-            case "get_accounts" -> readAccounts(userId, args);
-            case "get_child_wallet_info" -> readOwnChildWallet(userId, args);
-            case "get_financial_overview" -> readOverview(userId, args);
-            case "get_budgets" -> bool(args, "summaryOnly", false)
-                    ? budgetService.getBudgetsSummary(userId, "current")
-                    : budgetService.getBudgets(userId, enumValue(args, "status", BudgetStatus.class, null),
-                        enumValue(args, "periodType", BudgetPeriodType.class, null),
-                        nullableInteger(args, "year", 2000, 2100), nullableInteger(args, "month", 1, 12));
-            case "get_goals" -> bool(args, "summaryOnly", false)
+            case "get_spending_profile" -> spendingProfile(userId, evidenceChild);
+            case "get_transactions" -> readTransactions(userId, args, evidenceChild);
+            case "get_accounts" -> readAccounts(userId, args, evidenceChild);
+            case "get_child_wallet_info" -> readOwnChildWallet(userId, args, evidenceChild);
+            case "get_financial_overview" -> readOverview(userId, args, evidenceChild);
+            case "get_budgets" -> readBudgets(userId, args);
+            // A status filter narrows the goals: the all-goals summary would ignore it.
+            case "get_goals" -> bool(args, "summaryOnly", false) && args.get("status") == null
                     ? goalService.getGoalsSummary(userId)
-                    : goalService.getGoals(userId, enumValue(args, "status", GoalStatus.class, null));
+                    : readGoalList(userId, enumValue(args, "status", GoalStatus.class, null));
             case "get_debts" -> readDebts(userId, args);
             case "get_schedules" -> readSchedules(userId, args);
-            case "get_groups" -> groupService.getGroups(page(args, "createdAt"), userId);
-            case "get_group_finances" -> readGroupFinances(userId, args);
+            case "get_groups" -> readGroups(userId, args);
+            case "get_group_finances" -> readGroupFinances(userId, args, evidenceGroup);
             default -> throw notAllowed();
         };
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("status", "SUCCESS");
         envelope.put("tool", toolName);
         envelope.put("data", data);
+        var descriptor = new LinkedHashMap<>(FinAiReadEvidence.describe(toolName, args, data, evidenceChild,
+                evidenceGroup == null ? null : evidenceGroup.getBaseCurrency()));
+        if (evidenceChild == null && ("get_accounts".equals(toolName)
+                || ("get_financial_overview".equals(toolName) && data instanceof Map<?, ?> overview
+                    && overview.containsKey("accounts")))) {
+            descriptor.put("accountAggregateIds", accountRepository.findActiveAccountsByUserId(userId).stream()
+                    .filter(account -> Boolean.TRUE.equals(account.getIsIncludedInTotal()))
+                    .map(Account::getId).toList());
+        }
+        if (evidenceChild == null) addReportSourceEvidence(userId, toolName, args, data, descriptor);
+        if (("get_goals".equals(toolName) && Boolean.TRUE.equals(args.get("summaryOnly")) && args.get("status") == null)
+                || (data instanceof Map<?, ?> overview && "get_financial_overview".equals(toolName) && overview.containsKey("goals"))) {
+            descriptor.put("reportGoalIds", goalRepository.findAllByUserId(userId).stream()
+                    .map(com.finance.finance.modules.goal.entity.Goal::getId).toList());
+        }
+        if (("get_debts".equals(toolName) && args.get("fromDate") == null && args.get("toDate") == null)
+                || (data instanceof Map<?, ?> overview && "get_financial_overview".equals(toolName) && overview.containsKey("debts"))) {
+            descriptor.put("reportDebtIds", debtRepository.findAllByUserId(userId).stream()
+                    .map(com.finance.finance.modules.debt.entity.Debt::getId).toList());
+        }
+        if (evidenceChild == null && "get_spending_profile".equals(toolName) && data instanceof Map<?, ?> profile
+                && profile.get("finaiProvenance") instanceof Map<?, ?> sources) {
+            var accounts = analyticsSourceIds(sources, "accounts");
+            var categories = analyticsSourceIds(sources, "categories");
+            for (UUID account : accounts) ownedAccount(userId, account, "accountId");
+            for (UUID category : categories) verifyPreviewCategory(userId, category);
+            descriptor.put("reportAccountIds", accounts);
+            descriptor.put("reportCategoryIds", categories);
+            profile.remove("finaiProvenance");
+        }
+        if (Set.of("get_financial_overview", "get_budgets", "get_spending_profile", "get_goals", "get_debts").contains(toolName)) {
+            descriptor.put("sourceClosure", "finai-report-sources-v1");
+        }
+        envelope.put("evidence", descriptor);
         return envelope;
     }
 
-    private Map<String, Object> readOwnChildWallet(UUID userId, Map<String, Object> args) {
+    private Map<String, Object> readGoalList(UUID userId, GoalStatus status) {
+        var list = goalService.getGoals(userId, status);
+        Map<UUID, String> currencies = new HashMap<>();
+        for (var goal : goalRepository.findAllByUserId(userId)) {
+            if (goal.getCurrencyCode() != null) currencies.put(goal.getId(), goal.getCurrencyCode());
+        }
+        Map<String, Object> response = json.convertValue(list, new TypeReference<>() {});
+        response.put("goals", list.getGoals().stream().map(goal -> {
+            Map<String, Object> row = json.convertValue(goal, new TypeReference<>() {});
+            String currency = currencies.get(goal.getId());
+            if (currency != null) row.put("currencyCode", currency);
+            return row;
+        }).toList());
+        return response;
+    }
+
+    private List<UUID> analyticsSourceIds(Map<?, ?> sources, String key) {
+        if (!(sources.get(key) instanceof List<?> ids)) throw analyticsUnavailable();
+        return ids.stream().map(value -> {
+            try {
+                return UUID.fromString(String.valueOf(value));
+            } catch (IllegalArgumentException invalid) {
+                throw analyticsUnavailable();
+            }
+        }).toList();
+    }
+
+    private void addReportSourceEvidence(UUID userId, String toolName, Map<String, Object> args, Object data,
+                                         Map<String, Object> descriptor) {
+        Set<UUID> accounts = new LinkedHashSet<>();
+        Set<UUID> groups = new LinkedHashSet<>();
+        Set<UUID> categories = new LinkedHashSet<>();
+        if ("get_financial_overview".equals(toolName) && data instanceof Map<?, ?> overview) {
+            if (overview.get("snapshot") instanceof
+                    com.finance.finance.modules.analytics.service.FinancialSnapshotService.Snapshot snapshot) {
+                for (var source : financialSnapshot.reportSources(userId, snapshot)) {
+                    if (source.getAccountId() != null) accounts.add(source.getAccountId());
+                    if (source.getGroupId() != null) groups.add(source.getGroupId());
+                }
+            }
+            if (overview.containsKey("scenario")) {
+                financialSnapshot.liquidVndWallets(userId).forEach(wallet -> accounts.add(wallet.id()));
+            }
+            if (overview.get("advisorBudgets") instanceof
+                    com.finance.finance.modules.budget.dto.response.BudgetListResponse budgets) {
+                var ids = budgets.getBudgets().stream().map(row -> row.getId()).toList();
+                descriptor.put("reportBudgetIds", ids);
+                for (var budget : budgetRepository.findAllById(ids)) {
+                    addBudgetSources(userId, budget, accounts, groups);
+                    for (var item : budget.getItems()) categories.add(item.getCategoryId());
+                }
+            }
+            Map<?, ?> category = overview.get("categoryExpense") instanceof Map<?, ?> categoryData ? categoryData : Map.of();
+            UUID categoryId = category.get("categoryId") instanceof UUID id ? id : null;
+            if (categoryId != null) categories.add(categoryId);
+            if (overview.containsKey("cashflow") || overview.containsKey("snapshot") || categoryId != null) {
+                UUID account = uuid(args, "accountId", false);
+                for (String periodKey : List.of("period", "comparisonPeriod")) {
+                    if (overview.get(periodKey) instanceof Map<?, ?> period
+                            && period.get("fromDate") instanceof LocalDate from && period.get("toDate") instanceof LocalDate to) {
+                        addReportSources(userId, from, to, account, categoryId == null ? null : Set.of(categoryId), accounts, groups);
+                    }
+                }
+            }
+        }
+        if ("get_financial_overview".equals(toolName) && data instanceof Map<?, ?> overview
+                && overview.get("analysis") instanceof Map<?, ?> analysis) {
+            addAnalysisEvidence(userId, analysis, descriptor, accounts, groups, categories);
+        }
+        if (("get_financial_overview".equals(toolName) && data instanceof Map<?, ?> overview && overview.containsKey("budgets"))
+                || ("get_budgets".equals(toolName) && Boolean.TRUE.equals(args.get("summaryOnly")))) {
+            budgetRepository.findCurrentMonthBudget(userId, LocalDate.now())
+                    .ifPresent(budget -> {
+                        descriptor.put("reportBudgetIds", List.of(budget.getId()));
+                        addBudgetSources(userId, budget, accounts, groups);
+                    });
+        } else if ("get_budgets".equals(toolName) && data instanceof Map<?, ?> budgets
+                && budgets.get("budgets") instanceof List<?> rows) {
+            var ids = rows.stream().filter(Map.class::isInstance).map(Map.class::cast)
+                    .map(row -> String.valueOf(row.get("id"))).map(UUID::fromString).collect(java.util.stream.Collectors.toSet());
+            budgetRepository.findAllByUserId(userId).stream().filter(budget -> ids.contains(budget.getId()))
+                    .forEach(budget -> addBudgetSources(userId, budget, accounts, groups));
+        }
+        for (UUID group : groups) groupService.getGroupDetail(group, userId);
+        for (UUID account : accounts) ownedAccount(userId, account, "accountId");
+        if (!accounts.isEmpty()) descriptor.put("reportAccountIds", accounts);
+        if (!groups.isEmpty()) descriptor.put("reportGroupIds", groups);
+        if (!categories.isEmpty()) descriptor.put("reportCategoryIds", categories);
+    }
+
+    /** Every resource the analysis section reads, so its receipt covers each of them. */
+    @SuppressWarnings("unchecked")
+    private void addAnalysisEvidence(UUID userId, Map<?, ?> analysis, Map<String, Object> descriptor,
+                                     Set<UUID> accounts, Set<UUID> groups, Set<UUID> categories) {
+        var history = (com.finance.finance.modules.analytics.service.FinancialAnalysisDataService.Window) analysis.get("history");
+        LocalDate sourcesFrom = history.fromDate();
+        LocalDate sourcesTo = history.toDate();
+        for (Map<String, Object> row : (List<Map<String, Object>>) analysis.get("accounts")) accounts.add((UUID) row.get("id"));
+        for (Map<String, Object> row : (List<Map<String, Object>>) analysis.get("categoryMonths")) {
+            if (row.get("categoryId") instanceof UUID id) categories.add(id);
+        }
+        Set<Object> goals = new LinkedHashSet<>();
+        for (Map<String, Object> row : (List<Map<String, Object>>) analysis.get("goals")) goals.add(row.get("id"));
+        Set<Object> debts = new LinkedHashSet<>();
+        for (Map<String, Object> row : (List<Map<String, Object>>) analysis.get("debts")) {
+            debts.add(row.get("id"));
+            if (row.get("accountId") instanceof UUID account) accounts.add(account);
+        }
+        Set<Object> schedules = new LinkedHashSet<>();
+        for (Map<String, Object> row : (List<Map<String, Object>>) analysis.get("scheduleOccurrences")) {
+            schedules.add(row.get("scheduleId"));
+            if (row.get("categoryId") instanceof UUID category) categories.add(category);
+            for (String key : List.of("accountId", "toAccountId")) if (row.get(key) instanceof UUID account) accounts.add(account);
+        }
+        Set<Object> budgets = new LinkedHashSet<>();
+        if (descriptor.get("reportBudgetIds") instanceof Collection<?> known) budgets.addAll(known);
+        if (analysis.get("budgets") instanceof com.finance.finance.modules.budget.dto.response.BudgetListResponse list) {
+            var ids = list.getBudgets().stream().map(row -> row.getId()).toList();
+            budgets.addAll(ids);
+            for (var budget : budgetRepository.findAllById(ids)) {
+                for (var item : budget.getItems()) categories.add(item.getCategoryId());
+                if (budget.getStartDate().isBefore(sourcesFrom)) sourcesFrom = budget.getStartDate();
+                if (budget.getEndDate().isAfter(sourcesTo)) sourcesTo = budget.getEndDate();
+            }
+        }
+        // One report-source read over the history window widened to every budget window: a superset of
+        // what a per-budget, per-category read would bind (that was one query per budget).
+        addReportSources(userId, sourcesFrom, sourcesTo, null, null, accounts, groups);
+        descriptor.put("reportGoalIds", List.copyOf(goals));
+        descriptor.put("reportDebtIds", List.copyOf(debts));
+        descriptor.put("reportBudgetIds", List.copyOf(budgets));
+        descriptor.put("reportScheduleIds", List.copyOf(schedules));
+    }
+
+    private void addBudgetSources(UUID userId, com.finance.finance.modules.budget.entity.Budget budget,
+                                  Set<UUID> accounts, Set<UUID> groups) {
+        var categories = budget.getItems().stream().map(item -> item.getCategoryId()).collect(java.util.stream.Collectors.toSet());
+        if (!categories.isEmpty()) {
+            addReportSources(userId, budget.getStartDate(), budget.getEndDate(), null, categories, accounts, groups);
+        }
+    }
+
+    private void addReportSources(UUID userId, LocalDate from, LocalDate to, UUID account, Set<UUID> categories,
+                                  Set<UUID> accounts, Set<UUID> groups) {
+        for (var source : transactionRepository.findFinAiReportSources(userId, from, to, account, categories != null)) {
+            if (categories != null && !categories.contains(source.getCategoryId())) continue;
+            if (source.getAccountId() != null) accounts.add(source.getAccountId());
+            if (source.getGroupId() != null) groups.add(source.getGroupId());
+        }
+    }
+
+    private Object readBudgets(UUID userId, Map<String, Object> args) {
+        LocalDate from = date(args, "fromDate", null);
+        LocalDate to = date(args, "toDate", null);
+        Integer year = nullableInteger(args, "year", 2000, 2100);
+        Integer month = nullableInteger(args, "month", 1, 12);
+        var status = enumValue(args, "status", BudgetStatus.class, null);
+        var type = enumValue(args, "periodType", BudgetPeriodType.class, null);
+        String categoryName = string(args, "categoryName", null, 100);
+        if ((from == null) != (to == null) || from != null && (to.isBefore(from) || year != null || month != null)) {
+            throw schema("Provide one valid budget period or date window");
+        }
+        if (bool(args, "summaryOnly", false) && from == null && year == null && month == null
+                && type == null && status == null && categoryName == null) {
+            return budgetService.getBudgetsSummary(userId, "current");
+        }
+        var list = from == null ? budgetService.getBudgets(userId, status, type, year, month, true)
+                : budgetService.getFinAiBudgetsInWindow(userId, status, type, from, to);
+        var ids = list.getBudgets().stream().map(item -> item.getId()).toList();
+        var stamps = new HashMap<UUID, BudgetRepository.VersionStamp>();
+        if (!ids.isEmpty()) budgetRepository.findFinAiVersions(userId, ids).forEach(stamp -> stamps.put(stamp.getId(), stamp));
+        var rows = list.getBudgets().stream().map(item -> {
+            Map<String, Object> row = json.convertValue(item, new TypeReference<>() {});
+            var stamp = stamps.get(item.getId());
+            if (stamp != null && stamp.getVersion() != null) row.put("version", stamp.getVersion());
+            if (stamp != null && stamp.getCurrencyCode() != null) row.put("currencyCode", stamp.getCurrencyCode());
+            return row;
+        }).toList();
+        if (list.getBudgets().stream().anyMatch(budget -> budget.getCategoryLimits() == null
+                || !Objects.equals(budget.getItemsCount(), budget.getCategoryLimits().size()))) {
+            return Map.of("budgets", rows, "summary", list.getSummary());
+        }
+        LocalDate today = LocalDate.now();
+        Set<UUID> matchingCategories = new HashSet<>();
+        if (categoryName != null) {
+            list.getBudgets().stream().flatMap(budget -> budget.getCategoryLimits().stream())
+                    .filter(item -> normalize(item.name()).equals(normalize(categoryName)))
+                    .map(com.finance.finance.modules.budget.dto.response.BudgetListResponse.CategoryLimit::categoryId)
+                    .forEach(matchingCategories::add);
+            if (matchingCategories.size() > 1) throw schema("Danh mục ngân sách trùng tên. Hãy xác định danh mục cụ thể.");
+        }
+        var items = list.getBudgets().stream().flatMap(budget -> {
+            var stamp = stamps.get(budget.getId());
+            String currency = stamp != null && stamp.getCurrencyCode() != null ? stamp.getCurrencyCode() : "VND";
+            boolean effective = !today.isBefore(budget.getStartDate()) && !today.isAfter(budget.getEndDate());
+            return budget.getCategoryLimits().stream()
+                    .filter(item -> categoryName == null || matchingCategories.contains(item.categoryId()))
+                    .map(item -> Map.<String, Object>ofEntries(
+                    Map.entry("id", item.id()), Map.entry("name", item.name()),
+                    Map.entry("startDate", budget.getStartDate()), Map.entry("endDate", budget.getEndDate()),
+                    Map.entry("periodType", budget.getPeriodType()), Map.entry("effective", effective),
+                    Map.entry("totalAmount", item.totalAmount()), Map.entry("spentAmount", item.spentAmount()),
+                    Map.entry("remaining", item.remaining()), Map.entry("status", item.alertLevel()),
+                    Map.entry("currencyCode", currency)));
+        }).toList();
+        return Map.of("budgets", rows, "summary", list.getSummary(), "budgetItems",
+                Map.of("items", items, "budgetItemCount", items.size(), "activeBudgetItemCount",
+                        items.stream().filter(item -> Boolean.TRUE.equals(item.get("effective"))).count()));
+    }
+
+    private Object readGroups(UUID userId, Map<String, Object> args) {
+        if (!bool(args, "countOnly", false)) return groupService.getGroups(page(args, "createdAt"), userId);
+        // The receipt must cover every group that contributes to the count.
+        var sort = Sort.by("createdAt", "id");
+        var first = groupService.getGroups(PageRequest.of(0, 50, sort), userId);
+        long total = first.getTotalElements();
+        if (total > 60) throw schema("The full group count exceeds the verified read limit");
+        var rows = new ArrayList<>(first.getContent());
+        if (first.hasNext()) {
+            var second = groupService.getGroups(PageRequest.of(1, 50, sort), userId);
+            if (second.getTotalElements() != total) throw conflict("Danh sách nhóm đã thay đổi trong lúc đọc");
+            rows.addAll(second.getContent());
+        }
+        if (rows.stream().map(row -> row.getId()).distinct().count() != total || rows.size() != total) {
+            throw conflict("Danh sách nhóm đã thay đổi trong lúc đọc");
+        }
+        return Map.of("content", rows, "totalElements", total);
+    }
+
+    private Map<String, Object> readOwnChildWallet(UUID userId, Map<String, Object> args, ChildWallet wallet) {
         LocalDate from = date(args, "fromDate", null);
         LocalDate to = date(args, "toDate", null);
         if ((from == null) != (to == null) || (from != null && to.isBefore(from))) {
             throw schema("fromDate and toDate must form a valid date range");
         }
 
-        if (from == null) {
-            return childWalletRepository.findByUserId(userId)
-                    .map(wallet -> Map.<String, Object>of("hasChildWallet", true, "balance", wallet.getBalance(),
-                            "walletId", wallet.getId(), "groupId", wallet.getGroupId()))
-                    .orElseGet(() -> Map.of("hasChildWallet", false));
-        }
+        if (wallet == null) return Map.of("hasChildWallet", false);
+        if (from == null) return Map.of("hasChildWallet", true, "balance", wallet.getBalance(),
+                "walletId", wallet.getId(), "groupId", wallet.getGroupId());
 
         ZoneId requestZone = readZone(args);
         Instant fromInclusive = from.atStartOfDay(requestZone).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(requestZone).toInstant();
-        return childWalletRepository.findAllowanceSummary(userId, fromInclusive, toExclusive)
+        return childWalletRepository.findAllowanceSummary(userId, wallet.getId(), fromInclusive, toExclusive)
                 .map(summary -> Map.<String, Object>of("hasChildWallet", true, "balance", summary.getBalance(),
-                        "allowanceReceived", summary.getAllowanceReceived()))
+                        "allowanceReceived", summary.getAllowanceReceived(), "period", Map.of("fromDate", from, "toDate", to)))
                 .orElseGet(() -> Map.of("hasChildWallet", false));
     }
 
@@ -149,25 +511,30 @@ public class FinAiToolExecutor {
         }
     }
 
-    private Map<String, Object> spendingProfile(UUID userId) {
-        Optional<ChildWallet> wallet = childWalletRepository.findByUserId(userId);
-        if (wallet.isPresent()) {
+    private Map<String, Object> spendingProfile(UUID userId, ChildWallet wallet) {
+        if (wallet != null) {
             ZoneId zone = readZone(Map.of());
             LocalDate today = LocalDate.now(zone);
-            return childCashflow(wallet.get(), today.withDayOfMonth(1), today, zone, null, "day");
+            return childCashflow(wallet, today.withDayOfMonth(1), today, zone, null, "day");
         }
-        Object profile = analyticsClient.get("/api/behavior/profile", userId, Map.of());
-        if (!(profile instanceof Map<?, ?> data) || data.get("status") == null || "ERROR".equals(data.get("status"))) {
-            throw new BusinessException("Chưa thể lấy dữ liệu phân tích chi tiêu.", "AI_PROVIDER_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE);
+        Object profile = analyticsClient.get("/api/behavior/profile", userId, Map.of("finai_provenance", true));
+        if (!(profile instanceof Map<?, ?> data) || data.get("status") == null || "ERROR".equals(data.get("status"))
+                || !(data.get("finaiProvenance") instanceof Map<?, ?>)) {
+            throw analyticsUnavailable();
         }
         Map<String, Object> result = new LinkedHashMap<>();
-        for (String field : List.of("status", "summary", "rule_50_30_20", "top_categories", "metrics", "findings")) {
+        for (String field : List.of("status", "summary", "rule_50_30_20", "top_categories", "metrics", "findings", "finaiProvenance")) {
             if (data.containsKey(field)) result.put(field, data.get(field));
         }
         return result;
     }
 
-    private Object readTransactions(UUID userId, Map<String, Object> args) {
+    private BusinessException analyticsUnavailable() {
+        return new BusinessException("Chưa thể lấy dữ liệu phân tích chi tiêu.",
+                "AI_PROVIDER_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private Object readTransactions(UUID userId, Map<String, Object> args, ChildWallet wallet) {
         TransactionFilter filter = TransactionFilter.builder()
                 .fromDate(date(args, "fromDate", null)).toDate(date(args, "toDate", null))
                 .accountId(uuid(args, "accountId", false)).categoryId(uuid(args, "categoryId", false))
@@ -180,13 +547,12 @@ public class FinAiToolExecutor {
             throw schema("toDate must not be before fromDate");
         log.info("FinAI READ get_transactions range={}..{}, type={}, page={}, pageSize={}",
                 filter.getFromDate(), filter.getToDate(), filter.getTransactionType(), filter.getPage(), filter.getPageSize());
-        Optional<ChildWallet> wallet = childWalletRepository.findByUserId(userId);
-        if (wallet.isPresent()) {
+        if (wallet != null) {
             ZoneId zone = readZone(args);
             LocalDate to = Objects.requireNonNullElse(filter.getToDate(), LocalDate.now(zone));
             LocalDate from = Objects.requireNonNullElse(filter.getFromDate(), to.minusDays(29));
             validateChildPeriod(from, to);
-            var report = childWalletLedger.read(wallet.get().getId(), from, to, zone, filter, "day");
+            var report = childWalletLedger.read(wallet.getId(), from, to, zone, filter, "day");
             Map<String, Object> transactions = Map.of("content", report.content(), "totalElements", report.totalElements(),
                     "page", filter.getPage(), "pageSize", filter.getPageSize());
             return Map.of("source", "CHILD_WALLET", "period", Map.of("fromDate", from, "toDate", to),
@@ -194,7 +560,9 @@ public class FinAiToolExecutor {
                     "analysis", Map.of("summary", report.summary(), "byCategory", report.byCategory()));
         }
         Object transactions = transactionService.listTransactions(userId, filter);
-        if (filter.getFromDate() != null && filter.getToDate() != null && filter.getCategoryId() == null) {
+        if (filter.getFromDate() != null && filter.getToDate() != null && filter.getCategoryId() == null
+                && filter.getTransactionType() == null && filter.getMinAmount() == null
+                && filter.getMaxAmount() == null && filter.getSearch() == null) {
             Object analysis = transactionService.getTransactionSummary(userId, filter.getFromDate(),
                     filter.getToDate(), "day", filter.getAccountId());
             return Map.of("transactions", transactions, "analysis", analysis);
@@ -202,15 +570,13 @@ public class FinAiToolExecutor {
         return transactions;
     }
 
-    private Object readAccounts(UUID userId, Map<String, Object> args) {
+    private Object readAccounts(UUID userId, Map<String, Object> args, ChildWallet wallet) {
         boolean summaryOnly = bool(args, "summaryOnly", false);
         AccountType type = enumValue(args, "accountType", AccountType.class, null);
-        Optional<ChildWallet> child = childWalletRepository.findByUserId(userId);
-        if (child.isEmpty()) {
+        if (wallet == null) {
             return summaryOnly ? accountService.getAccountsSummary(userId, "VND")
                     : accountService.getAccounts(userId, bool(args, "includeInactive", false), type, "VND");
         }
-        ChildWallet wallet = child.get();
         boolean matches = type == null || type == AccountType.CASH;
         BigDecimal balance = matches ? wallet.getBalance() : BigDecimal.ZERO;
         if (summaryOnly) {
@@ -249,7 +615,7 @@ public class FinAiToolExecutor {
         return String.format("%,d ₫", amount.longValue());
     }
 
-    private Object readOverview(UUID userId, Map<String, Object> args) {
+    private Object readOverview(UUID userId, Map<String, Object> args, ChildWallet child) {
         ZoneId zone = readZone(args);
         LocalDate to = date(args, "toDate", LocalDate.now(zone));
         LocalDate from = date(args, "fromDate", to.withDayOfMonth(1));
@@ -259,13 +625,23 @@ public class FinAiToolExecutor {
         if (!Set.of("day", "week", "month", "year").contains(groupBy)) throw schema("groupBy is unsupported");
         UUID accountId = uuid(args, "accountId", false);
         Set<String> sections = stringSet(args, "sections", Set.of("cashflow"),
-                Set.of("cashflow", "accounts", "budgets", "goals", "debts"), 5);
+                Set.of("cashflow", "accounts", "budgets", "goals", "debts", "snapshot", "analysis"), 7);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("period", Map.of("fromDate", from, "toDate", to));
-        ChildWallet child = childWalletRepository.findByUserId(userId).orElse(null);
+        BigDecimal scenarioExpense = decimal(args, "scenarioExpenseVnd", null);
+        if (scenarioExpense != null && (!sections.contains("snapshot") || scenarioExpense.signum() <= 0
+                || scenarioExpense.stripTrailingZeros().scale() > 0
+                || scenarioExpense.compareTo(new BigDecimal("100000000000000")) > 0)) {
+            throw schema("scenarioExpenseVnd requires snapshot and a positive whole VND amount");
+        }
         String categoryName = string(args, "categoryName", null, 200);
         LocalDate comparisonFrom = date(args, "comparisonFromDate", null);
         LocalDate comparisonTo = date(args, "comparisonToDate", null);
+        // Analysis is the principal's own unfiltered finances over its own windows; checked before any read.
+        if (sections.contains("analysis") && (child != null || accountId != null || categoryName != null
+                || comparisonFrom != null || comparisonTo != null)) {
+            throw schema("analysis is only available for unfiltered personal finances");
+        }
         if ((comparisonFrom == null) != (comparisonTo == null))
             throw schema("comparisonFromDate and comparisonToDate must be provided together");
         if (comparisonFrom != null) {
@@ -278,18 +654,52 @@ public class FinAiToolExecutor {
             if (child != null) throw schema("categoryName is only supported for personal accounts");
             return readCategoryExpense(userId, accountId, categoryName, from, to, comparisonFrom, comparisonTo, result);
         }
-        result.put("cashflow", child == null ? transactionService.getTransactionSummary(userId, from, to, groupBy, accountId)
+        if (sections.contains("snapshot")) {
+            if (child != null || accountId != null) throw schema("snapshot is only available for unfiltered personal finances");
+            var snapshot = financialSnapshot.forAdvisor(userId, zone, Instant.now(), from, to,
+                    comparisonFrom, comparisonTo);
+            result.put("snapshot", snapshot);
+            if (scenarioExpense != null) {
+                result.put("scenario", financialSnapshot.simulate(financialSnapshot.liquidVndWallets(userId), scenarioExpense));
+            }
+            if (sections.contains("budgets")) {
+                var today = snapshot.cashflow().get("currentMonth").window().toDate();
+                result.put("advisorBudgets", budgetService.getFinAiBudgetsInWindow(userId, null, null, today, today));
+            }
+        }
+        if (sections.contains("analysis")) {
+            result.put("analysis", readAnalysis(userId, LocalDate.now(zone)));
+        }
+        // Snapshot and analysis carry their own windows: the period cashflow is read only when asked.
+        if (!Set.of("snapshot", "analysis").containsAll(sections) || comparisonFrom != null)
+            result.put("cashflow", child == null ? transactionService.getTransactionSummary(userId, from, to, groupBy, accountId)
                 : childCashflow(child, from, to, zone, accountId, groupBy));
         if (comparisonFrom != null) {
             result.put("comparisonCashflow", child == null ? transactionService.getTransactionSummary(
                     userId, comparisonFrom, comparisonTo, groupBy, accountId)
                     : childCashflow(child, comparisonFrom, comparisonTo, zone, accountId, groupBy));
         }
-        if (sections.contains("accounts")) result.put("accounts", readAccounts(userId, Map.of("summaryOnly", true)));
-        if (sections.contains("budgets")) result.put("budgets", budgetService.getBudgetsSummary(userId, "current"));
+        if (sections.contains("accounts")) result.put("accounts", readAccounts(userId, Map.of("summaryOnly", true), child));
+        if (sections.contains("budgets") && !sections.contains("snapshot"))
+            result.put("budgets", budgetService.getBudgetsSummary(userId, "current"));
         if (sections.contains("goals")) result.put("goals", goalService.getGoalsSummary(userId));
         if (sections.contains("debts")) result.put("debts", debtService.getSummary(userId));
         return result;
+    }
+
+    /**
+     * Analysis inputs (Phase 2): FinancialAnalysisDataService, plus the debt calendar this executor
+     * already builds for get_debts and the budgets BudgetService evaluates for the history window.
+     */
+    private Map<String, Object> readAnalysis(UUID userId, LocalDate today) {
+        var analysis = new LinkedHashMap<>(financialAnalysis.read(userId, today));
+        var history = (com.finance.finance.modules.analytics.service.FinancialAnalysisDataService.Window) analysis.get("history");
+        var horizon = (com.finance.finance.modules.analytics.service.FinancialAnalysisDataService.Window) analysis.get("horizon");
+        // Installments from 90 days back, so an unpaid past one shows as OVERDUE.
+        analysis.put("debtOccurrences", debtCalendarOccurrences(debtService.getDebts(userId, null, null).getDebts(),
+                today.minusDays(90), horizon.toDate()));
+        analysis.put("budgets", budgetService.getFinAiBudgetsInWindow(userId, null, null, history.fromDate(), today));
+        return analysis;
     }
 
     private Map<String, Object> readCategoryExpense(UUID userId, UUID accountId, String categoryName,
@@ -319,7 +729,8 @@ public class FinAiToolExecutor {
         return result;
     }
 
-    private Object readGroupFinances(UUID userId, Map<String, Object> args) {
+    private Object readGroupFinances(UUID userId, Map<String, Object> args,
+                                     com.finance.finance.modules.group.dto.response.GroupDetailResponse group) {
         UUID groupId = uuid(args, "groupId", true);
         String section = string(args, "section", null, 30);
         var pageable = page(args, "createdAt");
@@ -328,7 +739,7 @@ public class FinAiToolExecutor {
                 int year = integer(args, "year", LocalDate.now().getYear(), 2000, 2100);
                 int month = integer(args, "month", LocalDate.now().getMonthValue(), 1, 12);
                 Map<String, Object> result = new LinkedHashMap<>();
-                result.put("group", groupService.getGroupDetail(groupId, userId));
+                result.put("group", group);
                 result.put("balances", groupExpenseService.getBalances(groupId, userId));
                 result.put("monthlyStatistics", groupFundService.getMonthlyStatistics(groupId, year, month, userId));
                 result.put("financeConfig", groupFinanceConfigService.get(groupId, userId));
@@ -358,9 +769,42 @@ public class FinAiToolExecutor {
                     string(args, "status", null, 30), pageable, userId);
             case "contribution_periods" -> contributionPeriodService.list(groupId, pageable, userId);
             case "reimbursements" -> fundReimbursementService.list(groupId, pageable, userId);
-            case "child_wallets" -> childWalletService.getWallets(groupId, pageable, userId);
+            case "child_wallets" -> childWalletsForModel(childWalletService.getWallets(groupId, pageable, userId));
             default -> throw schema("section is unsupported");
         };
+    }
+
+    /** Child wallets as FinAI may use them: no date of birth, login name, avatar or account links. */
+    private static Map<String, Object> childWalletsForModel(
+            org.springframework.data.domain.Page<com.finance.finance.modules.group.dto.response.ChildWalletResponse> page) {
+        List<Map<String, Object>> rows = page.getContent().stream().map(wallet -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", wallet.getId());
+            row.put("childName", wallet.getChildName());
+            row.put("access", wallet.getAccess());
+            if (com.finance.finance.modules.group.service.ChildWalletAccess.ACCESS_DEPOSIT_ONLY.equals(wallet.getAccess())) {
+                // A depositor learns which wallets it can top up, nothing about their money.
+                row.put("currency", wallet.getCurrency());
+                return row;
+            }
+            row.put("age", wallet.getAge());
+            row.put("currency", wallet.getCurrency());
+            row.put("balance", wallet.getBalance());
+            row.put("weeklyAllowance", wallet.getWeeklyAllowance());
+            row.put("nextAllowanceDate", wallet.getNextAllowanceDate());
+            row.put("spendLimitDaily", wallet.getSpendLimitDaily());
+            row.put("spendLimitWeekly", wallet.getSpendLimitWeekly());
+            row.put("requireApprovalAbove", wallet.getRequireApprovalAbove());
+            row.put("privacyLevel", wallet.getPrivacyLevel());
+            row.put("pendingRequestCount", wallet.getStats() == null ? null : wallet.getStats().getPendingRequestCount());
+            return row;
+        }).toList();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("content", rows);
+        result.put("totalElements", page.getTotalElements());
+        result.put("number", page.getNumber());
+        result.put("size", page.getSize());
+        return result;
     }
 
     private Object readSchedules(UUID userId, Map<String, Object> args) {
@@ -371,7 +815,11 @@ public class FinAiToolExecutor {
             if (to.isBefore(from)) throw schema("toDate must not be before fromDate");
             if (java.time.temporal.ChronoUnit.DAYS.between(from, to) > 366)
                 throw schema("schedule date range is too large");
-            return scheduleService.getUpcomingSchedules(userId, from, to, page(args, "nextOccurrenceDate"));
+            var result = scheduleService.getUpcomingSchedules(userId, from, to, page(args, "nextOccurrenceDate"));
+            return Map.of("period", Map.of("fromDate", from, "toDate", to),
+                    "content", result.getContent(), "totalElements", result.getTotalElements(),
+                    "number", result.getNumber(), "size", result.getSize(),
+                    "countSource", "ACTIVE_SCHEDULES_FOR_PERIOD");
         }
         return scheduleService.getSchedules(userId, string(args, "status", null, 30),
                 string(args, "scheduleType", null, 30), string(args, "search", null, 200), page(args, "createdAt"));
@@ -386,12 +834,26 @@ public class FinAiToolExecutor {
             if (java.time.temporal.ChronoUnit.DAYS.between(from, to) > 366)
                 throw schema("debt calendar date range is too large");
         }
-        if (bool(args, "summaryOnly", false) && from == null) return debtService.getSummary(userId);
+        if (bool(args, "summaryOnly", false) && from == null
+                && args.get("debtType") == null && args.get("status") == null) return debtService.getSummary(userId);
 
         DebtListResponse response = debtService.getDebts(userId,
                 enumValue(args, "debtType", DebtType.class, null),
                 enumValue(args, "status", DebtStatus.class, null));
-        if (from == null) return response;
+        if (from == null) {
+            Map<UUID, String> currencies = new HashMap<>();
+            for (var debt : debtRepository.findAllByUserId(userId)) {
+                if (debt.getCurrencyCode() != null) currencies.put(debt.getId(), debt.getCurrencyCode());
+            }
+            Map<String, Object> result = json.convertValue(response, new TypeReference<>() {});
+            result.put("debts", response.getDebts().stream().map(debt -> {
+                Map<String, Object> row = json.convertValue(debt, new TypeReference<>() {});
+                String currency = currencies.get(debt.getId());
+                if (currency != null) row.put("currencyCode", currency);
+                return row;
+            }).toList());
+            return result;
+        }
 
         List<Map<String, Object>> occurrences = debtCalendarOccurrences(response.getDebts(), from, to);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -400,6 +862,12 @@ public class FinAiToolExecutor {
         result.put("summary", response.getSummary());
         result.put("calendarOccurrences", occurrences);
         result.put("calendarOccurrenceCount", occurrences.size());
+        // Paid installments stay on the calendar, but only the open ones are still due.
+        var open = occurrences.stream().filter(item -> !"PAID".equals(item.get("status"))).toList();
+        result.put("dueOccurrenceCount", open.size());
+        result.put("paidOccurrenceCount", occurrences.size() - open.size());
+        result.put("dueAmountTotal", open.stream().map(item -> (BigDecimal) item.get("amount"))
+                .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add));
         return result;
     }
 
@@ -445,6 +913,12 @@ public class FinAiToolExecutor {
 
     private Map<String, Object> debtOccurrence(DebtListResponse.DebtSummaryItem debt,
                                                 LocalDate dueDate, BigDecimal amount, int occurrenceNumber) {
+        // An installment is paid when the whole debt is paid off, or when it falls before
+        // the next payment the debt still expects; an open one past today is overdue.
+        boolean paid = debt.getStatus() == DebtStatus.PAID_OFF
+                || (debt.getNextPaymentDate() != null && dueDate.isBefore(debt.getNextPaymentDate()));
+        String occurrenceStatus = paid ? "PAID"
+                : dueDate.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))) ? "OVERDUE" : "DUE";
         boolean collection = debt.getDebtType() == DebtType.LENDING;
         String partner = collection ? debt.getDebtorName() : debt.getCreditorName();
         Map<String, Object> item = new LinkedHashMap<>();
@@ -456,7 +930,8 @@ public class FinAiToolExecutor {
         item.put("dueDate", dueDate);
         item.put("amount", amount);
         item.put("direction", collection ? "INCOME" : "EXPENSE");
-        item.put("status", debt.getStatus());
+        item.put("status", occurrenceStatus);
+        item.put("debtStatus", debt.getStatus());
         item.put("occurrenceNumber", occurrenceNumber);
         return item;
     }
@@ -507,6 +982,22 @@ public class FinAiToolExecutor {
             case "deposit_child_wallet" -> prepareChildDeposit(userId, args);
             default -> throw notAllowed();
         };
+    }
+
+    public Object executeBudgetProposal(UUID userId, Map<String, Object> args, UUID expectedBudgetId) {
+        prepareWrite(userId, "create_budget", args);
+        return budgetService.createOrMergeBudget(userId, budgetRequest(userId, args), true, expectedBudgetId);
+    }
+
+    public Object executeMonthlyBudgetProposal(UUID userId, Map<String, Object> args, String expectedRevision) {
+        registry.validate("create_budget", args, FinAiToolMode.WRITE);
+        var request = budgetRequest(userId, args);
+        if (request.getPeriodType() != BudgetPeriodType.MONTHLY) throw schema("Expected a monthly budget");
+        return budgetService.applyMonthlyAllocation(userId, request, allocationOperation(args), expectedRevision);
+    }
+
+    private BudgetService.AllocationOperation allocationOperation(Map<String, Object> args) {
+        return enumValue(args, "allocationOperation", BudgetService.AllocationOperation.class, BudgetService.AllocationOperation.ADD);
     }
 
     public Object executeWrite(UUID userId, String toolName, Map<String, Object> args) {
@@ -604,14 +1095,53 @@ public class FinAiToolExecutor {
             itemPreview.add(Map.of("categoryId", category.getId(), "category", category.getName(), "amount", item.getAmount()));
         }
         if (sum.compareTo(request.getTotalAmount()) != 0) throw schema("Sum of item amounts must equal totalAmount");
+        if (request.getPeriodType() == BudgetPeriodType.MONTHLY) {
+            var operation = allocationOperation(args);
+            var plan = budgetService.previewMonthlyAllocation(userId, request, operation);
+            for (int i = 0; i < plan.changes().size(); i++) {
+                var change = plan.changes().get(i);
+                var row = new LinkedHashMap<>(itemPreview.get(i));
+                row.put("amount", change.after());
+                if (operation != BudgetService.AllocationOperation.ADD) row.put("beforeAmount", change.before());
+                itemPreview.set(i, row);
+            }
+            Map<String, Object> preview = new LinkedHashMap<>();
+            preview.put("name", plan.name()); preview.put("periodType", request.getPeriodType());
+            preview.put("startDate", plan.start()); preview.put("endDate", plan.end());
+            preview.put("totalAmount", request.getTotalAmount()); preview.put("afterTotalAmount", plan.afterTotal());
+            preview.put("currency", request.getCurrencyCode());
+            preview.put("items", itemPreview); preview.put("allocationRevision", plan.revision());
+            preview.put("budgetOperation", plan.budgetId() == null ? "CREATE"
+                    : operation == BudgetService.AllocationOperation.ADD ? "MERGE" : operation.name());
+            if (plan.budgetId() != null) preview.put("targetBudgetId", plan.budgetId());
+            String title = switch (operation) {
+                case SET -> "Đặt lại hạn mức trong ";
+                case INCREASE -> "Cộng thêm hạn mức trong ";
+                case ADD -> plan.budgetId() == null ? "Tạo " : "Thêm danh mục vào ";
+            };
+            return new PreparedAction(title + plan.name(), plan.start() + " – " + plan.end(), preview);
+        }
+        if (allocationOperation(args) != BudgetService.AllocationOperation.ADD) throw schema("Allocation updates require a monthly budget");
         Optional<String> conflictMessage = budgetService.findFinAiBudgetConflictMessage(userId, request);
         if (conflictMessage.isPresent())
-            throw new BusinessException(conflictMessage.get(), "FINAI_STALE_PROPOSAL", HttpStatus.CONFLICT);
+            throw new BusinessException("Danh mục này đã có hạn mức trong kỳ. Bạn có muốn cập nhật hạn mức hiện có không?",
+                    "FINAI_STALE_PROPOSAL", HttpStatus.CONFLICT);
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("name", request.getName()); preview.put("periodType", request.getPeriodType());
         preview.put("startDate", request.getStartDate()); preview.put("endDate", request.getEndDate());
         preview.put("totalAmount", request.getTotalAmount()); preview.put("currency", request.getCurrencyCode());
         preview.put("items", itemPreview);
+        var target = budgetService.findFinAiBudgetMergeTarget(userId, request);
+        preview.put("budgetOperation", target.isPresent() ? "MERGE" : "CREATE");
+        if (target.isPresent()) {
+            var budget = target.get();
+            preview.put("targetBudgetId", budget.getId());
+            preview.put("name", budget.getName());
+            preview.put("startDate", budget.getStartDate());
+            preview.put("endDate", budget.getEndDate());
+            return new PreparedAction("Thêm danh mục vào ngân sách " + budget.getName(),
+                    budget.getStartDate() + " – " + budget.getEndDate(), preview);
+        }
         return new PreparedAction("Tạo ngân sách " + request.getName(),
                 request.getStartDate() + " – " + request.getEndDate(), preview);
     }
@@ -628,6 +1158,9 @@ public class FinAiToolExecutor {
         preview.put("goalType", request.getGoalType()); preview.put("targetAmount", request.getTargetAmount());
         preview.put("amount", request.getTargetAmount()); preview.put("currency", request.getCurrencyCode());
         preview.put("targetDate", request.getTargetDate()); preview.put("priority", request.getPriority());
+        if (request.getAccountId() != null) {
+            preview.put("accountName", ownedAccount(userId, request.getAccountId(), "accountId").getName());
+        }
         preview.put("description", request.getDescription()); preview.put("balanceImpact", false);
         return new PreparedAction("Tạo mục tiêu " + request.getName(),
                 "Mục tiêu " + request.getTargetAmount().toPlainString() + " " + request.getCurrencyCode(), preview);
@@ -673,6 +1206,9 @@ public class FinAiToolExecutor {
         preview.put("dueDate", request.getDueDate());
         preview.put("paymentFrequency", request.getPaymentFrequency()); preview.put("paymentAmount", request.getMonthlyPayment());
         preview.put("interestRate", request.getInterestRate()); preview.put("balanceImpact", false);
+        if (request.getAccountId() != null) {
+            preview.put("accountName", ownedAccount(userId, request.getAccountId(), "accountId").getName());
+        }
         preview.put("warning", "Tạo khoản nợ chỉ ghi nhận công nợ, không tự thay đổi số dư ví.");
         preview.put("note", request.getNote());
         return new PreparedAction(request.getDebtType().equals("BORROWING") ? "Tạo khoản đi vay" : "Tạo khoản cho vay",
@@ -695,6 +1231,8 @@ public class FinAiToolExecutor {
         preview.put("entityType", "DEBT_PAYMENT"); preview.put("debtId", debtId);
         preview.put("entityName", party); preview.put("debtType", debt.getDebtType());
         preview.put("amount", request.getAmount()); preview.put("currency", debt.getCurrencyCode());
+        preview.put("principalPaid", principal);
+        preview.put("interestPaid", request.getInterestPaid());
         preview.put("beforeAmount", debt.getRemainingAmount());
         preview.put("afterAmount", debt.getRemainingAmount() == null ? null : debt.getRemainingAmount().subtract(principal));
         preview.put("date", request.getPaymentDate()); preview.put("accountId", request.getAccountId());
@@ -723,6 +1261,8 @@ public class FinAiToolExecutor {
         preview.put("currency", budget.getCurrencyCode()); preview.put("version", request.getVersion());
         preview.put("beforeAlertThreshold", budget.getAlertThresholdPercentage());
         preview.put("afterAlertThreshold", request.getAlertThresholdPercentage() == null ? budget.getAlertThresholdPercentage() : request.getAlertThresholdPercentage());
+        preview.put("beforeRolloverEnabled", budget.getRolloverEnabled());
+        preview.put("afterRolloverEnabled", request.getRolloverEnabled() == null ? budget.getRolloverEnabled() : request.getRolloverEnabled());
         preview.put("balanceImpact", false);
         return new PreparedAction("Cập nhật ngân sách " + budget.getName(),
                 "Hạn mức " + preview.get("beforeAmount") + " → " + preview.get("afterAmount"), preview);
@@ -731,17 +1271,25 @@ public class FinAiToolExecutor {
     private PreparedAction prepareSchedule(UUID userId, Map<String, Object> args) {
         CreateScheduleRequest request = scheduleRequest(userId, args);
         validateBean(request);
-        recurrenceService.generateRecurrenceText(request.getRecurrenceRule());
+        String recurrenceText = recurrenceService.generateRecurrenceText(request.getRecurrenceRule());
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("entityType", "SCHEDULE"); preview.put("entityName", request.getName());
         preview.put("scheduleType", request.getScheduleType()); preview.put("startDate", request.getStartDate());
         preview.put("endDate", request.getEndDate()); preview.put("recurrenceRule", request.getRecurrenceRule());
+        preview.put("recurrenceText", recurrenceText);
         preview.put("autoExecute", request.getAutoExecute()); preview.put("balanceImpact", false);
         if (request.isTransaction()) {
             TransactionTemplate template = request.getTransactionTemplate();
             preview.put("transactionType", template.getTransactionType()); preview.put("amount", template.getAmount());
             preview.put("currency", template.getCurrencyCode());
             preview.put("accountName", ownedAccount(userId, template.getAccountId(), "accountId").getName());
+            if (template.getToAccountId() != null) {
+                preview.put("toAccountName", ownedAccount(userId, template.getToAccountId(), "toAccountId").getName());
+            }
+            if (template.getCategoryId() != null) {
+                categoryRepository.findByIdAndUserIdOrSystem(template.getCategoryId(), userId)
+                        .ifPresent(category -> preview.put("categoryName", category.getName()));
+            }
             preview.put("warning", Boolean.TRUE.equals(request.getAutoExecute())
                     ? "Lịch này có thể tự động tạo giao dịch và thay đổi số dư ở các kỳ đến hạn."
                     : "Tạo lịch không đổi số dư ngay; mỗi kỳ vẫn cần thực hiện giao dịch.");
@@ -757,7 +1305,8 @@ public class FinAiToolExecutor {
         UpdateScheduleRequest request = scheduleUpdateRequest(args);
         validateBean(request);
         if (!request.hasUpdates()) throw schema("At least one schedule field must change");
-        if (request.getRecurrenceRule() != null) recurrenceService.generateRecurrenceText(request.getRecurrenceRule());
+        String recurrenceText = request.getRecurrenceRule() == null ? null
+                : recurrenceService.generateRecurrenceText(request.getRecurrenceRule());
         if (request.getEndDate() != null && !request.getEndDate().isAfter(schedule.getStartDate()))
             throw schema("endDate must be after the schedule startDate");
         Map<String, Object> preview = new LinkedHashMap<>();
@@ -767,6 +1316,10 @@ public class FinAiToolExecutor {
         preview.put("beforeDate", schedule.getEndDate());
         preview.put("afterDate", request.getEndDate() == null ? schedule.getEndDate() : request.getEndDate());
         preview.put("recurrenceRule", request.getRecurrenceRule()); preview.put("balanceImpact", false);
+        preview.put("beforeRecurrenceRule", schedule.getRecurrenceRule());
+        preview.put("afterRecurrenceRule", request.getRecurrenceRule() == null ? schedule.getRecurrenceRule() : request.getRecurrenceRule());
+        preview.put("beforeRecurrenceText", schedule.getRecurrenceText());
+        preview.put("recurrenceText", recurrenceText);
         return new PreparedAction("Cập nhật lịch " + schedule.getName(), "Thay đổi cài đặt lịch tài chính", preview);
     }
 
@@ -779,6 +1332,7 @@ public class FinAiToolExecutor {
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("entityType", "ACCOUNT"); preview.put("entityName", request.getName());
         preview.put("accountType", request.getAccountType()); preview.put("amount", request.getInitialBalance());
+        if (request.getCreditLimit() != null) preview.put("creditLimit", request.getCreditLimit());
         preview.put("currency", "VND"); preview.put("balanceImpact", true);
         preview.put("warning", "Số dư ban đầu sẽ được tính vào tổng tài sản nhưng không tạo giao dịch lịch sử.");
         preview.put("note", request.getDescription());
@@ -797,7 +1351,8 @@ public class FinAiToolExecutor {
                 || ("FUND_REIMBURSEMENT".equals(request.getFinancialPurpose()) && !config.isAllowFundReimbursements())) {
             throw conflict("Nhóm chưa bật nghiệp vụ tài chính đã chọn");
         }
-        if (request.getExpenseDate().isAfter(LocalDate.now())) throw schema("expenseDate cannot be in the future");
+        if (request.getExpenseDate().isAfter(LocalDate.parse(FinAiTemporalContext.now(null).currentDate())))
+            throw schema("expenseDate cannot be in the future");
         Category category = categoryRepository.findByIdAndUserIdOrSystem(request.getCategoryId(), userId)
                 .filter(c -> c.getKind() == CategoryKind.EXPENSE)
                 .orElseThrow(() -> forbiddenResource("categoryId"));
@@ -848,8 +1403,10 @@ public class FinAiToolExecutor {
         ContributeGroupFundRequest request = groupFundContributionRequest(userId, args);
         validateBean(request);
         if (!groupFinanceConfigService.get(groupId, userId).isUseSharedFund()) throw conflict("Nhóm đã tắt quỹ chung");
+        String periodName = null;
         if (request.getPeriodId() != null) {
             var period = contributionPeriodService.get(groupId, request.getPeriodId(), userId);
+            periodName = period.getName();
             if (!"ACTIVE".equals(period.getStatus())) throw conflict("Kỳ này đã kết thúc");
             if (period.getMembers().stream().noneMatch(member -> member.getUserId().equals(userId))
                     && !"VOLUNTARY".equals(period.getAllocationMethod())) throw forbiddenResource("periodId");
@@ -864,6 +1421,7 @@ public class FinAiToolExecutor {
         preview.put("currency", fund.getCurrency()); preview.put("accountName", account.getName());
         preview.put("date", request.getContributedAt()); preview.put("balanceImpact", true);
         preview.put("periodId", request.getPeriodId());
+        preview.put("periodName", periodName);
         preview.put("warning", "Xác nhận sẽ trừ ví nguồn và tăng số dư quỹ nhóm trong cùng giao dịch.");
         preview.put("note", request.getNote());
         return new PreparedAction("Nộp quỹ nhóm " + group.getName(), request.getAmount().toPlainString() + " " + fund.getCurrency(), preview);
@@ -873,6 +1431,8 @@ public class FinAiToolExecutor {
         UUID groupId = uuid(args, "groupId", true);
         UUID walletId = uuid(args, "walletId", true);
         requireChildTarget(userId, groupId, walletId);
+        if (childWalletRepository.findByIdAndNotDeleted(walletId).filter(w -> groupId.equals(w.getGroupId()))
+                .filter(w -> childWalletAccess.canTransact(w, userId)).isEmpty()) throw forbiddenResource("walletId");
         var wallet = childWalletService.getWallet(groupId, walletId, userId);
         CreateSpendRequestRequest request = childSpendRequest(userId, args);
         validateBean(request);
@@ -928,11 +1488,15 @@ public class FinAiToolExecutor {
         UUID groupId = uuid(args, "groupId", true);
         UUID walletId = uuid(args, "walletId", true);
         var group = groupService.getGroupDetail(groupId, userId);
+        if (childWalletRepository.findByIdAndNotDeleted(walletId).filter(w -> groupId.equals(w.getGroupId()))
+                .filter(w -> childWalletAccess.canDeposit(w, userId)).isEmpty()) throw forbiddenResource("walletId");
+        // A depositor who is not a guardian sees only the wallet's identity (child name), never its balance.
         var wallet = childWalletService.getWallet(groupId, walletId, userId);
         DepositWalletRequest request = childDepositRequest(userId, args);
         validateBean(request);
 
         String source = request.getSource();
+        String sourceName = "Quỹ nhóm";
         if ("GROUP_FUND".equalsIgnoreCase(source)) {
             var fund = groupFundService.getFund(groupId, userId);
             if (fund.getBalance().compareTo(request.getAmount()) < 0) {
@@ -943,6 +1507,7 @@ public class FinAiToolExecutor {
                 throw schema("Vui lòng chọn ví cá nhân để trừ tiền nạp cho bé");
             }
             Account parentAccount = ownedAccount(userId, request.getSourceAccountId(), "sourceAccountId");
+            sourceName = parentAccount.getName();
             if (parentAccount.getBalance().compareTo(request.getAmount()) < 0) {
                 throw schema("Số dư ví cá nhân không đủ để nạp cho bé");
             }
@@ -951,12 +1516,15 @@ public class FinAiToolExecutor {
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("entityType", "CHILD_WALLET_DEPOSIT");
         preview.put("entityName", "Cấp tiền ví bé " + wallet.getChildName());
+        preview.put("groupName", group.getName());
         preview.put("accountName", "Ví bé " + wallet.getChildName());
         preview.put("groupId", groupId);
         preview.put("walletId", walletId);
         preview.put("amount", request.getAmount());
         preview.put("currency", "VND");
         preview.put("source", source);
+        preview.put("sourceAccountName", sourceName);
+        if (request.getSourceAccountId() != null) preview.put("sourceAccountId", request.getSourceAccountId());
         preview.put("isIncome", true);
         preview.put("transactionType", "INCOME");
         preview.put("balanceImpact", true);
@@ -1076,9 +1644,14 @@ public class FinAiToolExecutor {
             items.add(CreateBudgetRequest.BudgetItemRequest.builder().categoryId(catId)
                     .amount(decimal(item, "amount", null)).alertThresholdPercentage(integer(item, "alertThresholdPercentage", 80, 0, 100)).build());
         }
-        return CreateBudgetRequest.builder().name(string(a, "name", null, 100))
-                .periodType(enumValue(a, "periodType", BudgetPeriodType.class, null))
-                .startDate(date(a, "startDate", null)).endDate(date(a, "endDate", null))
+        var type = enumValue(a, "periodType", BudgetPeriodType.class, null);
+        LocalDate start = date(a, "startDate", null), end = date(a, "endDate", null);
+        boolean monthly = type == BudgetPeriodType.MONTHLY && start != null && end != null && !end.isBefore(start);
+        String name = monthly ? BudgetService.monthlyBudgetName(YearMonth.from(start)) : string(a, "name", null, 100);
+        if (name == null || name.isBlank()) throw schema("name is required for a non-monthly budget");
+        return CreateBudgetRequest.builder().name(name).periodType(type)
+                .startDate(monthly ? YearMonth.from(start).atDay(1) : start)
+                .endDate(monthly ? YearMonth.from(start).atEndOfMonth() : end)
                 .totalAmount(decimal(a, "totalAmount", null)).currencyCode(string(a, "currencyCode", null, 3))
                 .rolloverEnabled(bool(a, "rolloverEnabled", false))
                 .alertThresholdPercentage(integer(a, "alertThresholdPercentage", 80, 0, 100)).items(items).build();
@@ -1287,13 +1860,16 @@ public class FinAiToolExecutor {
     }
 
     private DepositWalletRequest childDepositRequest(UUID userId, Map<String, Object> a) {
-        String source = string(a, "source", "PERSONAL_ACCOUNT", 30);
+        String source = string(a, "source", null, 30);
         UUID sourceAccountId = uuid(a, "sourceAccountId", false);
-        if (!Set.of("PERSONAL_ACCOUNT", "GROUP_FUND").contains(source)) {
+        if (source == null || !Set.of("PERSONAL_ACCOUNT", "GROUP_FUND").contains(source)) {
             throw schema("Cần chọn ví cá nhân hoặc quỹ nhóm để cấp tiền");
         }
         if ("PERSONAL_ACCOUNT".equals(source) && sourceAccountId == null) {
             throw schema("Vui lòng chọn ví cá nhân để trừ tiền nạp cho bé");
+        }
+        if ("GROUP_FUND".equals(source) && sourceAccountId != null) {
+            throw schema("Nguồn quỹ nhóm không được đi kèm ví cá nhân");
         }
         if (sourceAccountId != null) {
             ownedAccount(userId, sourceAccountId, "sourceAccountId");

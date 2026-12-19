@@ -132,13 +132,22 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
     onAccountsChange?.(accounts.length);
   }, [accounts.length, onAccountsChange]);
 
+  // Totals are VND only, like Spring's summary; foreign-currency wallets are listed separately.
+  const isVnd = (a: { currencyCode?: string }) => !a.currencyCode || a.currencyCode === 'VND';
   const totalAssets = accounts
-    .filter(a => a.isActive !== false && a.accountType !== 'CREDIT_CARD')
+    .filter(a => a.isActive !== false && a.accountType !== 'CREDIT_CARD' && isVnd(a))
     .reduce((sum, a) => sum + (Number(a.balance) || 0), 0);
 
   const totalLiabilities = accounts
-    .filter(a => a.isActive !== false && a.accountType === 'CREDIT_CARD')
+    .filter(a => a.isActive !== false && a.accountType === 'CREDIT_CARD' && isVnd(a))
     .reduce((sum, a) => sum + (Number(a.balance) || 0), 0);
+
+  const foreignAssets = Object.entries(accounts
+    .filter(a => a.isActive !== false && a.accountType !== 'CREDIT_CARD' && !isVnd(a))
+    .reduce<Record<string, number>>((byCode, a) => {
+      byCode[a.currencyCode] = (byCode[a.currencyCode] || 0) + (Number(a.balance) || 0);
+      return byCode;
+    }, {}));
 
   const netWorth = totalAssets - totalLiabilities;
 
@@ -557,6 +566,12 @@ export function AccountManagementScreen({ onNotify, onAccountsChange }: Props) {
             <div className="text-3xl font-bold tracking-normal text-[#007F53] sm:text-4xl">
               {formatVND(totalAssets)}
             </div>
+            {foreignAssets.length > 0 && (
+              <div className="mt-1 text-[11px] text-[#6b7f73]">
+                Chỉ tính ví VND · Ngoại tệ riêng:{' '}
+                {foreignAssets.map(([code, amount]) => `${amount.toLocaleString('vi-VN')} ${code}`).join(' · ')}
+              </div>
+            )}
             <div className="mt-2.5 flex items-center justify-between border-t border-[#ebf3ed] pt-2.5 text-[11px] text-[#6b7f73]">
               <span>Tiền mặt &amp; Tài khoản</span>
               <span className="font-semibold text-[#007F53]">

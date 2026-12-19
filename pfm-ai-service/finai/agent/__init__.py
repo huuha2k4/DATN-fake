@@ -1,0 +1,1 @@
+"""FinAI orchestration: the bounded Gemini function-calling Action Agent (12 READ + 14 WRITE tools, proposal confirmation), routing policy, dialogue helpers, diagnostics and the legacy LangGraph chat."""

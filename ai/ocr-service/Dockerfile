@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ ./app/
 COPY ml/__init__.py ml/predictor.py ml/train_line_classifier.py ml/line_classifier.pkl ./ml/
 COPY models/category_clf.joblib ./models/
-COPY classify_data/brands.csv classify_data/taxonomy.json classify_data/user_memory.db ./classify_data/
+COPY classify_data/brands.csv classify_data/taxonomy.json ./classify_data/
 
 # Check the packaged artifacts and dependency versions without initializing PaddleOCR weights.
 RUN python -c "from app.pipeline import USE_ML; from app.classify.predictor import CategoryPredictor; assert USE_ML, 'Receipt line model did not load'; assert CategoryPredictor()._model_loaded, 'Category model did not load'"
@@ -31,8 +31,8 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM base AS pooled
-RUN pip install --no-cache-dir "redis>=5,<7" "tzdata>=2024.1"
-COPY --from=finora_ai /ai_gateway.py ./ai_gateway.py
-COPY --from=finora_ai /gateway_ops.py ./gateway_ops.py
+RUN pip install --no-cache-dir redis==6.4.0 tzdata==2026.6
+# The shared AI Gateway, from pfm-ai-service/gateway/ (the gateway package of the FinAI service)
+COPY --from=finora_ai /gateway/__init__.py /gateway/ai_gateway.py /gateway/gateway_ops.py ./gateway/
 
 FROM base AS standalone

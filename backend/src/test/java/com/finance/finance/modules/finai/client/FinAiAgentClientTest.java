@@ -56,6 +56,31 @@ class FinAiAgentClientTest {
     }
 
     @Test
+    void reportsToolAccessDenialWithSafeMessage() throws IOException {
+        HttpServer upstream = newServer();
+        upstream.createContext("/api/v1/agent/chat", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = """
+                    {"errorCode":"AI_DATA_ACCESS_DENIED","message":"internal resource metadata"}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(403, body.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        upstream.start();
+        try {
+            BusinessException error = callExpectingError(client(upstream));
+            assertThat(error.getErrorCode()).isEqualTo("AI_DATA_ACCESS_DENIED");
+            assertThat(error.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(error.getMessage()).doesNotContain("internal resource metadata");
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
     void stoppedPythonReportsAnHttpServiceError() throws IOException {
         HttpServer upstream = newServer();
         upstream.start();

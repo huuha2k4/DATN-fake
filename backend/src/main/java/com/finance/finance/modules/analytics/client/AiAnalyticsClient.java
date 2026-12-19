@@ -73,6 +73,11 @@ public class AiAnalyticsClient {
             return body;
         } catch (RestClientException error) {
             log.warn("[AI_PROXY] path={}, failed_after={}ms, error={}", path, elapsedMillis(started), error.getClass().getSimpleName());
+            if ("/api/internal/daily-briefing".equals(path) && error instanceof HttpStatusCodeException statusError
+                    && statusError.getStatusCode().value() == 502) {
+                throw new BusinessException("Không đọc được nội dung bản tin.", "BRIEFING_OUTPUT_INVALID",
+                        HttpStatus.BAD_GATEWAY);
+            }
             throw mapError(error);
         }
     }

@@ -311,10 +311,24 @@ public class Debt {
      * Kiểm tra có quá hạn không
      */
     public boolean isOverdue() {
-        if (dueDate == null || !isActive()) {
+        if (dueDate == null || !isOpen()) {
             return false;
         }
-        return LocalDate.now().isAfter(dueDate);
+        return LocalDate.now().isAfter(dueDate) && getRemainingAmount().signum() > 0;
+    }
+
+    /** ACTIVE or OVERDUE: the debt still has to be paid or collected. */
+    public boolean isOpen() {
+        return DebtStatus.ACTIVE.equals(this.status) || DebtStatus.OVERDUE.equals(this.status);
+    }
+
+    /**
+     * The status as of today. OVERDUE is derived from the due date, so a debt whose stored
+     * status is still ACTIVE is reported OVERDUE once its due date has passed.
+     */
+    public DebtStatus getEffectiveStatus() {
+        if (!isOpen()) return this.status;
+        return isOverdue() ? DebtStatus.OVERDUE : DebtStatus.ACTIVE;
     }
 
     /**

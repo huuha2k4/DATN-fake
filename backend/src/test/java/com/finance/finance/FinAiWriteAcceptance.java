@@ -86,7 +86,7 @@ abstract class FinAiWriteAcceptance {
     }
 
     @Test
-    @org.springframework.transaction.annotation.Transactional
+    // Not @Transactional: confirm re-checks access in a REQUIRES_NEW transaction, which must see committed fixtures.
     void childWalletReadUsesLinkedWalletAndActualReceiptDates() {
         UUID parent = newUser();
         UUID child = newUser();

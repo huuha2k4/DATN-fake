@@ -20,7 +20,8 @@ interface GroupOverviewHeaderAndPeriodProps {
   members: GroupMemberResponse[];
   memberName: (userId: string) => string;
   childWalletsCount: number;
-  childWalletsTotal: number;
+  /** null when the viewer may not see any child wallet balance (deposit-only member). */
+  childWalletsTotal: number | null;
   isFullySettled: boolean;
   simplifiedDebtsCount: number;
   onOpenDepositNow: () => void;
@@ -190,10 +191,10 @@ export function GroupOverviewHeaderAndPeriod({
                 Ví trẻ em ({childWalletsCount})
               </span>
               <strong className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-                {childWalletsTotal.toLocaleString('vi-VN')} đ
+                {childWalletsTotal == null ? '—' : `${childWalletsTotal.toLocaleString('vi-VN')} đ`}
               </strong>
               <span className="block truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
-                Tổng quỹ các bé
+                {childWalletsTotal == null ? 'Bạn chỉ có quyền nạp tiền' : 'Tổng quỹ các bé'}
               </span>
             </div>
           </div>

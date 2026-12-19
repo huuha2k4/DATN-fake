@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AudioLines, Mic, Trash2 } from 'lucide-react-native';
+import type { VoiceMode } from '../voice/voiceTransport';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { authStorage } from '../../auth/api/authApi';
 import {
@@ -30,6 +32,26 @@ import { FinAiActionCard } from '../components/FinAiActionCard';
 import { FinAiChoices } from '../components/FinAiChoices';
 import { useAppTheme } from '../../../context/ThemeContext';
 
+const NativeVoiceScreen = React.lazy(() => import('../voice/NativeVoiceScreen'));
+const voiceEnabled = process.env.EXPO_PUBLIC_FINAI_VOICE_ENABLED === 'true';
+
+class VoiceScreenBoundary extends React.Component<{ onClose: () => void; children: React.ReactNode }, { unavailable: boolean }> {
+  state = { unavailable: false };
+  static getDerivedStateFromError() { return { unavailable: true }; }
+  render() {
+    if (!this.state.unavailable) return this.props.children;
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 16, backgroundColor: '#f5faf7' }}>
+        <Text style={{ color: '#123e2e' }}>Bản ứng dụng này chưa hỗ trợ thu giọng nói.</Text>
+        <Pressable accessibilityRole="button" onPress={this.props.onClose} style={{ minHeight: 48, justifyContent: 'center' }}>
+          <Text style={{ color: '#087248', fontWeight: '700' }}>Quay lại Chat</Text>
+        </Pressable>
+      </View>
+    );
+  }
+}
+
+
 const finAiAvatarImg = require('../../../assets/finai-avatar.png');
 const finAiAvatarDarkImg = require('../../../assets/finai-avatar-dark.png');
 const finAiBannerHeroImg = require('../../../assets/icons/finai_banner_hero.png');
@@ -43,13 +65,14 @@ interface DisplayMessage {
 }
 
 type Props = {
+  fromBriefing?: boolean;
   onBack: () => void;
 };
 
 const QUICK_QUESTIONS = [
   {
-    title: 'Tổng chi tiêu tháng này',
-    desc: 'Đã tiêu bao nhiêu tiền và mục nào nhiều nhất?',
+    title: 'Tra cứu chi tiêu',
+    desc: 'Xem tổng tháng và danh mục chi nhiều nhất',
     prompt: 'Tháng này tôi đã chi tiêu hết bao nhiêu tiền? Danh mục nào chiếm nhiều nhất?',
     icon: 'wallet',
   },
@@ -66,14 +89,14 @@ const QUICK_QUESTIONS = [
     icon: 'receipt',
   },
   {
-    title: 'Lời khuyên 50/30/20',
-    desc: 'Đánh giá thói quen tài chính & tiết kiệm',
-    prompt: 'Đánh giá chi tiêu của tôi theo quy tắc 50/30/20 và cho lời khuyên tiết kiệm.',
+    title: 'Tư vấn tiết kiệm',
+    desc: 'Thử cách để dành thêm mỗi tháng',
+    prompt: 'Tôi muốn tiết kiệm thêm 2 triệu đồng mỗi tháng thì nên điều chỉnh khoản nào?',
     icon: 'check',
   },
 ];
 
-export function AiAssistantScreen({ onBack }: Props) {
+export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
   const insets = useSafeAreaInsets();
   const { isDark, colors: themeColors } = useAppTheme();
   const user = authStorage.getUser();
@@ -113,7 +136,9 @@ export function AiAssistantScreen({ onBack }: Props) {
 
   const scrollViewRef = useRef<any>(null);
 
-  const [inputQuery, setInputQuery] = useState('');
+  const [inputQuery, setInputQuery] = useState(fromBriefing
+    ? 'Dựa trên tài chính của tôi, hãy phân tích thu chi gần đây và gợi ý việc nên làm hôm nay.' : '');
+  const [voiceMode, setVoiceMode] = useState<VoiceMode | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isTakingLong, setIsTakingLong] = useState(false);
@@ -124,6 +149,8 @@ export function AiAssistantScreen({ onBack }: Props) {
   const [isHistoryModalVisible, setIsHistoryModalVisible] = useState(false);
   const [conversations, setConversations] = useState<FinAiConversationSummary[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(false);
+  const deletingConversation = useRef(false);
+  const deletedConversations = useRef(new Set<string>());
 
   // Theo dõi trạng thái bàn phím để loại bỏ phần hở đệm đáy trên iOS
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
@@ -166,7 +193,7 @@ export function AiAssistantScreen({ onBack }: Props) {
     setLoadingConversations(true);
     try {
       const data = await finAiAgentApi.getConversations();
-      setConversations(data || []);
+      setConversations((data || []).filter(item => !deletedConversations.current.has(item.conversationId)));
     } catch {
       // ignore
     } finally {
@@ -219,6 +246,26 @@ export function AiAssistantScreen({ onBack }: Props) {
     setCurrentConversationId(undefined);
     setMessages([]);
     setIsHistoryModalVisible(false);
+  };
+
+  const handleDeleteConversation = (conversation: FinAiConversationSummary) => {
+    Alert.alert('Xóa cuộc trò chuyện?', 'Cuộc trò chuyện sẽ bị xóa khỏi lịch sử FinAI.', [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Xóa', style: 'destructive', onPress: async () => {
+        if (deletingConversation.current || isSendingRef.current) return;
+        deletingConversation.current = true;
+        try {
+          await finAiAgentApi.deleteConversation(conversation.conversationId);
+          deletedConversations.current.add(conversation.conversationId);
+          setConversations(previous => previous.filter(item => item.conversationId !== conversation.conversationId));
+          if (currentConversationId === conversation.conversationId) handleNewChat();
+        } catch {
+          Alert.alert('Không thể xóa cuộc trò chuyện', 'Vui lòng thử lại.');
+        } finally {
+          deletingConversation.current = false;
+        }
+      } },
+    ]);
   };
 
   // Cập nhật trạng thái của 1 action trong danh sách tin nhắn
@@ -425,6 +472,40 @@ export function AiAssistantScreen({ onBack }: Props) {
       .replace(/#\s?/g, '');
   };
 
+  if (voiceMode) {
+    const latest = messages.at(-1);
+    return (
+      <VoiceScreenBoundary onClose={() => setVoiceMode(null)}>
+      <React.Suspense fallback={<ActivityIndicator />}>
+        <NativeVoiceScreen
+          mode={voiceMode}
+          conversationId={currentConversationId}
+          onClose={() => setVoiceMode(null)}
+          onDraft={text => setInputQuery(value => [value.trimEnd(), text.trimStart()].filter(Boolean).join(' ').slice(0, 500))}
+          onResult={(transcript, result) => {
+            setCurrentConversationId(result.conversationId);
+            const actions = result.actions as FinAiActionResponse[] | undefined;
+            const updated = result.type === 'ACTION_UPDATED' ? actions?.[0] : undefined;
+            setMessages(previous => [...previous.map(message => updated && message.actions
+              ? { ...message, actions: message.actions.map(action => action.actionId === updated.actionId ? updated : action) }
+              : message),
+              { id: `voice-user-${Date.now()}`, author: 'user', text: transcript },
+              { id: `voice-ai-${Date.now()}`, author: 'assistant', text: result.message,
+                actions: updated ? undefined : actions,
+                clarification: result.clarification as FinAiClarification | null | undefined },
+            ]);
+          }}
+        >
+          {latest?.actions?.map(action => (
+            <FinAiActionCard key={action.actionId} action={action} isProcessing={isProcessingAction}
+              onConfirm={handleConfirmAction} onCancel={handleCancelAction} />
+          ))}
+        </NativeVoiceScreen>
+      </React.Suspense>
+      </VoiceScreenBoundary>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={[styles.screen, isDark && { backgroundColor: themeColors.background }]}
@@ -487,6 +568,18 @@ export function AiAssistantScreen({ onBack }: Props) {
       </View>
 
       {/* ── 2. KHU VỰC TIN NHẮN (CHAT FEED) ── */}
+      {voiceEnabled && (
+        <View style={styles.voiceModes}>
+          <Pressable accessibilityRole="button" disabled={isLoading} style={[styles.voiceMode, {borderColor: themeColors.cardBorder}]}
+            onPress={() => setVoiceMode('input')}>
+            <Mic size={16} color={themeColors.textPrimary} /><Text style={{color: themeColors.textPrimary, fontWeight: '600'}}>Nhập giọng nói</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={isLoading} style={[styles.voiceMode, styles.voiceModePrimary]}
+            onPress={() => setVoiceMode('conversation')}>
+            <AudioLines size={16} color="#fff" /><Text style={{color: '#fff', fontWeight: '700'}}>Trò chuyện Voice</Text>
+          </Pressable>
+        </View>
+      )}
       <ScrollView
         ref={scrollViewRef}
         contentContainerStyle={styles.chatScrollContent}
@@ -511,7 +604,9 @@ export function AiAssistantScreen({ onBack }: Props) {
             <View style={[styles.titleUnderline, isDark && { backgroundColor: themeColors.accentGreen }]} />
 
             <Text style={[styles.welcomeSubDesc, isDark && { color: themeColors.textSecondary }]}>
-              Tôi có thể tra cứu chi tiêu, phân tích ngân sách và đề xuất tạo giao dịch, dự toán chi tiêu tự động với sự xác nhận từ bạn.
+              {isChildAccount
+                ? 'Xem số dư, tra cứu chi tiêu hoặc thử lập kế hoạch tiết kiệm. Em có thể chỉnh gợi ý trước khi gửi.'
+                : 'Tra cứu tài chính, thử phương án tiết kiệm hoặc chuẩn bị giao dịch để bạn xác nhận. Chọn một gợi ý để chỉnh sửa trước khi gửi.'}
             </Text>
 
             {/* Grid các câu hỏi gợi ý nhanh */}
@@ -519,7 +614,9 @@ export function AiAssistantScreen({ onBack }: Props) {
               {quickQuestions.map((q, idx) => (
                 <Pressable
                   key={idx}
-                  onPress={() => handleSend(q.prompt)}
+                  accessibilityRole="button"
+                  disabled={isLoading}
+                  onPress={() => setInputQuery(q.prompt)}
                   style={({ pressed }) => [
                     styles.quickCard,
                     isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
@@ -781,6 +878,10 @@ export function AiAssistantScreen({ onBack }: Props) {
                           Đang mở
                         </Text>
                       )}
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Xóa cuộc trò chuyện ${conv.title || ''}`.trim()}
+                        hitSlop={8} onPress={event => { event.stopPropagation(); handleDeleteConversation(conv); }}>
+                        <Trash2 size={19} color={isDark ? themeColors.textMuted : '#64748B'} />
+                      </Pressable>
                     </Pressable>
                   );
                 })
@@ -804,6 +905,10 @@ export function AiAssistantScreen({ onBack }: Props) {
 }
 
 const styles = StyleSheet.create({
+  voiceModes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingVertical: 9 },
+  voiceMode: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
+    minWidth: 142, minHeight: 45, borderRadius: 12, borderWidth: 1 },
+  voiceModePrimary: { backgroundColor: '#087248', borderColor: '#087248' },
   screen: {
     flex: 1,
     backgroundColor: '#FAFCFB',

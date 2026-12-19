@@ -31,16 +31,19 @@ export interface FinAiActionPreview {
   note?: string;
 
   // create_budget
+  budgetOperation?: 'CREATE' | 'MERGE' | 'SET' | 'INCREASE';
   name?: string;
   periodType?: string;
   startDate?: string;
   endDate?: string;
   totalAmount?: number;
+  afterTotalAmount?: number;
   items?: Array<{
     categoryId?: string;
     category?: string;
     categoryName?: string;
     amount?: number;
+    beforeAmount?: number;
   }>;
 
   // Additional generic preview fields
@@ -246,5 +249,11 @@ export const finAiAgentApi = {
    */
   async getConversation(conversationId: string): Promise<FinAiConversationResponse> {
     return finAiRequest(() => apiClient.get<FinAiConversationResponse>(`/finai/conversations/${conversationId}`));
+  },
+  async renameConversation(conversationId: string, title: string): Promise<FinAiConversationSummary> {
+    return finAiRequest(() => apiClient.patch<FinAiConversationSummary>(`/finai/conversations/${conversationId}`, { title }));
+  },
+  async deleteConversation(conversationId: string): Promise<void> {
+    await finAiRequest(() => apiClient.delete<void>(`/finai/conversations/${conversationId}`));
   },
 };

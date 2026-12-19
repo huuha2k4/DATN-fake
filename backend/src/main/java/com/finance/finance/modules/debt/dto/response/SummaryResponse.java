@@ -61,6 +61,13 @@ public class SummaryResponse {
 
         @JsonProperty("total_interest_paid")
         private BigDecimal totalInterestPaid; // Only for borrowing
+
+        /** Open debts past their due date with something left (derived, not the stored status). */
+        @JsonProperty("overdue_count")
+        private Integer overdueCount;
+
+        @JsonProperty("overdue_remaining")
+        private BigDecimal overdueRemaining;
     }
 
     /**

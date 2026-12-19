@@ -3,6 +3,7 @@ package com.finance.finance.modules.finai.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finance.finance.common.exception.BusinessException;
 import com.finance.finance.common.service.IdempotencyService;
+import com.finance.finance.modules.finai.observability.FinAiP0Trace;
 import com.finance.finance.modules.finai.dto.*;
 import com.finance.finance.modules.finai.service.*;
 import com.finance.finance.modules.user.entity.User;
@@ -31,6 +32,23 @@ public class FinAiController {
     public ResponseEntity<FinAiChatResponse> chat(@AuthenticationPrincipal User user,
                                                   @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
                                                   @Valid @RequestBody FinAiChatRequest request) {
+        try (var trace = FinAiP0Trace.start()) {
+            long started = System.nanoTime();
+            String outcome = "error";
+            try {
+                var response = chatRequest(user, idempotencyKey, request);
+                outcome = "true".equals(response.getHeaders().getFirst("Idempotency-Replayed")) ? "replayed" : "success";
+                return response;
+            } catch (RuntimeException error) {
+                outcome = FinAiP0Trace.failure(error, "error");
+                throw error;
+            } finally {
+                FinAiP0Trace.stage("spring_request", outcome, started);
+            }
+        }
+    }
+
+    private ResponseEntity<FinAiChatResponse> chatRequest(User user, String idempotencyKey, FinAiChatRequest request) {
         long started = System.nanoTime();
         boolean claimed = false;
         if (idempotencyKey != null && !idempotencyKey.matches("[A-Za-z0-9_-]{1,64}")) {
@@ -46,7 +64,7 @@ public class FinAiController {
                 throw new IdempotencyService.IdempotencyConflictException("Concurrent FinAI request");
             }
             if (cached.isPresent()) {
-                FinAiChatResponse response = objectMapper.readValue(cached.get().getResponseBody(), FinAiChatResponse.class);
+                FinAiChatResponse response = chatService.replay(user.getId(), cached.get().getResponseBody());
                 return ResponseEntity.ok().header("Idempotency-Replayed", "true").body(response);
             }
             claimed = idempotencyKey != null;
@@ -90,6 +108,21 @@ public class FinAiController {
     @GetMapping("/conversations/{conversationId}")
     public ResponseEntity<FinAiConversationResponse> conversation(@AuthenticationPrincipal User user, @PathVariable UUID conversationId) {
         return ResponseEntity.ok(chatService.getConversation(user.getId(), conversationId));
+    }
+
+    public record RenameConversationRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 120) String title) {}
+
+    @PatchMapping("/conversations/{conversationId}")
+    public ResponseEntity<FinAiConversationSummaryResponse> renameConversation(@AuthenticationPrincipal User user,
+                                                                               @PathVariable UUID conversationId,
+                                                                               @Valid @RequestBody RenameConversationRequest request) {
+        return ResponseEntity.ok(chatService.renameConversation(user.getId(), conversationId, request.title()));
+    }
+
+    @DeleteMapping("/conversations/{conversationId}")
+    public ResponseEntity<Void> deleteConversation(@AuthenticationPrincipal User user, @PathVariable UUID conversationId) {
+        chatService.deleteConversation(user.getId(), conversationId);
+        return ResponseEntity.noContent().build();
     }
 }
 

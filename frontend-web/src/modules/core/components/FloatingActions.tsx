@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { FinanceIcon } from './FinanceIcon'
 import { MiniAIChatWidget } from '../../ai-assistant/components/MiniAIChatWidget'
+import { MiniVoiceDock } from '../../ai-assistant/components/MiniVoiceDock'
+import { voiceEnabled } from '../../ai-assistant/voice/webVoice'
 import './FloatingActions.css'
 
 interface FloatingActionsProps {
@@ -58,12 +60,13 @@ export function FloatingActions({
             type="button"
             className="fab-item fab-ai"
             onClick={() => {
+              setIsOpen(false);
               setIsMiniChatOpen((prev) => !prev);
             }}
-            title={isChildAccount ? 'Trợ lý Finora AI (Hỏi đáp tài chính cho bé)' : 'Trợ lý Finora (Chat nhanh)'}
+            title={isChildAccount ? 'Trợ lý Finora AI (Hỏi đáp bằng giọng nói)' : 'Trợ lý Finora Voice'}
             aria-label="Trợ lý Finora"
           >
-            <span className="fab-tooltip">{isChildAccount ? 'Hỏi trợ lý Finora AI 🤖' : 'Trợ lý AI (Chat nhanh)'}</span>
+            <span className="fab-tooltip">{isChildAccount ? 'Hỏi trợ lý Finora AI 🤖' : 'Trợ lý AI (Voice)'}</span>
             <FinanceIcon name="spark" size={17} />
           </button>
 
@@ -96,15 +99,25 @@ export function FloatingActions({
         </button>
       </aside>
 
-      {/* Cửa sổ Popup Chat Nhỏ (Mini Chat Widget) */}
-      <MiniAIChatWidget
-        isOpen={isMiniChatOpen}
-        onClose={() => setIsMiniChatOpen(false)}
-        onOpenFullPage={() => {
-          setIsMiniChatOpen(false);
-          onOpenAIAssistant();
-        }}
-      />
+      {voiceEnabled ? (
+        <MiniVoiceDock
+          isOpen={isMiniChatOpen}
+          onClose={() => setIsMiniChatOpen(false)}
+          onOpenFullPage={() => {
+            setIsMiniChatOpen(false);
+            onOpenAIAssistant();
+          }}
+        />
+      ) : (
+        <MiniAIChatWidget
+          isOpen={isMiniChatOpen}
+          onClose={() => setIsMiniChatOpen(false)}
+          onOpenFullPage={() => {
+            setIsMiniChatOpen(false);
+            onOpenAIAssistant();
+          }}
+        />
+      )}
     </>
   );
 }

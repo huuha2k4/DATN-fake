@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
   Zap,
   ShieldCheck,
@@ -8,6 +9,8 @@ import {
   ChevronDown,
   ChevronRight,
   MoreHorizontal,
+  Pencil,
+  Trash2,
   MessageSquare,
   Plus,
   ArrowRight,
@@ -17,6 +20,8 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { getStoredUser } from '../../auth/api/authApi'
+import { AudioLines, Mic, Square } from 'lucide-react'
+import { useWebVoice, voiceEnabled, VoicePanel } from '../voice/webVoice'
 import { FormattedMarkdown } from '../components/FormattedMarkdown'
 import { FinAiActionCard } from '../components/FinAiActionCard'
 import { FinAiChoices } from '../components/FinAiChoices'
@@ -29,6 +34,7 @@ import {
   type FinAiSelection,
 } from '../api/finAiAgentApi'
 import { notifyFinAiActionCompleted } from '../../core/utils/finaiSyncEvents'
+import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal'
 import './AIAssistantScreen.css'
 
 interface Message {
@@ -54,15 +60,15 @@ const ADULT_QUICK_QUESTIONS = [
   },
   {
     icon: BarChart3,
-    title: 'Tổng chi tiêu tháng này',
-    subtitle: 'Đã tiêu bao nhiêu tiền và nhóm nào nhiều nhất?',
+    title: 'Tra cứu chi tiêu',
+    subtitle: 'Xem tổng tháng và danh mục chi nhiều nhất',
     prompt: 'Tháng này tôi đã chi tiêu hết bao nhiêu tiền? Danh mục nào chiếm nhiều nhất?',
   },
   {
     icon: PieChart,
-    title: 'Ngân sách tháng này',
-    subtitle: 'Còn bao nhiêu và mục nào đã vượt ngân sách?',
-    prompt: 'Ngân sách tháng này của tôi còn bao nhiêu và danh mục nào đã vượt ngân sách?',
+    title: 'Tư vấn tiết kiệm',
+    subtitle: 'Thử một phương án để dành thêm mỗi tháng',
+    prompt: 'Tôi muốn tiết kiệm thêm 2 triệu đồng mỗi tháng thì nên điều chỉnh khoản nào?',
   },
 ]
 
@@ -121,6 +127,7 @@ function formatConversationTime(dateStr?: string, isToday = false): string {
 }
 
 export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) => void }) {
+  const location = useLocation()
   const storedUser = getStoredUser()
   const isChildAccount = Boolean(storedUser?.childAccount && storedUser?.childWalletGroupId)
   const quickQuestions = useMemo(
@@ -128,10 +135,21 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
     [isChildAccount],
   )
   const [query, setQuery] = useState('')
+  useEffect(() => {
+    if (location.state?.briefingFocus) {
+      setQuery(current => current || 'Dựa trên tài chính của tôi, hãy phân tích thu chi gần đây và gợi ý việc nên làm hôm nay.')
+    }
+  }, [location.key, location.state])
   const [searchHistory, setSearchHistory] = useState('')
   const [earlierExpanded, setEarlierExpanded] = useState(true)
   const [messages, setMessages] = useState<Message[]>([])
   const [conversations, setConversations] = useState<FinAiConversationSummary[]>([])
+  const [deletingConversation, setDeletingConversation] = useState<string | null>(null)
+  const [pendingDeleteConversation, setPendingDeleteConversation] = useState<FinAiConversationSummary | null>(null)
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState('')
+  const deletedConversations = useRef(new Set<string>())
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isTakingLong, setIsTakingLong] = useState(false)
@@ -141,6 +159,8 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const pollingRef = useRef<{ [actionId: string]: any }>({})
   const requestAbortRef = useRef<AbortController | null>(null)
+  const waitingTextRef = useRef<string | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const slowTimerRef = useRef<number | null>(null)
   const isSendingRef = useRef(false)
   const retryKeyRef = useRef<{ prompt: string; key: string } | null>(null)
@@ -181,10 +201,29 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   }, [])
 
   // Tải danh sách conversations từ Backend
+  const voice = useWebVoice(
+    text => setQuery(current => [current.trimEnd(), text.trimStart()].filter(Boolean).join(' ')),
+    (transcript, result) => {
+      setCurrentConversationId(result.conversationId)
+      const actions = result.actions as FinAiActionResponse[] | undefined
+      const updated = result.type === 'ACTION_UPDATED' ? actions?.[0] : undefined
+      setMessages(previous => [
+        ...previous.map(message => updated && message.actions
+          ? { ...message, actions: message.actions.map(action => action.actionId === updated.actionId ? updated : action) }
+          : message),
+        { id: crypto.randomUUID(), author: 'user', text: transcript },
+        { id: crypto.randomUUID(), author: 'assistant', text: result.message,
+          actions: updated ? undefined : actions,
+          clarification: result.clarification as FinAiClarification | null | undefined },
+      ])
+      void loadConversations()
+    },
+  )
+
   const loadConversations = async () => {
     try {
       const data = await finAiAgentApi.getConversations()
-      setConversations(data)
+      setConversations(data.filter(item => !deletedConversations.current.has(item.conversationId)))
     } catch {
       // Bỏ qua lỗi kết nối ban đầu
     }
@@ -204,6 +243,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
 
   // Bắt đầu cuộc trò chuyện mới
   const handleNewChat = () => {
+    if (voice.mode) voice.stop()
     if (isSendingRef.current) return
     retryKeyRef.current = null
     Object.values(pollingRef.current).forEach((timer) => clearInterval(timer))
@@ -214,12 +254,19 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   }
 
   const handleCancelWait = () => {
-    requestAbortRef.current?.abort()
+    const controller = requestAbortRef.current
+    if (!controller) return
+    const waitingText = waitingTextRef.current
+    if (waitingText) setQuery(inputRef.current?.value || waitingText)
+    controller.abort()
+    setIsTakingLong(false)
+    setIsLoading(false)
   }
 
   // Khôi phục một cuộc trò chuyện cũ
   const handleSelectConversation = async (item: FinAiConversationSummary) => {
-    if (isSendingRef.current || isLoading) return
+    if (voice.mode) voice.stop()
+    if (isSendingRef.current || isLoading || deletingConversation) return
     retryKeyRef.current = null
     setCurrentConversationId(item.conversationId)
     setIsLoading(true)
@@ -257,6 +304,60 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
       onNotify('Không thể tải lịch sử cuộc trò chuyện này.')
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!openMenuId) return
+    const closeMenu = () => setOpenMenuId(null)
+    document.addEventListener('mousedown', closeMenu)
+    return () => document.removeEventListener('mousedown', closeMenu)
+  }, [openMenuId])
+
+  const handleStartRename = (item: FinAiConversationSummary) => {
+    setOpenMenuId(null)
+    setEditingConversationId(item.conversationId)
+    setEditingTitle(item.title || 'Cuộc trò chuyện mới')
+  }
+
+  const handleCommitRename = async (item: FinAiConversationSummary) => {
+    const trimmed = editingTitle.trim()
+    setEditingConversationId(null)
+    if (!trimmed || trimmed === (item.title || '').trim()) return
+    try {
+      const updated = await finAiAgentApi.renameConversation(item.conversationId, trimmed)
+      setConversations(previous =>
+        previous.map(conversation =>
+          conversation.conversationId === item.conversationId
+            ? { ...conversation, title: updated.title || trimmed }
+            : conversation,
+        ),
+      )
+    } catch {
+      onNotify('Không thể đổi tên cuộc trò chuyện. Vui lòng thử lại.')
+    }
+  }
+
+  const handleDeleteConversation = (item: FinAiConversationSummary) => {
+    if (deletingConversation || isSendingRef.current || isLoading) return
+    setPendingDeleteConversation(item)
+  }
+
+  const handleConfirmDeleteConversation = async () => {
+    const item = pendingDeleteConversation
+    if (!item || deletingConversation || isSendingRef.current || isLoading) return
+    setDeletingConversation(item.conversationId)
+    if (currentConversationId === item.conversationId && voice.mode) voice.stop()
+    try {
+      await finAiAgentApi.deleteConversation(item.conversationId)
+      deletedConversations.current.add(item.conversationId)
+      setConversations(previous => previous.filter(conversation => conversation.conversationId !== item.conversationId))
+      if (currentConversationId === item.conversationId) handleNewChat()
+      setPendingDeleteConversation(null)
+    } catch {
+      onNotify('Không thể xóa cuộc trò chuyện. Vui lòng thử lại.')
+    } finally {
+      setDeletingConversation(null)
     }
   }
 
@@ -368,9 +469,10 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
 
   const handleSendMessage = async (textToSend: string, selection?: FinAiSelection) => {
     const prompt = textToSend.trim()
-    if (!prompt || isLoading || isSendingRef.current) return
+    if (!prompt || isLoading || isSendingRef.current || deletingConversation) return
     isSendingRef.current = true
 
+    if (voice.mode) voice.stop()
     const userMsg: Message = { id: `user-${Date.now()}`, author: 'user', text: prompt }
     setMessages((prev) => [...prev, userMsg])
     setQuery('')
@@ -384,6 +486,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         : globalThis.crypto?.randomUUID?.() || `finai-${Date.now()}-${Math.random().toString(36).slice(2)}`
     retryKeyRef.current = { prompt: retryTag, key: idempotencyKey }
     requestAbortRef.current = controller
+    waitingTextRef.current = selection ? null : prompt
     slowTimerRef.current = window.setTimeout(() => setIsTakingLong(true), 10000)
 
     try {
@@ -394,6 +497,10 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         idempotencyKey,
         selection
       )
+      if (controller.signal.aborted) {
+        setMessages((prev) => prev.filter((item) => item.id !== userMsg.id))
+        return
+      }
       retryKeyRef.current = null
 
       if (res.conversationId && res.conversationId !== currentConversationId) {
@@ -418,7 +525,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         })
       }
     } catch (err: unknown) {
-      if (err instanceof FinAiClientError && err.errorCode === 'REQUEST_CANCELLED') {
+      if (controller.signal.aborted || err instanceof FinAiClientError && err.errorCode === 'REQUEST_CANCELLED') {
         setMessages((prev) => prev.filter((item) => item.id !== userMsg.id))
         if (!selection) setQuery((draft) => draft || prompt)
         return
@@ -431,6 +538,9 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         (err.errorCode === 'BUSINESS_CONFLICT' || err.errorCode === 'INVALID_REQUEST')
       if (isBusinessNotice) {
         retryKeyRef.current = null
+      }
+      if (!selection && !isBusinessNotice && retryKeyRef.current?.key === idempotencyKey) {
+        setQuery((draft) => draft || prompt)
       }
       const errMsg =
         err instanceof FinAiClientError
@@ -450,6 +560,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
       if (slowTimerRef.current) window.clearTimeout(slowTimerRef.current)
       slowTimerRef.current = null
       requestAbortRef.current = null
+      waitingTextRef.current = null
       isSendingRef.current = false
       setIsTakingLong(false)
       setIsLoading(false)
@@ -462,34 +573,103 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
   }
 
   const handleSelectQuickPrompt = (promptText: string) => {
-    handleSendMessage(promptText)
+    setQuery(promptText)
+    inputRef.current?.focus()
   }
 
   const renderConversationItem = (item: FinAiConversationSummary, isToday: boolean) => {
     const isActive = currentConversationId === item.conversationId
+    const isMenuOpen = openMenuId === item.conversationId
+    const isEditing = editingConversationId === item.conversationId
     return (
       <div
         key={item.conversationId}
+        data-conversation-id={item.conversationId}
         onClick={() => {
+          if (isEditing) return
           handleSelectConversation(item)
           setMobileHistoryOpen(false)
         }}
-        className={`session-item-row ${isActive ? 'active' : ''}`}
+        className={`session-item-row ${isActive ? 'active' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
       >
         <div className="session-title-wrap">
           <span className="session-icon-circle">
             <MessageSquare size={15} strokeWidth={2} />
           </span>
           <div className="session-info">
-            <span className="session-title-text">{item.title || 'Cuộc trò chuyện mới'}</span>
+            {isEditing ? (
+              <input
+                type="text"
+                className="session-rename-input"
+                value={editingTitle}
+                autoFocus
+                maxLength={80}
+                onClick={event => event.stopPropagation()}
+                onChange={event => setEditingTitle(event.target.value)}
+                onBlur={() => void handleCommitRename(item)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    void handleCommitRename(item)
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setEditingConversationId(null)
+                  }
+                }}
+              />
+            ) : (
+              <span className="session-title-text">{item.title || 'Cuộc trò chuyện mới'}</span>
+            )}
             <span className="session-time-text">
               {formatConversationTime(item.updatedAt || item.createdAt, isToday)}
             </span>
           </div>
         </div>
-        <span className="session-more-dots" aria-hidden="true">
-          <MoreHorizontal size={16} />
-        </span>
+        <div className="session-menu-anchor" onMouseDown={event => event.stopPropagation()}>
+          <button
+            type="button"
+            className="session-more-dots"
+            title="Tùy chọn hội thoại"
+            aria-label={`Tùy chọn hội thoại ${item.title || ''}`.trim()}
+            aria-expanded={isMenuOpen}
+            disabled={!!deletingConversation || isLoading}
+            onClick={event => {
+              event.stopPropagation()
+              setOpenMenuId(prev => (prev === item.conversationId ? null : item.conversationId))
+            }}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+          {isMenuOpen && (
+            <div className="session-context-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="session-context-item"
+                onClick={event => {
+                  event.stopPropagation()
+                  handleStartRename(item)
+                }}
+              >
+                <Pencil size={14} />
+                <span>Đổi tên</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="session-context-item is-danger"
+                onClick={event => {
+                  event.stopPropagation()
+                  setOpenMenuId(null)
+                  void handleDeleteConversation(item)
+                }}
+              >
+                <Trash2 size={14} />
+                <span>Xóa</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     )
   }
@@ -591,6 +771,10 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
         </div>
 
         {/* Vùng hiển thị tin nhắn hoặc Màn hình chào mừng */}
+        <div className={`finai-voice-body ${voice.mode === 'conversation' ? 'is-split' : ''}`}>
+          {voice.mode === 'conversation' && <VoicePanel voice={voice} reconnect={() => voice.start('conversation', currentConversationId)} />}
+          <div className="finai-voice-chat">
+            {voice.mode === 'conversation' && <h2>Nội dung hội thoại</h2>}
         <div className={`ai-messages-scrollview ${messages.length === 0 ? 'is-empty' : ''}`}>
           {messages.length === 0 ? (
             <div className="welcome-hero-box">
@@ -610,8 +794,8 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
                   </>
                 ) : (
                   <>
-                    FinAI có thể tra cứu chi tiêu, kiểm tra ngân sách và{' '}
-                    <strong>trực tiếp chuẩn bị giao dịch, ngân sách</strong> theo yêu cầu của bạn.
+                    Tra cứu tài chính, thử phương án tiết kiệm hoặc chuẩn bị giao dịch để bạn xác nhận.
+                    Chọn một gợi ý để chỉnh sửa trước khi gửi.
                   </>
                 )}
               </p>
@@ -708,8 +892,15 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
 
         {/* Khung nhập liệu phía dưới */}
         <div className="ai-input-wrapper">
+          {voiceEnabled && voice.mode === 'input' && (
+            <div className="finai-voice-input-status">
+              <span role="status">{voice.notice || (voice.state === 'processing' ? 'Đang nhận diện…' : 'Đang nghe… nói để điền vào ô Chat')}</span>
+              <button type="button" onClick={voice.stop} className="finai-voice-cancel-btn">Hủy ghi âm</button>
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="ai-input-card">
             <textarea
+              ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -722,8 +913,35 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
               placeholder="Hỏi hoặc ra lệnh cho FinAI..."
               className="ai-textarea"
             />
+            {voiceEnabled && voice.mode !== 'conversation' && (
+              <div className="finai-input-voice-actions" aria-label="Chế độ giọng nói">
+                <button
+                  type="button"
+                  className="finai-pill-btn is-outline"
+                  aria-pressed={voice.mode === 'input'}
+                  disabled={isLoading}
+                  onClick={() => voice.mode === 'input' && voice.state !== 'error' ? voice.finish() : voice.start('input')}
+                  title={voice.mode === 'input' && voice.state !== 'error' ? 'Dừng ghi âm' : 'Nhập giọng nói'}
+                >
+                  {voice.mode === 'input' && voice.state !== 'error' ? <Square size={15} /> : <Mic size={15} />}
+                  <span>{voice.mode === 'input' && voice.state !== 'error' ? 'Dừng' : 'Giọng nói'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="finai-pill-btn is-soft"
+                  aria-pressed={false}
+                  disabled={isLoading || !!deletingConversation || voice.mode === 'input'}
+                  onClick={() => voice.start('conversation', currentConversationId)}
+                  title="Trò chuyện Voice với FinAI"
+                >
+                  <AudioLines size={16} />
+                  <span>Voice</span>
+                </button>
+              </div>
+            )}
             {isLoading && requestAbortRef.current ? (
               <button
+                key="stop"
                 type="button"
                 onClick={handleCancelWait}
                 className="btn-send-message btn-stop-message"
@@ -734,6 +952,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
               </button>
             ) : (
               <button
+                key="send"
                 type="submit"
                 disabled={!query.trim() || isLoading}
                 className="btn-send-message"
@@ -745,7 +964,25 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
             )}
           </form>
         </div>
+          </div>
+        </div>
       </main>
+
+      <ConfirmDeleteModal
+        isOpen={!!pendingDeleteConversation}
+        title="Xóa cuộc trò chuyện?"
+        subtitle="Hành động này không thể hoàn tác"
+        itemTypeLabel="Cuộc trò chuyện"
+        itemName={pendingDeleteConversation?.title || 'Cuộc trò chuyện mới'}
+        message="Bạn có chắc chắn muốn xóa cuộc trò chuyện này khỏi lịch sử FinAI không?"
+        confirmText="Xóa"
+        cancelText="Hủy"
+        isDeleting={!!deletingConversation}
+        onConfirm={handleConfirmDeleteConversation}
+        onClose={() => {
+          if (!deletingConversation) setPendingDeleteConversation(null)
+        }}
+      />
     </div>
   )
 }

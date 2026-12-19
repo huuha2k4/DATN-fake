@@ -27,6 +27,9 @@ public class TransactionListResponse {
         private BigDecimal totalExpense;
         private BigDecimal netCashFlow;
         private Integer transactionCount;
+        /** The period the totals cover (null bound = open, as in the list). */
+        private java.time.LocalDate fromDate;
+        private java.time.LocalDate toDate;
     }
     
     @Data

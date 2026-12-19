@@ -43,11 +43,22 @@ public class BudgetListResponse {
         
         private BudgetStatus status;
         private AlertLevel alertLevel;
+        /** Spent more than the limit. A finished budget keeps status COMPLETED, so this is the only overspend signal. */
+        private Boolean overLimit;
         
         private Integer daysRemaining;
         private Integer itemsCount;
         private Integer categoriesExceeded;
         private List<String> exceededCategories;
+        private List<CategoryLimit> categoryLimits;
+    }
+
+    public record CategoryLimit(UUID id, String name, BigDecimal totalAmount, BigDecimal spentAmount,
+                                BigDecimal remaining, AlertLevel alertLevel, UUID categoryId) {
+        public CategoryLimit(UUID id, String name, BigDecimal totalAmount, BigDecimal spentAmount,
+                             BigDecimal remaining, AlertLevel alertLevel) {
+            this(id, name, totalAmount, spentAmount, remaining, alertLevel, null);
+        }
     }
     
     @Data

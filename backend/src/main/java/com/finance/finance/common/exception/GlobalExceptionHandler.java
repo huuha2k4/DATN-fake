@@ -33,6 +33,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
+import com.finance.finance.modules.finai.dto.FinAiPublicError;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -46,12 +47,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusinessException(BusinessException ex) {
         com.finance.finance.modules.admin.monitoring.RequestObservation.error(ex.getErrorCode());
-        log.error("Business exception: {}", ex.getMessage());
+        String message = publicFinAiMessage(ex.getStatus().value(), ex.getMessage());
+        log.error("Business exception: {}", message);
         ErrorResponse error = ErrorResponse.builder()
                 .timestamp(Instant.now())
                 .status(ex.getStatus().value())
                 .error(ex.getStatus().getReasonPhrase())
-                .message(ex.getMessage())
+                .message(message)
                 .errorCode(ex.getErrorCode())
                 .retryAfterSeconds(ex.getRetryAfterSeconds())
                 .build();
@@ -177,12 +179,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex) {
-        log.warn("Invalid request: {}", ex.getMessage());
+        String message = publicFinAiMessage(HttpStatus.BAD_REQUEST.value(), ex.getMessage());
+        log.warn("Invalid request: {}", message);
         ErrorResponse error = ErrorResponse.builder()
                 .timestamp(Instant.now())
                 .status(HttpStatus.BAD_REQUEST.value())
                 .error("Bad Request")
-                .message(ex.getMessage())
+                .message(message)
                 .errorCode("INVALID_REQUEST")
                 .build();
         return ResponseEntity.badRequest().body(error);
@@ -234,6 +237,12 @@ public class GlobalExceptionHandler {
                 .errorCode(aiCode("AI_INTERNAL_ERROR", "INTERNAL_ERROR"))
                 .build();
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
+    }
+
+    private static String publicFinAiMessage(int status, String detail) {
+        var context = com.finance.finance.modules.audit.context.AuditContextHolder.get();
+        return context != null && FinAiPublicError.appliesTo(context.getEndpoint())
+                ? FinAiPublicError.message(status, detail) : detail;
     }
 
     private static String aiCode(String aiCode, String defaultCode) {

@@ -163,10 +163,10 @@ Các màn hình bên dưới được kiểm kê theo module. Việc có tên tr
 | --- | --- | --- |
 | `database/demo-seed/seed_ecosystem.py` | Đang sử dụng | Entrypoint của image demo và được `stage_ocr.py` dùng để kiểm tra marker. |
 | `database/demo-seed/enrich_phase2.py` | Có thể archive sau phê duyệt | Tệp thử chỉ in `OK`. Không nằm trong Dockerfile hoặc Compose. |
-| `pfm-ai-service/seed_ecosystem.py` | Không còn nằm trên đường chạy chính thức | Bản seeder PostgreSQL cũ. Tài liệu chính thức dùng `database/demo-seed`. Xác nhận các quy trình ngoài repo trước khi archive. |
-| `pfm-ai-service/seed_data.py` | Giữ để tương thích theo cặp | Gọi `seed_forecast_data.py` khi nạp dữ liệu cũ. Không có entrypoint runtime đã xác nhận. |
-| `pfm-ai-service/seed_forecast_data.py` | Giữ để tương thích theo cặp | Có import nội bộ từ `seed_data.py`. Archive hai tệp cùng nhau nếu quy trình lịch sử đã dừng. |
-| `pfm-ai-service/seed_real_history.py` | Ứng viên xóa sau phê duyệt | Script thủ công có UUID hardcode và lệnh xóa giao dịch. Không xuất hiện trên tuyến Compose hiện hành. |
+| `pfm-ai-service/scripts/seed_ecosystem.py` | Không còn nằm trên đường chạy chính thức | Bản seeder PostgreSQL cũ. Tài liệu chính thức dùng `database/demo-seed`. Xác nhận các quy trình ngoài repo trước khi archive. |
+| `pfm-ai-service/scripts/seed_data.py` | Giữ để tương thích theo cặp | Gọi `seed_forecast_data.py` khi nạp dữ liệu cũ. Không có entrypoint runtime đã xác nhận. |
+| `pfm-ai-service/scripts/seed_forecast_data.py` | Giữ để tương thích theo cặp | Có import nội bộ từ `seed_data.py`. Archive hai tệp cùng nhau nếu quy trình lịch sử đã dừng. |
+| `pfm-ai-service/scripts/seed_real_history.py` | Ứng viên xóa sau phê duyệt | Script thủ công có UUID hardcode và lệnh xóa giao dịch. Không xuất hiện trên tuyến Compose hiện hành. |
 
 Năm script lịch sử được giữ nguyên. Các tham chiếu trong báo cáo audit cũ được giữ để theo dõi lịch sử. Việc kiểm kê repo không xác nhận được script vận hành bên ngoài workspace.
 

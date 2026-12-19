@@ -26,9 +26,31 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID> 
             """;
 
     @Query(value = "select coalesce(sum(r.amount) filter (where r.type='INCOME'),0), " +
-            "coalesce(sum(r.amount) filter (where r.type='EXPENSE'),0), count(*) " + REPORT_FILTER, nativeQuery = true)
+            "coalesce(sum(r.amount) filter (where r.type='EXPENSE'),0), count(*), " +
+            "count(*) filter (where r.type='INCOME'), count(*) filter (where r.type='EXPENSE') " +
+            REPORT_FILTER, nativeQuery = true)
     Object[] getRecognizedSummary(@Param("userId") UUID userId, @Param("fromDate") LocalDate fromDate,
                                   @Param("toDate") LocalDate toDate, @Param("accountId") UUID accountId);
+
+    interface ReportSource {
+        UUID getAccountId();
+        UUID getGroupId();
+        UUID getCategoryId();
+    }
+
+    @Query(value = """
+            select distinct r.account_id as "accountId", e.group_id as "groupId", r.category_id as "categoryId"
+            from core.personal_report_entries r
+            left join core.group_expense_splits s on s.id=r.id and s.user_id=r.user_id
+            left join core.group_expenses e on e.id=s.expense_id
+              and e.deleted_at is null and e.financial_purpose='MEMBER_SPLIT' and s.amount>0
+            where r.user_id=:userId and r.occurred_date between :fromDate and :toDate
+              and (cast(:accountId as uuid) is null or r.account_id=:accountId)
+              and (not :expensesOnly or r.type='EXPENSE')
+            """, nativeQuery = true)
+    List<ReportSource> findFinAiReportSources(@Param("userId") UUID userId, @Param("fromDate") LocalDate fromDate,
+                                              @Param("toDate") LocalDate toDate, @Param("accountId") UUID accountId,
+                                              @Param("expensesOnly") boolean expensesOnly);
 
     @Query(value = "select coalesce(sum(r.amount), 0) " + REPORT_FILTER +
             "and r.type = 'EXPENSE' and r.category_id = :categoryId", nativeQuery = true)
@@ -122,6 +144,35 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID> 
             @Param("search") String search,
             Pageable pageable);
     
+    /** Income/expense totals and count over exactly the filters of findWithFilters. */
+    @Query("SELECT " +
+           "COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.baseAmount ELSE 0 END), 0), " +
+           "COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.baseAmount ELSE 0 END), 0), " +
+           "COUNT(t) FROM Transaction t WHERE t.userId = :userId " +
+           "AND (CAST(:fromDate AS java.time.LocalDate) IS NULL OR t.occurredDate >= :fromDate) " +
+           "AND (CAST(:toDate AS java.time.LocalDate) IS NULL OR t.occurredDate <= :toDate) " +
+           "AND (CAST(:accountId AS java.util.UUID) IS NULL OR t.accountId = :accountId) " +
+           "AND (CAST(:categoryId AS java.util.UUID) IS NULL OR t.categoryId = :categoryId) " +
+           "AND (:type IS NULL OR t.type = :type) " +
+           "AND (CAST(:minAmount AS java.math.BigDecimal) IS NULL OR t.amount >= :minAmount) " +
+           "AND (CAST(:maxAmount AS java.math.BigDecimal) IS NULL OR t.amount <= :maxAmount) " +
+           "AND (:categoryStatus IS NULL OR t.categoryStatus = :categoryStatus) " +
+           "AND (CAST(:isExcluded AS boolean) IS NULL OR t.isExcludedFromReport = :isExcluded) " +
+           "AND (CAST(:search AS string) IS NULL OR LOWER(COALESCE(t.descriptionRaw, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR LOWER(COALESCE(t.note, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))) " +
+           "AND t.deletedAt IS NULL")
+    Object[] getFilteredSummary(
+            @Param("userId") UUID userId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("accountId") UUID accountId,
+            @Param("categoryId") UUID categoryId,
+            @Param("type") TransactionType type,
+            @Param("minAmount") BigDecimal minAmount,
+            @Param("maxAmount") BigDecimal maxAmount,
+            @Param("categoryStatus") CategoryStatus categoryStatus,
+            @Param("isExcluded") Boolean isExcluded,
+            @Param("search") String search);
+
     /**
      * Get summary by user and date range
      */

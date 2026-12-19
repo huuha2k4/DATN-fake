@@ -232,9 +232,10 @@ public class AccountService {
                 .collect(Collectors.toList());
 
         // Calculate summary
-        BigDecimal totalAssets = accountRepository.calculateTotalAssets(userId);
-        BigDecimal totalLiabilities = accountRepository.calculateTotalLiabilities(userId);
-        BigDecimal netWorth = accountRepository.calculateNetWorth(userId);
+        // Totals are in one currency only (the one reported); balances are never mixed across currencies.
+        BigDecimal totalAssets = accountRepository.calculateTotalAssets(userId, "VND");
+        BigDecimal totalLiabilities = accountRepository.calculateTotalLiabilities(userId, "VND");
+        BigDecimal netWorth = accountRepository.calculateNetWorth(userId, "VND");
 
         AccountListResponse.AccountSummary summary = AccountListResponse.AccountSummary.builder()
                 .totalAssets(totalAssets)
@@ -405,10 +406,11 @@ public class AccountService {
     public AccountSummaryResponse getAccountsSummary(UUID userId, String baseCurrency) {
         log.info("Getting accounts summary for user: {}", userId);
 
-        // Calculate totals
-        BigDecimal totalAssets = accountRepository.calculateTotalAssets(userId);
-        BigDecimal totalLiabilities = accountRepository.calculateTotalLiabilities(userId);
-        BigDecimal netWorth = accountRepository.calculateNetWorth(userId);
+        // Calculate totals in the reported currency only; byCurrency keeps every currency apart.
+        String currency = baseCurrency != null ? baseCurrency : "VND";
+        BigDecimal totalAssets = accountRepository.calculateTotalAssets(userId, currency);
+        BigDecimal totalLiabilities = accountRepository.calculateTotalLiabilities(userId, currency);
+        BigDecimal netWorth = accountRepository.calculateNetWorth(userId, currency);
 
         AccountSummaryResponse.Summary summary = AccountSummaryResponse.Summary.builder()
                 .totalAssets(totalAssets)
@@ -418,7 +420,7 @@ public class AccountService {
                 .build();
 
         // Get summary by account type
-        List<Object[]> byTypeData = accountRepository.getSummaryByAccountType(userId);
+        List<Object[]> byTypeData = accountRepository.getSummaryByAccountType(userId, currency);
         List<AccountSummaryResponse.ByType> byType = byTypeData.stream()
                 .map(row -> {
                     AccountType type = (AccountType) row[0];
@@ -690,16 +692,22 @@ public class AccountService {
     }
 
     private LocalDate calculateNextPaymentDue(Account account) {
-        if (account.getPaymentDueDay() == null) return null;
-        
-        LocalDate today = LocalDate.now();
-        LocalDate nextDue = LocalDate.of(today.getYear(), today.getMonth(), account.getPaymentDueDay());
-        
-        if (nextDue.isBefore(today)) {
-            nextDue = nextDue.plusMonths(1);
+        return nextPaymentDue(account.getPaymentDueDay(), LocalDate.now());
+    }
+
+    /**
+     * The next due date on or after today. A due day past the end of a month (29-31) falls on
+     * that month's last day, so a short month never makes the account unreadable.
+     */
+    static LocalDate nextPaymentDue(Integer dueDay, LocalDate today) {
+        if (dueDay == null || dueDay < 1 || dueDay > 31) return null;
+        java.time.YearMonth month = java.time.YearMonth.from(today);
+        LocalDate due = month.atDay(Math.min(dueDay, month.lengthOfMonth()));
+        if (due.isBefore(today)) {
+            month = month.plusMonths(1);
+            due = month.atDay(Math.min(dueDay, month.lengthOfMonth()));
         }
-        
-        return nextDue;
+        return due;
     }
 
     private BigDecimal calculateBalanceAtDate(Account account, LocalDate date) {

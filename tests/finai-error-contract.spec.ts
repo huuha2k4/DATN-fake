@@ -24,3 +24,40 @@ test('Web and Mobile map the same safe HTTP messages', () => {
     expect(result.message).not.toContain('private-provider-host');
   }
 });
+
+test('Web and Mobile ignore unapproved upstream details in recoverable errors', () => {
+  const sentinel = 'P01_SYNTHETIC_PRIVATE';
+  const payloads = [
+    "TypeError: P01_SYNTHETIC_PRIVATE\n    at provider (/app/internal.py:10)",
+    "http://provider.internal/v1?trace=P01_SYNTHETIC_PRIVATE",
+    "Authorization: Bearer P01_SYNTHETIC_PRIVATE",
+    "API key sk-P01_SYNTHETIC_PRIVATE",
+    "INVALID_ARGUMENT: provider detail P01_SYNTHETIC_PRIVATE",
+    "email P01_SYNTHETIC_PRIVATE@example.invalid",
+  ];
+  for (const map of [webError, appError]) {
+    for (const status of [400, 409, 422, 429, 502, 503]) {
+      for (const detail of payloads) {
+        const failure = map(status, {
+          message: detail,
+          requestId: 'AIza' + 'X'.repeat(35),
+          validationErrors: { nested: detail },
+          stack: detail,
+          errorCode: sentinel,
+          retryAfterSeconds: { toString: sentinel },
+        }, 'web-100-test');
+        expect(JSON.stringify(failure)).not.toContain(sentinel);
+        expect(failure.requestId).toBe('web-100-test');
+        expect(failure.retryAfterSeconds).toBeUndefined();
+        expect(failure.message).not.toBe(detail);
+      }
+    }
+    const safeMessage = 'Mã yêu cầu đã được dùng cho nội dung khác.';
+    expect(map(400, { errorCode: 'INVALID_REQUEST', message: safeMessage }).message).toBe(safeMessage);
+    const staleMessage = 'Hội thoại đã thay đổi hoặc lựa chọn đã hết hạn. Vui lòng tải lại hội thoại.';
+    expect(map(409, { errorCode: 'AI_DRAFT_STALE', message: staleMessage }).message).toBe(staleMessage);
+    const budgetConflict = 'Danh mục này đã có hạn mức trong kỳ. Bạn có muốn cập nhật hạn mức hiện có không?';
+    expect(map(409, { errorCode: 'FINAI_STALE_PROPOSAL', message: budgetConflict }).message).toBe(budgetConflict);
+    expect(map(429, { errorCode: 'AI_QUOTA_EXCEEDED' }).code).toBe('AI_QUOTA_EXCEEDED');
+  }
+});

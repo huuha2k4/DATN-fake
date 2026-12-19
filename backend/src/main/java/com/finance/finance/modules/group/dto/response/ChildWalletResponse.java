@@ -43,6 +43,8 @@ public class ChildWalletResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Long version;
+    /** The viewer's access: CHILD, GUARDIAN, or DEPOSIT_ONLY (identity only, no balance or history). */
+    private String access;
 
     @Data
     @NoArgsConstructor

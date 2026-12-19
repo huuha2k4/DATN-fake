@@ -7,6 +7,7 @@ lần sau với CHÍNH người đó, Circle K luôn là Ăn uống.
 
 Lưu trữ: SQLite (đủ cho đồ án, khi có BE thì chuyển sang PostgreSQL).
 """
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -21,8 +22,9 @@ class UserMemory:
     (SQLite không chia sẻ connection giữa các thread).
     """
 
-    def __init__(self, db_path: str = "classify_data/user_memory.db"):
-        self.db_path = str(db_path)
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = str(db_path if db_path is not None else
+                           os.getenv("OCR_USER_MEMORY_DB", "classify_data/user_memory.db"))
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         # Tạo bảng nếu chưa có

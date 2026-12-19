@@ -39,7 +39,7 @@ public class FinAiLegacyController {
     }
     @GetMapping("/sessions/{id}/messages")
     public List<Map<String, Object>> messages(@AuthenticationPrincipal User user, @PathVariable UUID id) {
-        return service.legacyMessages(user.getId(), id).stream().map(m -> {
+        return service.getConversation(user.getId(), id).getMessages().stream().map(m -> {
             Map<String, Object> item = new LinkedHashMap<>(); item.put("id", m.getId()); item.put("author", m.getAuthor());
             item.put("text", m.getText()); item.put("kind", m.getKind()); item.put("created_at", m.getCreatedAt()); return item;
         }).toList();

@@ -6,6 +6,7 @@ import { mountRealtime } from './modules/core/realtime/client';
 import './App.css'
 import { BrowserRouter } from 'react-router-dom'
 import AppScreen from './modules/app/screen/AppScreen'
+import { DailyBriefing } from './modules/financial-briefing/DailyBriefing'
 import { ThemeProvider } from './modules/core/context/ThemeContext'
 import { getStoredUser, getWebSessionEpoch, isAuthenticated } from './modules/auth/api/authApi'
 
@@ -57,7 +58,8 @@ export default function App() {
   return (
     <ThemeProvider>
       <BrowserRouter>
-        {restoring ? <main aria-busy="true" /> : <AppScreen key={accountScope} />}
+        {restoring ? <main aria-busy="true" /> : <AppScreen key={'app:' + accountScope} />}
+        {!restoring && accountScope !== 'signed-out' && <DailyBriefing key={'briefing:' + accountScope} />}
       </BrowserRouter>
     </ThemeProvider>
   )

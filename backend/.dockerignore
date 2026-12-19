@@ -2,7 +2,6 @@
 
 # Maven
 target/
-!target/*.jar
 .mvn/
 mvnw
 mvnw.cmd
@@ -35,4 +34,3 @@ docker-compose*.yml
 
 # Env files
 .env*
-!.env.example

@@ -56,7 +56,6 @@ class ChildManagementServiceAuthorizationTest {
     @Test
     void approveRejectsWalletFromAnotherGroupBeforeAnyFinancialWrite() {
         Fixture fixture = fixture();
-        when(groupMemberRepository.existsByGroup_IdAndUser_Id(fixture.requestedGroupId, fixture.userId)).thenReturn(true);
         when(spendRequestRepository.findById(fixture.requestId)).thenReturn(Optional.of(fixture.request));
         when(walletRepository.findById(fixture.walletId)).thenReturn(Optional.of(fixture.foreignWallet));
 
@@ -77,7 +76,6 @@ class ChildManagementServiceAuthorizationTest {
     @Test
     void rejectRejectsWalletFromAnotherGroupBeforeChangingRequestStatus() {
         Fixture fixture = fixture();
-        when(groupMemberRepository.existsByGroup_IdAndUser_Id(fixture.requestedGroupId, fixture.userId)).thenReturn(true);
         when(spendRequestRepository.findById(fixture.requestId)).thenReturn(Optional.of(fixture.request));
         when(walletRepository.findById(fixture.walletId)).thenReturn(Optional.of(fixture.foreignWallet));
 

@@ -24,6 +24,16 @@ public interface IdempotencyKeyRepository extends JpaRepository<IdempotencyKey, 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<IdempotencyKey> findLockedByIdempotencyKeyAndUserId(String idempotencyKey, UUID userId);
 
+    @Modifying
+    @Query(value = """
+            INSERT INTO ops.idempotency_keys
+              (idempotency_key, user_id, endpoint, http_method, request_hash, status, error_message, expires_at)
+            VALUES (:key, :user, :endpoint, 'POST', :hash, :state, :error, CURRENT_TIMESTAMP + INTERVAL '24 hours')
+            ON CONFLICT (idempotency_key, user_id) DO NOTHING
+            """, nativeQuery = true)
+    int insertVoice(@Param("key") String key, @Param("user") UUID user, @Param("endpoint") String endpoint,
+                    @Param("hash") String hash, @Param("state") String state, @Param("error") String error);
+
     /**
      * Check if idempotency key exists for user
      */

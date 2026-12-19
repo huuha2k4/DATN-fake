@@ -47,14 +47,18 @@ public class FinAiToolRegistry {
                         "accountId", Map.of("type", "string", "format", "uuid"),
                         "categoryName", Map.of("type", "string", "minLength", 1, "maxLength", 200),
                         "timezone", Map.of("type", "string", "maxLength", 64),
-                        "sections", Map.of("type", "array", "maxItems", 5, "uniqueItems", true,
-                                "items", Map.of("type", "string", "enum", List.of("cashflow", "accounts", "budgets", "goals", "debts"))),
+                        "scenarioExpenseVnd", Map.of("type", "integer", "minimum", 1, "maximum", 100000000000000L),
+                        "sections", Map.of("type", "array", "maxItems", 7, "uniqueItems", true,
+                                "items", Map.of("type", "string", "enum", List.of("cashflow", "accounts", "budgets", "goals", "debts", "snapshot", "analysis"))),
                         "groupBy", Map.of("type", "string", "enum", List.of("day", "week", "month", "year"))));
         registerRead(registry, "get_budgets", "Read the user's budgets, actual spending, remaining amounts and exceeded categories.",
                 Map.of("status", Map.of("type", "string", "enum", List.of("ON_TRACK", "WARNING", "EXCEEDED", "COMPLETED")),
                         "periodType", Map.of("type", "string", "enum", List.of("DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "CUSTOM")),
                         "year", Map.of("type", "integer", "minimum", 2000, "maximum", 2100),
                         "month", Map.of("type", "integer", "minimum", 1, "maximum", 12),
+                        "fromDate", Map.of("type", "string", "format", "date"),
+                        "toDate", Map.of("type", "string", "format", "date"),
+                        "categoryName", Map.of("type", "string", "maxLength", 100),
                         "summaryOnly", Map.of("type", "boolean")));
         registerRead(registry, "get_goals", "Read financial goals, accumulated amounts, deadlines and progress.",
                 Map.of("status", Map.of("type", "string", "enum", List.of("IN_PROGRESS", "ACHIEVED", "CANCELLED", "FAILED")),
@@ -75,7 +79,8 @@ public class FinAiToolRegistry {
                         "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50)));
         registerRead(registry, "get_groups", "List financial groups accessible to the authenticated member.",
                 Map.of("page", Map.of("type", "integer", "minimum", 1),
-                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50)));
+                        "pageSize", Map.of("type", "integer", "minimum", 1, "maximum", 50),
+                        "countOnly", Map.of("type", "boolean")));
         registerReadRequired(registry, "get_group_finances", "Read an accessible group's fund, contribution obligations, expenses, reimbursements, balances, settlements or child wallets.",
                 Map.of("groupId", Map.of("type", "string", "format", "uuid"),
                         "section", Map.of("type", "string", "enum", List.of("overview", "members", "expenses", "balances", "fund", "contribution_periods", "reimbursements", "settlements", "child_wallets")),
@@ -103,8 +108,8 @@ public class FinAiToolRegistry {
                 ), List.of("transactionType", "accountId", "amount", "currencyCode", "transactionDate")), Map.of("type", "object")));
         registry.put("create_budget", definition(
                 "create_budget", "Propose a budget with one or more category limits. User confirmation is mandatory.", FinAiToolMode.WRITE,
-                set("name", "periodType", "startDate", "endDate", "totalAmount", "currencyCode", "rolloverEnabled", "alertThresholdPercentage", "items"),
-                set("name", "periodType", "startDate", "endDate", "totalAmount", "currencyCode", "items"),
+                set("name", "periodType", "startDate", "endDate", "totalAmount", "currencyCode", "rolloverEnabled", "alertThresholdPercentage", "items", "allocationOperation"),
+                set("periodType", "startDate", "endDate", "totalAmount", "currencyCode", "items"),
                 objectSchema(Map.of(
                         "name", Map.of("type", "string", "minLength", 1, "maxLength", 100),
                         "periodType", Map.of("type", "string", "enum", List.of("DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "CUSTOM")),
@@ -114,8 +119,9 @@ public class FinAiToolRegistry {
                         "currencyCode", Map.of("type", "string", "enum", List.of("VND")),
                         "rolloverEnabled", Map.of("type", "boolean"),
                         "alertThresholdPercentage", Map.of("type", "integer", "minimum", 0, "maximum", 100),
-                        "items", Map.of("type", "array", "minItems", 1, "items", Map.of("type", "object", "required", List.of("categoryId", "amount"), "properties", Map.of("categoryId", Map.of("type", "string", "format", "uuid"), "amount", Map.of("type", "number", "exclusiveMinimum", 0), "alertThresholdPercentage", Map.of("type", "integer", "minimum", 0, "maximum", 100)), "additionalProperties", false))
-                ), List.of("name", "periodType", "startDate", "endDate", "totalAmount", "currencyCode", "items")), Map.of("type", "object")));
+                        "items", Map.of("type", "array", "minItems", 1, "items", Map.of("type", "object", "required", List.of("categoryId", "amount"), "properties", Map.of("categoryId", Map.of("type", "string", "format", "uuid"), "amount", Map.of("type", "number", "exclusiveMinimum", 0), "alertThresholdPercentage", Map.of("type", "integer", "minimum", 0, "maximum", 100)), "additionalProperties", false)),
+                        "allocationOperation", Map.of("type", "string", "enum", List.of("ADD", "SET", "INCREASE"))
+                ), List.of("periodType", "startDate", "endDate", "totalAmount", "currencyCode", "items")), Map.of("type", "object")));
         registry.put("create_goal", definition(
                 "create_goal", "Propose creating a personal financial goal. Confirmation is mandatory.", FinAiToolMode.WRITE,
                 set("name", "goalType", "targetAmount", "currencyCode", "targetDate", "priority", "description", "accountId"),

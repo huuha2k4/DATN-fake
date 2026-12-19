@@ -29,16 +29,19 @@ export interface FinAiActionPreview {
   note?: string;
 
   // create_budget
+  budgetOperation?: 'CREATE' | 'MERGE' | 'SET' | 'INCREASE';
   name?: string;
   periodType?: string;
   startDate?: string;
   endDate?: string;
   totalAmount?: number;
+  afterTotalAmount?: number;
   items?: Array<{
     categoryId?: string;
     category?: string;
     categoryName?: string;
     amount?: number;
+    beforeAmount?: number;
   }>;
 
   [key: string]: any;
@@ -149,6 +152,7 @@ async function requestFinAi<T>(path: string, options: RequestInit = {}): Promise
       const failure = getAiHttpError(response.status, body, response.headers.get('X-Request-Id'), response.headers.get('Retry-After'));
       throw new FinAiHttpError(response.status, failure.message, failure.code, failure.requestId ?? requestId, failure.retryAfterSeconds);
     }
+    if (response.status === 204 && options.method === 'DELETE') return undefined as T;
     if (body == null) throw new FinAiHttpError(response.status, 'Phản hồi FinAI không hợp lệ.', 'AI_INTERNAL_ERROR', requestId);
     return body as T;
   } catch (error) {
@@ -205,5 +209,8 @@ export const finAiAgentApi = {
 
   async getConversation(conversationId: string): Promise<FinAiConversationResponse> {
     return requestFinAi<FinAiConversationResponse>(`/conversations/${conversationId}`);
+  },
+  async deleteConversation(conversationId: string): Promise<void> {
+    await requestFinAi<void>(`/conversations/${conversationId}`, { method: 'DELETE' });
   },
 };

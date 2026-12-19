@@ -24,6 +24,7 @@ import com.finance.finance.modules.auth.repository.RefreshTokenRepository;
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     
+    public static final String AUTH_ACCESS_EXPIRY = "finora.jwt.accessExpiry";
     public static final String AUTH_SESSION_ID = "finora.authSessionId";
 
     private final JwtTokenProvider tokenProvider;
@@ -46,6 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         && refreshTokens.existsByUserIdAndSessionIdAndRevokedFalseAndExpiresAtAfter(
                                 access.userId(), access.sessionId(), Instant.now())) {
                     request.setAttribute(AUTH_SESSION_ID, access.sessionId());
+                    request.setAttribute(AUTH_ACCESS_EXPIRY, access.expiresAt());
                     UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

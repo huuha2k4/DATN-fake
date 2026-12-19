@@ -79,6 +79,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/public/**").permitAll()
                         // Authenticated service-to-service context is verified by the FinAI internal controller.
                         .requestMatchers("/api/internal/v1/finai/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/internal/v1/voice/session/validate",
+                                "/api/internal/v1/voice/chat/submit", "/api/internal/v1/voice/chat/status",
+                                "/api/internal/v1/voice/chat/cancel", "/api/internal/v1/voice/chat/bind").permitAll()
                         .requestMatchers("/api/v1/test/**").permitAll()  // Test endpoints
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
                         // The upgrade is anonymous; the STOMP CONNECT interceptor authenticates the session.

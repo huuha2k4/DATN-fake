@@ -26,6 +26,7 @@ import { SpendingAnalysisScreen } from './src/modules/spending-analysis/screen/S
 import { PeriodicReportsScreen } from './src/modules/periodic-reports/screen/PeriodicReportsScreen';
 import { BalanceForecastScreen } from './src/modules/balance-forecast/screen/BalanceForecastScreen';
 import { NotificationsScreen } from './src/modules/notifications/screen/NotificationsScreen';
+import { DailyBriefing } from './src/modules/notifications/screen/DailyBriefing';
 import { ProfileScreen } from './src/modules/profile/screen/ProfileScreen';
 import { RemindersScreen } from './src/modules/reminders/screen/RemindersScreen';
 import { TransactionsScreen } from './src/modules/transactions/screen/TransactionsScreen';
@@ -58,6 +59,8 @@ function AppContent() {
   const [showRegister, setShowRegister] = React.useState(false);
   const [showForgotPassword, setShowForgotPassword] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<TabKey>('home');
+  const [briefingFromInbox, setBriefingFromInbox] = React.useState(false);
+  const [briefingChat, setBriefingChat] = React.useState(false);
   const [showAddTransaction, setShowAddTransaction] = React.useState(false);
   const [showChildWallet, setShowChildWallet] = React.useState(false);
   const [showChildChores, setShowChildChores] = React.useState(false);
@@ -341,7 +344,10 @@ function AppContent() {
     return (
       <View style={{ flex: 1, backgroundColor: isDark ? themeColors.background : '#FAFCFB' }}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <AiAssistantScreen onBack={() => setShowAiAssistant(false)} />
+        <AiAssistantScreen fromBriefing={briefingChat} onBack={() => {
+          setShowAiAssistant(false);
+          setBriefingChat(false);
+        }} />
       </View>
     );
   }
@@ -424,7 +430,9 @@ function AppContent() {
             } else {
               setGroupNavTarget(null);
             }
-            if (target.action === 'reminders') {
+            if (target.action === 'daily-briefing') {
+              setBriefingFromInbox(true);
+            } else if (target.action === 'reminders') {
               setShowReminders(true);
             } else if (target.action === 'periodic-reports') {
               setPeriodicReportsInitialParams(target.params || { presetId: 'LAST_WEEK' });
@@ -649,6 +657,9 @@ function AppContent() {
   return (
     <View style={[styles.container, { backgroundColor: themeColors.background }]}>
       <View style={styles.content}>{screen}</View>
+      {user?.id && !isChildAccount && <DailyBriefing key={user.id} showEntry={activeTab === 'home'}
+        notificationOpen={briefingFromInbox} onClose={() => setBriefingFromInbox(false)}
+        onChat={() => { setBriefingChat(true); setShowAiAssistant(true); }} />}
       {/* Ẩn thanh 5 nút điều hướng đáy khi đang ở ngân sách, mục tiêu hoặc mở chi tiết nhóm (đối với tài khoản bé thì luôn giữ 5 nút dưới cùng) */}
       {(isChildAccount || (!(activeTab === 'group' && isGroupDetailOpen) && activeTab !== 'budget' && activeTab !== 'goals')) && (
         <BottomNav
