@@ -1,12 +1,25 @@
-import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { AppState, Image, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { AudioLines, Keyboard, Mic, MicOff, PhoneOff, Square } from 'lucide-react-native'
+import { Keyboard, Mic, MicOff, PhoneOff, Square } from 'lucide-react-native'
 import { createAudioPlayer, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioStream } from 'expo-audio'
 import { File, Paths } from 'expo-file-system'
 import { API_BASE_URL, authFetch } from '../../auth/api/authApi'
 import { useAppTheme } from '../../../context/ThemeContext'
 import { VoiceTransport, voiceEndpoint, type VoiceMode, type VoiceResult, type VoiceState } from './voiceTransport'
+
+const voiceReadyImg = require('../../../assets/voice/voice-ready.png')
+const voiceListeningImg = require('../../../assets/voice/voice-listening.png')
+const voiceProcessingImg = require('../../../assets/voice/voice-processing.png')
+const voiceSpeakingImg = require('../../../assets/voice/voice-speaking.png')
+
+export function voiceMascotImage(state: VoiceState, muted = false): ImageSourcePropType {
+  if (muted) return voiceReadyImg
+  if (state === 'listening' || state === 'recording') return voiceListeningImg
+  if (state === 'connecting' || state === 'processing') return voiceProcessingImg
+  if (state === 'speaking') return voiceSpeakingImg
+  return voiceReadyImg
+}
 
 type Props = {
   mode: VoiceMode
@@ -20,6 +33,166 @@ type Props = {
 const labels: Record<VoiceState, string> = {
   idle: 'Sẵn sàng', connecting: 'Đang kết nối', listening: 'Đang lắng nghe', recording: 'Đang nghe bạn',
   processing: 'FinAI đang xử lý', speaking: 'FinAI đang nói', interrupted: 'Đã ngắt lời', error: 'Voice bị gián đoạn',
+}
+
+export function useNativeVoice(
+  onDraft: (text: string) => void,
+  onResult: (transcript: string, result: VoiceResult) => void,
+) {
+  const [mode, setMode] = useState<VoiceMode | null>(null)
+  const [state, setState] = useState<VoiceState>('idle')
+  const [transcript, setTranscript] = useState('')
+  const [notice, setNotice] = useState('')
+  const [muted, setMuted] = useState(false)
+  const transport = useRef<VoiceTransport | null>(null)
+  const callback = useRef<((data: ArrayBuffer, rate: number, channels: number) => void) | null>(null)
+  const stopOutput = useRef<(() => void) | null>(null)
+  const captureVersion = useRef(0)
+  const onDraftRef = useRef(onDraft)
+  const onResultRef = useRef(onResult)
+  onDraftRef.current = onDraft
+  onResultRef.current = onResult
+
+  const { stream } = useAudioStream({
+    sampleRate: 16000, channels: 1, encoding: 'int16',
+    onBuffer: buffer => callback.current?.(buffer.data, buffer.sampleRate, buffer.channels),
+  })
+
+  const stopPlayback = useCallback(() => {
+    stopOutput.current?.()
+    stopOutput.current = null
+  }, [])
+
+  const stop = useCallback(() => {
+    ++captureVersion.current
+    transport.current?.stop(false)
+    transport.current = null
+    stopPlayback()
+    setMode(null)
+    setState('idle')
+    setMuted(false)
+    setNotice('')
+  }, [stopPlayback])
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => {
+      if (next === 'background') {
+        ++captureVersion.current
+        transport.current?.stop(false)
+        transport.current = null
+        stopPlayback()
+        setMode(null)
+        setState('idle')
+        setMuted(false)
+      }
+    })
+    return () => {
+      sub.remove()
+      ++captureVersion.current
+      transport.current?.stop(false)
+      stopPlayback()
+    }
+  }, [stopPlayback])
+
+  const start = useCallback((nextMode: VoiceMode, conversationId?: string | null) => {
+    ++captureVersion.current
+    transport.current?.stop(false)
+    stopPlayback()
+    setMode(nextMode)
+    setTranscript('')
+    setNotice('')
+    setMuted(false)
+    let client: VoiceTransport
+    client = new VoiceTransport({
+      mode: nextMode,
+      conversationId: conversationId ?? undefined,
+      endpoint: voiceEndpoint(API_BASE_URL),
+      ticket: async kind => {
+        const response = await authFetch(API_BASE_URL + '/finai/voice/tickets?mode=' + kind, { method: 'POST' })
+        if (!response.ok) throw new Error('ticket')
+        return (await response.json()).ticket
+      },
+      capture: async consume => {
+        const version = ++captureVersion.current
+        if (!(await requestRecordingPermissionsAsync()).granted) throw new Error('permission')
+        if (version !== captureVersion.current) throw new Error('cancelled')
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false })
+        if (version !== captureVersion.current) {
+          void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
+          throw new Error('cancelled')
+        }
+        callback.current = consume
+        try { await stream.start() } catch (error) {
+          callback.current = null
+          void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
+          throw error
+        }
+        return () => {
+          if (callback.current === consume) callback.current = null
+          try { stream.stop() } finally {
+            void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
+          }
+        }
+      },
+      stopPlayback,
+      play: async (bytes, done, started) => {
+        const file = new File(Paths.cache, 'finai-voice-' + Date.now() + '.mp3')
+        let player: ReturnType<typeof createAudioPlayer> | undefined
+        let subscription: { remove: () => void } | undefined
+        const clean = () => {
+          subscription?.remove()
+          player?.remove()
+          try { if (file.exists) file.delete() } catch { /* Cache eviction may already have removed it. */ }
+        }
+        try {
+          file.create()
+          file.write(bytes)
+          player = createAudioPlayer(file.uri)
+          subscription = player.addListener('playbackStatusUpdate', status => {
+            if (stopOutput.current !== clean) return
+            if (status.playing) started?.()
+            if (status.didJustFinish) {
+              stopPlayback()
+              done()
+            }
+          })
+          stopOutput.current = clean
+          player.play()
+        } catch (error) {
+          stopOutput.current = null
+          clean()
+          throw error
+        }
+      },
+      onState: (next, error) => {
+        if (transport.current !== client) return
+        setState(next)
+        if (error) setNotice(error)
+        else if (next === 'recording' || next === 'connecting') setNotice('')
+        if (next === 'idle' && nextMode === 'input') setMode(null)
+      },
+      onTranscript: text => {
+        setTranscript(text)
+        if (nextMode === 'input') onDraftRef.current(text)
+      },
+      onResult: (text, result) => onResultRef.current(text, result),
+      onAudioError: () => setNotice('Không phát được âm thanh. Bạn vẫn có thể đọc phản hồi.'),
+    })
+    transport.current = client
+    void client.start()
+  }, [stopPlayback, stream])
+
+  const finish = useCallback(() => transport.current?.finishInput(), [])
+  const interrupt = useCallback(() => transport.current?.interrupt(), [])
+  const toggleMute = useCallback(() => {
+    setMuted(prev => {
+      const next = !prev
+      transport.current?.setMuted(next)
+      return next
+    })
+  }, [])
+
+  return { mode, state, transcript, notice, muted, start, stop, finish, interrupt, toggleMute }
 }
 
 export default function NativeVoiceScreen({ mode, conversationId, onClose, onDraft, onResult, children }: Props) {
@@ -172,7 +345,14 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
         </View>
       </View>
       <ScrollView contentContainerStyle={styles.body}>
-        <View style={styles.ring}><View style={styles.orb}><AudioLines size={58} color="white" strokeWidth={1.6} /></View></View>
+        <View style={[
+          styles.ring,
+          (state === 'recording' || state === 'speaking') && styles.ringActive,
+        ]}>
+          <View style={styles.mascotWrap}>
+            <Image source={voiceMascotImage(state, muted)} style={styles.mascotImg} resizeMode="contain" />
+          </View>
+        </View>
         <Text accessibilityLiveRegion="polite" style={[styles.status, { color: foreground }]}>{muted ? 'Microphone đang tắt' : labels[state]}</Text>
         {state === 'idle' && <Text style={[styles.guide, { color: foreground }]}>
           {mode === 'input' ? 'Văn bản sẽ xuất hiện trong ô Chat để bạn chỉnh sửa.' : 'Bật microphone để nói với FinAI.'}
@@ -219,8 +399,10 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 3 },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -.6 },
   body: { flexGrow: 1, alignItems: 'center', paddingVertical: 26, gap: 15 },
-  ring: { width: 172, height: 172, borderRadius: 86, backgroundColor: '#e1f4e9', borderWidth: 1, borderColor: '#c3e7d4', alignItems: 'center', justifyContent: 'center' },
-  orb: { width: 122, height: 122, borderRadius: 61, backgroundColor: '#088553', alignItems: 'center', justifyContent: 'center' },
+  ring: { width: 196, height: 196, borderRadius: 98, backgroundColor: '#e9f7ef', borderWidth: 2, borderColor: '#cce8d8', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  ringActive: { borderColor: '#16a34a', borderWidth: 3 },
+  mascotWrap: { width: '92%', height: '92%', borderRadius: 90, overflow: 'hidden', alignItems: 'center', justifyContent: 'flex-end' },
+  mascotImg: { width: '100%', height: '100%' },
   status: { textAlign: 'center', fontSize: 23, fontWeight: '700', letterSpacing: -.5 },
   guide: { textAlign: 'center', opacity: .8, marginHorizontal: 16 },
   transcript: { width: '100%', padding: 15, gap: 5, borderRadius: 14, backgroundColor: '#dff3e7' },

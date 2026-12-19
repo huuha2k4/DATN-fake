@@ -700,6 +700,150 @@ body.dark .session-rename-input {
   display: block;
 }
 
+.btn-clear-input {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-clear-input:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* INLINE VOICE RECORDING PILL */
+.ai-input-card.is-voice-recording {
+  background: linear-gradient(90deg, #ecfdf5 0%, #f0fdf4 65%, #ecfdf5 100%);
+  border-color: #a7f3d0;
+  justify-content: space-between;
+  padding: 7px 10px 7px 20px;
+}
+
+.ai-input-card.is-voice-recording.is-voice-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.ai-voice-recording-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-voice-waveform {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+}
+
+.ai-voice-bar {
+  width: 3.5px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #10b981;
+  animation: aiVoiceWave 0.9s ease-in-out infinite;
+}
+
+.ai-voice-bar:nth-child(odd) {
+  background: #059669;
+}
+
+@keyframes aiVoiceWave {
+  0%,
+  100% {
+    height: 6px;
+    opacity: 0.55;
+  }
+  50% {
+    height: 24px;
+    opacity: 1;
+  }
+}
+
+.ai-voice-inline-status {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #065f46;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-voice-inline-status.is-error {
+  color: #b91c1c;
+}
+
+.ai-voice-recording-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ai-voice-timer {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: right;
+}
+
+.btn-voice-cancel {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-voice-cancel:hover {
+  background: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+.btn-voice-stop-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: #007f53;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 127, 83, 0.25);
+  transition: background-color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-voice-stop-circle:hover:not(:disabled) {
+  background: #006844;
+  transform: scale(1.04);
+}
+
+.btn-voice-stop-circle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .ai-sidebar-backdrop {
   display: none;
 }
@@ -1017,4 +1161,54 @@ html.dark .btn-stop-message,
 body.dark .btn-stop-message {
   background: #f1f5f9 !important;
   color: #0f172a !important;
+}
+
+html.dark .btn-clear-input,
+body.dark .btn-clear-input {
+  color: #94a3b8;
+}
+
+html.dark .btn-clear-input:hover,
+body.dark .btn-clear-input:hover {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+html.dark .ai-input-card.is-voice-recording,
+body.dark .ai-input-card.is-voice-recording {
+  background: linear-gradient(90deg, rgba(6, 78, 59, 0.45) 0%, rgba(16, 185, 129, 0.16) 100%) !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+html.dark .ai-input-card.is-voice-recording.is-voice-error,
+body.dark .ai-input-card.is-voice-recording.is-voice-error {
+  background: rgba(127, 29, 29, 0.35) !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+
+html.dark .ai-voice-inline-status,
+body.dark .ai-voice-inline-status {
+  color: #6ee7b7;
+}
+
+html.dark .ai-voice-inline-status.is-error,
+body.dark .ai-voice-inline-status.is-error {
+  color: #fca5a5;
+}
+
+html.dark .ai-voice-timer,
+body.dark .ai-voice-timer {
+  color: #e2e8f0;
+}
+
+html.dark .btn-voice-cancel,
+body.dark .btn-voice-cancel {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+html.dark .btn-voice-cancel:hover,
+body.dark .btn-voice-cancel:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }

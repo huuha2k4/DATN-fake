@@ -13,10 +13,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Animated } from 'react-native';
 import { AppAlert as Alert } from '../../../context/DialogContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AudioLines, Mic, Trash2 } from 'lucide-react-native';
+import { AudioLines, Mic, Square, Trash2, X } from 'lucide-react-native';
 import type { VoiceMode } from '../voice/voiceTransport';
+import { useNativeVoice } from '../voice/NativeVoiceScreen';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { authStorage } from '../../auth/api/authApi';
 import {
@@ -33,7 +35,42 @@ import { FinAiChoices } from '../components/FinAiChoices';
 import { useAppTheme } from '../../../context/ThemeContext';
 
 const NativeVoiceScreen = React.lazy(() => import('../voice/NativeVoiceScreen'));
-const voiceEnabled = process.env.EXPO_PUBLIC_FINAI_VOICE_ENABLED === 'true';
+const voiceEnabled = process.env.EXPO_PUBLIC_FINAI_VOICE_ENABLED !== 'false';
+
+function InlineVoiceWaveform() {
+  const anims = useRef(Array.from({ length: 12 }, (_, i) => new Animated.Value(0.35 + (i % 3) * 0.2))).current;
+
+  useEffect(() => {
+    const loops = anims.map((val, idx) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay((idx % 5) * 90),
+          Animated.timing(val, { toValue: 1, duration: 360, useNativeDriver: false }),
+          Animated.timing(val, { toValue: 0.3, duration: 360, useNativeDriver: false }),
+        ]),
+      ),
+    );
+    loops.forEach((l) => l.start());
+    return () => loops.forEach((l) => l.stop());
+  }, [anims]);
+
+  return (
+    <View style={styles.voiceWaveform}>
+      {anims.map((val, idx) => (
+        <Animated.View
+          key={idx}
+          style={[
+            styles.voiceWaveBar,
+            {
+              backgroundColor: idx % 2 === 0 ? '#059669' : '#10B981',
+              height: val.interpolate({ inputRange: [0, 1], outputRange: [6, 22] }),
+            },
+          ]}
+        />
+      ))}
+    </View>
+  );
+}
 
 class VoiceScreenBoundary extends React.Component<{ onClose: () => void; children: React.ReactNode }, { unavailable: boolean }> {
   state = { unavailable: false };
@@ -139,6 +176,24 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
   const [inputQuery, setInputQuery] = useState(fromBriefing
     ? 'Dựa trên tài chính của tôi, hãy phân tích thu chi gần đây và gợi ý việc nên làm hôm nay.' : '');
   const [voiceMode, setVoiceMode] = useState<VoiceMode | null>(null);
+  const voiceInput = useNativeVoice((text) => setInputQuery(text), () => {});
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+
+  useEffect(() => {
+    if (voiceInput.mode !== 'input') {
+      setRecordingSeconds(0);
+      return;
+    }
+    if (voiceInput.state !== 'listening' && voiceInput.state !== 'recording') return;
+    const timer = setInterval(() => setRecordingSeconds((prev) => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, [voiceInput.mode, voiceInput.state]);
+
+  const formatRecordingTime = (totalSeconds: number) => {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isTakingLong, setIsTakingLong] = useState(false);
@@ -568,18 +623,6 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
       </View>
 
       {/* ── 2. KHU VỰC TIN NHẮN (CHAT FEED) ── */}
-      {voiceEnabled && (
-        <View style={styles.voiceModes}>
-          <Pressable accessibilityRole="button" disabled={isLoading} style={[styles.voiceMode, {borderColor: themeColors.cardBorder}]}
-            onPress={() => setVoiceMode('input')}>
-            <Mic size={16} color={themeColors.textPrimary} /><Text style={{color: themeColors.textPrimary, fontWeight: '600'}}>Nhập giọng nói</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" disabled={isLoading} style={[styles.voiceMode, styles.voiceModePrimary]}
-            onPress={() => setVoiceMode('conversation')}>
-            <AudioLines size={16} color="#fff" /><Text style={{color: '#fff', fontWeight: '700'}}>Trò chuyện Voice</Text>
-          </Pressable>
-        </View>
-      )}
       <ScrollView
         ref={scrollViewRef}
         contentContainerStyle={styles.chatScrollContent}
@@ -744,45 +787,142 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
           isDark && { backgroundColor: themeColors.background, borderTopColor: themeColors.cardBorder },
         ]}
       >
-        <View
-          style={[
-            styles.composerBar,
-            isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
-          ]}
-        >
-          <TextInput
-            value={inputQuery}
-            onChangeText={setInputQuery}
-            placeholder="Hỏi hoặc bảo FinAI..."
-            placeholderTextColor={isDark ? themeColors.textMuted : '#94A3B8'}
-            style={[styles.composerInput, isDark && { color: themeColors.textPrimary }]}
-            multiline
-            maxLength={500}
-          />
-          {isLoading && requestAbortRef.current ? (
-            <Pressable
-              onPress={handleCancelWait}
-              accessibilityRole="button"
-              accessibilityLabel="Dừng phản hồi FinAI"
-              style={({ pressed }) => [
-                styles.sendBtn,
-                styles.stopBtn,
-                isDark && styles.stopBtnDark,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={[styles.stopSquare, isDark && styles.stopSquareDark]} />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() => handleSend()}
-              disabled={!inputQuery.trim() || isLoading}
-              accessibilityRole="button"
-              accessibilityLabel="Gửi tin nhắn"
-              style={({ pressed }) => [
-                styles.sendBtn,
-                inputQuery.trim() && !isLoading ? styles.sendBtnActive : styles.sendBtnDisabled,
-                inputQuery.trim() && !isLoading && isDark && { backgroundColor: themeColors.accentGreen },
+        {voiceEnabled && voiceInput.mode === 'input' ? (
+          <View
+            style={[
+              styles.composerBar,
+              styles.voiceRecordingBar,
+              voiceInput.state === 'error' && styles.voiceRecordingBarError,
+              isDark && styles.voiceRecordingBarDark,
+            ]}
+          >
+            <View style={styles.voiceRecordingLeft}>
+              {voiceInput.state === 'error' ? (
+                <Text numberOfLines={1} style={[styles.voiceInlineStatus, styles.voiceInlineStatusError]}>
+                  {voiceInput.notice || 'Không thể ghi âm lúc này.'}
+                </Text>
+              ) : voiceInput.state === 'processing' ? (
+                <Text numberOfLines={1} style={[styles.voiceInlineStatus, isDark && { color: '#6EE7B7' }]}>
+                  Đang nhận diện giọng nói...
+                </Text>
+              ) : voiceInput.state === 'connecting' ? (
+                <Text numberOfLines={1} style={[styles.voiceInlineStatus, isDark && { color: '#6EE7B7' }]}>
+                  Đang kết nối micro...
+                </Text>
+              ) : (
+                <InlineVoiceWaveform />
+              )}
+            </View>
+            <View style={styles.voiceRecordingRight}>
+              {(voiceInput.state === 'listening' || voiceInput.state === 'recording') && (
+                <Text style={[styles.voiceTimerText, isDark && { color: '#E2E8F0' }]}>
+                  {formatRecordingTime(recordingSeconds)}
+                </Text>
+              )}
+              <Pressable
+                onPress={voiceInput.stop}
+                accessibilityRole="button"
+                accessibilityLabel="Hủy ghi âm"
+                style={[styles.voiceCancelCircle, isDark && { backgroundColor: 'rgba(255,255,255,0.1)' }]}
+              >
+                <X size={15} color={isDark ? '#CBD5E1' : '#475569'} />
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  voiceInput.state === 'listening' || voiceInput.state === 'recording'
+                    ? voiceInput.finish()
+                    : voiceInput.stop()
+                }
+                disabled={voiceInput.state === 'processing'}
+                accessibilityRole="button"
+                accessibilityLabel="Dừng ghi âm"
+                style={[styles.sendBtn, styles.voiceStopCircle, voiceInput.state === 'processing' && { opacity: 0.55 }]}
+              >
+                <Square size={13} color="#FFFFFF" fill="#FFFFFF" />
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.composerBar,
+              isDark && { backgroundColor: themeColors.surface, borderColor: themeColors.cardBorder },
+            ]}
+          >
+            <TextInput
+              value={inputQuery}
+              onChangeText={setInputQuery}
+              placeholder="Hỏi hoặc ra lệnh cho FinAI..."
+              placeholderTextColor={isDark ? themeColors.textMuted : '#94A3B8'}
+              style={[styles.composerInput, isDark && { color: themeColors.textPrimary }]}
+              multiline
+              maxLength={500}
+            />
+            {inputQuery.length > 0 && !isLoading && (
+              <Pressable
+                onPress={() => setInputQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel="Xóa nội dung"
+                style={styles.clearInputBtn}
+              >
+                <X size={15} color={isDark ? '#94A3B8' : '#64748B'} />
+              </Pressable>
+            )}
+            {voiceEnabled && (
+              <View style={styles.composerVoiceActions}>
+                <Pressable
+                  onPress={() => voiceInput.start('input')}
+                  disabled={isLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Nhập giọng nói"
+                  style={[
+                    styles.composerVoicePill,
+                    isDark && { backgroundColor: '#1E293B', borderColor: '#334155' },
+                    isLoading && { opacity: 0.5 },
+                  ]}
+                >
+                  <Mic size={16} color={isDark ? '#34D399' : '#087248'} />
+                </Pressable>
+                <Pressable
+                  onPress={() => setVoiceMode('conversation')}
+                  disabled={isLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Trò chuyện Voice với FinAI"
+                  style={[
+                    styles.composerVoicePill,
+                    styles.composerVoicePillSoft,
+                    isDark && { backgroundColor: 'rgba(16,185,129,0.16)', borderColor: 'rgba(16,185,129,0.35)' },
+                    isLoading && { opacity: 0.5 },
+                  ]}
+                >
+                  <AudioLines size={16} color={isDark ? '#34D399' : '#087248'} />
+                </Pressable>
+              </View>
+            )}
+            {isLoading && requestAbortRef.current ? (
+              <Pressable
+                onPress={handleCancelWait}
+                accessibilityRole="button"
+                accessibilityLabel="Dừng phản hồi FinAI"
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  styles.stopBtn,
+                  isDark && styles.stopBtnDark,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View style={[styles.stopSquare, isDark && styles.stopSquareDark]} />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => handleSend()}
+                disabled={!inputQuery.trim() || isLoading}
+                accessibilityRole="button"
+                accessibilityLabel="Gửi tin nhắn"
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  inputQuery.trim() && !isLoading ? styles.sendBtnActive : styles.sendBtnDisabled,
+                  inputQuery.trim() && !isLoading && isDark && { backgroundColor: themeColors.accentGreen },
                 !inputQuery.trim() && isDark && { backgroundColor: themeColors.surfaceSubtle },
                 pressed && styles.pressed,
               ]}
@@ -791,6 +931,7 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
             </Pressable>
           )}
         </View>
+        )}
       </View>
 
       {/* ── MODAL LỊCH SỬ HỘI THOẠI (CHAT CONVERSATIONS) ── */}
@@ -905,10 +1046,88 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
 }
 
 const styles = StyleSheet.create({
-  voiceModes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingVertical: 9 },
-  voiceMode: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center',
-    minWidth: 142, minHeight: 45, borderRadius: 12, borderWidth: 1 },
-  voiceModePrimary: { backgroundColor: '#087248', borderColor: '#087248' },
+  composerVoiceActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  composerVoicePill: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#CCEBD8',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  composerVoicePillSoft: {
+    backgroundColor: '#ECFDF5',
+  },
+  clearInputBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceRecordingBar: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+    justifyContent: 'space-between',
+    paddingVertical: 7,
+  },
+  voiceRecordingBarError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  voiceRecordingBarDark: {
+    backgroundColor: 'rgba(6, 78, 59, 0.45)',
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+  },
+  voiceRecordingLeft: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  voiceWaveform: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 26,
+  },
+  voiceWaveBar: {
+    width: 3.5,
+    borderRadius: 99,
+  },
+  voiceInlineStatus: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#065F46',
+  },
+  voiceInlineStatusError: {
+    color: '#B91C1C',
+  },
+  voiceRecordingRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  voiceTimerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+    fontVariant: ['tabular-nums'],
+    minWidth: 34,
+    textAlign: 'right',
+  },
+  voiceCancelCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(15,23,42,0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceStopCircle: {
+    backgroundColor: '#007F53',
+  },
   screen: {
     flex: 1,
     backgroundColor: '#FAFCFB',

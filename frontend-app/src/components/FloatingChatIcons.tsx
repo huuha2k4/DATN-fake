@@ -51,6 +51,9 @@ import {
   Edit2,
   Trash2,
   ImageIcon,
+  Mic,
+  MicOff,
+  RotateCcw,
 } from 'lucide-react-native';
 import { useAppTheme } from '../context/ThemeContext';
 import {
@@ -68,7 +71,10 @@ import {
 } from '../modules/ai-assistant/api/finAiAgentApi';
 import { FinAiActionCard } from '../modules/ai-assistant/components/FinAiActionCard';
 import { finAiSyncEmitter } from '../modules/ai-assistant/api/finAiSyncEmitter';
+import { useNativeVoice, voiceMascotImage } from '../modules/ai-assistant/voice/NativeVoiceScreen';
 import { floatingChatEmitter } from './floatingChatEmitter';
+
+const voiceEnabled = process.env.EXPO_PUBLIC_FINAI_VOICE_ENABLED !== 'false';
 
 const finAiAvatarImg = require('../assets/finai-avatar.png');
 const finAiAvatarDarkImg = require('../assets/finai-avatar-dark.png');
@@ -315,6 +321,24 @@ export function FloatingChatIcons({
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiSlowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const voice = useNativeVoice(
+    () => {},
+    (userText, result) => {
+      setAiConversationId(result.conversationId);
+      setAiMessages((prev) => [
+        ...prev,
+        { id: `voice-u-${Date.now()}`, sender: 'user', text: userText },
+        {
+          id: `voice-a-${Date.now()}`,
+          sender: 'ai',
+          text: result.message,
+          actions: result.actions as FinAiActionResponse[] | undefined,
+        },
+      ]);
+      setTimeout(() => aiChatScrollRef.current?.scrollToEnd?.({ animated: true }), 80);
+    },
+  );
+
   useEffect(() => {
     return () => {
       aiAbortRef.current?.abort();
@@ -327,6 +351,9 @@ export function FloatingChatIcons({
 
   const openPopupType = (type: 'AI' | 'GROUPS') => {
     setActivePopup(type);
+    if (type === 'AI' && voiceEnabled) {
+      voice.start('conversation', aiConversationId);
+    }
     Animated.timing(animValue, {
       toValue: 1,
       duration: 250,
@@ -336,6 +363,7 @@ export function FloatingChatIcons({
   };
 
   const closePopup = useCallback(() => {
+    voice.stop();
     Animated.timing(animValue, {
       toValue: 0,
       duration: 180,
@@ -345,7 +373,7 @@ export function FloatingChatIcons({
       setActivePopup(null);
       setSelectedGroup(null);
     });
-  }, [animValue]);
+  }, [animValue, voice]);
 
   // Lắng nghe tín hiệu đóng popup khi người dùng điều hướng hoặc chạm vào chức năng khác
   useEffect(() => {
@@ -828,16 +856,25 @@ export function FloatingChatIcons({
             style={[
               styles.floatingEmeraldCard,
               !isDark && styles.floatingLightCard,
+              activePopup === 'AI' && voiceEnabled
+                ? {
+                    bottom: Math.max(insets.bottom + 14, 18),
+                    left: 16,
+                    right: 16,
+                    maxHeight: Math.min(460, screenHeight * 0.66),
+                  }
+                : {
+                    bottom: popupBottom,
+                    right: 78,
+                    width: popupWidth,
+                    height: popupHeight,
+                  },
               {
-                bottom: popupBottom,
-                right: 78,
-                width: popupWidth,
-                height: popupHeight,
                 transform: [
                   {
                     scale: animValue.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0.75, 1],
+                      outputRange: [0.82, 1],
                     }),
                   },
                 ],
@@ -845,8 +882,186 @@ export function FloatingChatIcons({
               },
             ]}
           >
-            {/* ──────────────── 1. MÀN HÌNH CHAT FINAI AGENT ──────────────── */}
-            {activePopup === 'AI' && (
+            {/* ──────────────── 1. MÀN HÌNH FINAI MINI VOICE DOCK / CHAT ──────────────── */}
+            {activePopup === 'AI' && voiceEnabled && (
+              <View style={styles.voiceDockContainer}>
+                <Pressable
+                  onPress={closePopup}
+                  hitSlop={10}
+                  style={[styles.voiceDockCloseBtn, isDark && styles.voiceDockCloseBtnDark]}
+                  accessibilityLabel="Đóng trợ lý giọng nói"
+                >
+                  <X size={16} color={isDark ? '#CBD5E1' : '#475569'} />
+                </Pressable>
+
+                <ScrollView
+                  ref={aiChatScrollRef}
+                  style={styles.voiceDockMessagesScroll}
+                  contentContainerStyle={styles.voiceDockMessagesContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {aiMessages.slice(-2).map((msg) => (
+                    <View key={msg.id} style={styles.voiceDockMsgBlock}>
+                      <View
+                        style={[
+                          styles.voiceDockBubble,
+                          msg.sender === 'user'
+                            ? styles.voiceDockBubbleUser
+                            : [styles.voiceDockBubbleAi, isDark && styles.voiceDockBubbleAiDark],
+                        ]}
+                      >
+                        <FormattedAiText
+                          text={msg.text}
+                          baseStyle={[
+                            styles.voiceDockBubbleText,
+                            msg.sender === 'user'
+                              ? styles.voiceDockBubbleTextUser
+                              : isDark
+                              ? styles.voiceDockBubbleTextAiDark
+                              : styles.voiceDockBubbleTextAi,
+                          ]}
+                        />
+                      </View>
+                      {msg.actions && msg.actions.length > 0 && (
+                        <View style={{ marginTop: 6 }}>
+                          {msg.actions.map((act) => (
+                            <FinAiActionCard
+                              key={act.actionId}
+                              action={act}
+                              onConfirm={handleConfirmAiAction}
+                              onCancel={handleCancelAiAction}
+                            />
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  ))}
+                </ScrollView>
+
+                {!!voice.notice && (
+                  <Text style={[styles.voiceDockNotice, isDark && { color: '#FDBA74' }]}>
+                    {voice.notice}
+                  </Text>
+                )}
+
+                <View style={styles.voiceDockControlsRow}>
+                  <Pressable
+                    onPress={() => {
+                      closePopup();
+                      onOpenAiChat();
+                    }}
+                    style={[styles.voiceDockSideBtn, isDark && styles.voiceDockSideBtnDark]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Mở khung chat FinAI"
+                  >
+                    <MessageCircle size={19} color={isDark ? '#E2E8F0' : '#334155'} />
+                  </Pressable>
+
+                  <View style={styles.voiceDockWaveDots}>
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <View
+                        key={`l-${i}`}
+                        style={[
+                          styles.voiceDockDot,
+                          (voice.state === 'recording' || voice.state === 'speaking') &&
+                            !voice.muted &&
+                            styles.voiceDockDotActive,
+                        ]}
+                      />
+                    ))}
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      if (voice.state === 'idle' || voice.state === 'error') {
+                        voice.start('conversation', aiConversationId);
+                      } else if (voice.state === 'speaking') {
+                        voice.interrupt();
+                      } else {
+                        voice.toggleMute();
+                      }
+                    }}
+                    style={[
+                      styles.voiceDockAvatarRing,
+                      (voice.state === 'recording' || voice.state === 'speaking') &&
+                        !voice.muted &&
+                        styles.voiceDockAvatarRingActive,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Trạng thái FinAI Voice"
+                  >
+                    <Image
+                      source={voiceMascotImage(voice.state, voice.muted)}
+                      style={styles.voiceDockAvatarImg}
+                      resizeMode="contain"
+                    />
+                  </Pressable>
+
+                  <View style={styles.voiceDockWaveDots}>
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <View
+                        key={`r-${i}`}
+                        style={[
+                          styles.voiceDockDot,
+                          (voice.state === 'recording' || voice.state === 'speaking') &&
+                            !voice.muted &&
+                            styles.voiceDockDotActive,
+                        ]}
+                      />
+                    ))}
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      if (voice.state === 'idle' || voice.state === 'error') {
+                        voice.start('conversation', aiConversationId);
+                      } else {
+                        voice.toggleMute();
+                      }
+                    }}
+                    style={[
+                      styles.voiceDockSideBtn,
+                      voice.muted && styles.voiceDockSideBtnMuted,
+                      isDark && !voice.muted && styles.voiceDockSideBtnDark,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      voice.state === 'idle' || voice.state === 'error'
+                        ? 'Thử lại'
+                        : voice.muted
+                        ? 'Bật microphone'
+                        : 'Tắt microphone'
+                    }
+                  >
+                    {voice.state === 'idle' || voice.state === 'error' ? (
+                      <RotateCcw size={18} color={isDark ? '#E2E8F0' : '#334155'} />
+                    ) : voice.muted ? (
+                      <MicOff size={18} color="#DC2626" />
+                    ) : (
+                      <Mic size={18} color={isDark ? '#E2E8F0' : '#334155'} />
+                    )}
+                  </Pressable>
+                </View>
+
+                <Text style={[styles.voiceDockStatusTxt, isDark && { color: '#6EE7B7' }]}>
+                  {voice.muted
+                    ? 'Microphone đang tắt'
+                    : voice.state === 'connecting'
+                    ? 'Đang kết nối...'
+                    : voice.state === 'listening' || voice.state === 'recording'
+                    ? 'Đang nghe bạn...'
+                    : voice.state === 'processing'
+                    ? 'FinAI đang xử lý...'
+                    : voice.state === 'speaking'
+                    ? 'FinAI đang nói...'
+                    : voice.state === 'error'
+                    ? 'Gián đoạn — bấm để thử lại'
+                    : 'Sẵn sàng'}
+                </Text>
+              </View>
+            )}
+
+            {activePopup === 'AI' && !voiceEnabled && (
               <View style={styles.cardContentContainer}>
                 {/* Header FinAI */}
                 <View style={[styles.cardHeaderEmerald, !isDark && styles.cardHeaderLight]}>
@@ -3032,5 +3247,145 @@ const styles = StyleSheet.create({
   },
   groupImageRemoveBtn: {
     padding: 6,
+  },
+
+  /* Mini Voice Dock (Floating AI) */
+  voiceDockContainer: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 14,
+  },
+  voiceDockCloseBtn: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    zIndex: 10,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceDockCloseBtnDark: {
+    backgroundColor: '#1E293B',
+  },
+  voiceDockMessagesScroll: {
+    maxHeight: 220,
+    marginTop: 12,
+  },
+  voiceDockMessagesContent: {
+    gap: 8,
+    paddingBottom: 8,
+    paddingRight: 20,
+  },
+  voiceDockMsgBlock: {
+    width: '100%',
+  },
+  voiceDockBubble: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+    maxWidth: '90%',
+  },
+  voiceDockBubbleAi: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  voiceDockBubbleAiDark: {
+    backgroundColor: '#111827',
+    borderColor: '#1E293B',
+  },
+  voiceDockBubbleUser: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#D1FAE5',
+  },
+  voiceDockBubbleText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  voiceDockBubbleTextAi: {
+    color: '#0F172A',
+  },
+  voiceDockBubbleTextAiDark: {
+    color: '#F8FAFC',
+  },
+  voiceDockBubbleTextUser: {
+    color: '#065F46',
+    fontWeight: '600',
+  },
+  voiceDockNotice: {
+    fontSize: 12,
+    color: '#B45309',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  voiceDockControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  voiceDockSideBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceDockSideBtnDark: {
+    backgroundColor: '#1E293B',
+    borderColor: '#334155',
+  },
+  voiceDockSideBtnMuted: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  voiceDockWaveDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  voiceDockDot: {
+    width: 4,
+    height: 6,
+    borderRadius: 2,
+    backgroundColor: '#A7F3D0',
+  },
+  voiceDockDotActive: {
+    height: 12,
+    backgroundColor: '#10B981',
+  },
+  voiceDockAvatarRing: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    borderWidth: 2,
+    borderColor: '#A7F3D0',
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  voiceDockAvatarRingActive: {
+    borderColor: '#059669',
+    borderWidth: 2.5,
+  },
+  voiceDockAvatarImg: {
+    width: '92%',
+    height: '92%',
+  },
+  voiceDockStatusTxt: {
+    marginTop: 8,
+    textAlign: 'center',
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#047857',
   },
 });

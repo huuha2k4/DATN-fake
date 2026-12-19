@@ -18,6 +18,7 @@ import {
   Wallet,
   Receipt,
   Sparkles,
+  X,
 } from 'lucide-react'
 import { getStoredUser } from '../../auth/api/authApi'
 import { AudioLines, Mic, Square } from 'lucide-react'
@@ -219,6 +220,26 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
       void loadConversations()
     },
   )
+
+  const [recordingSeconds, setRecordingSeconds] = useState(0)
+
+  useEffect(() => {
+    if (voice.mode !== 'input') {
+      setRecordingSeconds(0)
+      return
+    }
+    if (voice.state !== 'listening' && voice.state !== 'recording') return
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [voice.mode, voice.state])
+
+  const formatRecordingTime = (totalSeconds: number) => {
+    const mins = Math.floor(totalSeconds / 60)
+    const secs = totalSeconds % 60
+    return `${mins}:${secs.toString().padStart(2, '0')}`
+  }
 
   const loadConversations = async () => {
     try {
@@ -892,77 +913,144 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
 
         {/* Khung nhập liệu phía dưới */}
         <div className="ai-input-wrapper">
-          {voiceEnabled && voice.mode === 'input' && (
-            <div className="finai-voice-input-status">
-              <span role="status">{voice.notice || (voice.state === 'processing' ? 'Đang nhận diện…' : 'Đang nghe… nói để điền vào ô Chat')}</span>
-              <button type="button" onClick={voice.stop} className="finai-voice-cancel-btn">Hủy ghi âm</button>
-            </div>
-          )}
-          <form onSubmit={handleSubmit} className="ai-input-card">
-            <textarea
-              ref={inputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  handleSubmit()
-                }
-              }}
-              rows={1}
-              placeholder="Hỏi hoặc ra lệnh cho FinAI..."
-              className="ai-textarea"
-            />
-            {voiceEnabled && voice.mode !== 'conversation' && (
-              <div className="finai-input-voice-actions" aria-label="Chế độ giọng nói">
+          {voiceEnabled && voice.mode === 'input' ? (
+            <div className={`ai-input-card is-voice-recording ${voice.state === 'error' ? 'is-voice-error' : ''}`}>
+              <div className="ai-voice-recording-left">
+                {voice.state === 'error' ? (
+                  <span className="ai-voice-inline-status is-error" role="status">
+                    {voice.notice || 'Không thể ghi âm lúc này.'}
+                  </span>
+                ) : voice.state === 'processing' ? (
+                  <span className="ai-voice-inline-status" role="status">
+                    Đang nhận diện giọng nói...
+                  </span>
+                ) : voice.state === 'connecting' ? (
+                  <span className="ai-voice-inline-status" role="status">
+                    Đang kết nối micro...
+                  </span>
+                ) : (
+                  <div className="ai-voice-waveform" aria-label="Đang ghi âm">
+                    {Array.from({ length: 14 }).map((_, i) => (
+                      <span
+                        key={i}
+                        className="ai-voice-bar"
+                        style={{ animationDelay: `${(i % 7) * 0.11}s` }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="ai-voice-recording-right">
+                {(voice.state === 'listening' || voice.state === 'recording') && (
+                  <span className="ai-voice-timer">{formatRecordingTime(recordingSeconds)}</span>
+                )}
                 <button
                   type="button"
-                  className="finai-pill-btn is-outline"
-                  aria-pressed={voice.mode === 'input'}
-                  disabled={isLoading}
-                  onClick={() => voice.mode === 'input' && voice.state !== 'error' ? voice.finish() : voice.start('input')}
-                  title={voice.mode === 'input' && voice.state !== 'error' ? 'Dừng ghi âm' : 'Nhập giọng nói'}
+                  className="btn-voice-cancel"
+                  onClick={voice.stop}
+                  title="Hủy ghi âm"
+                  aria-label="Hủy ghi âm"
                 >
-                  {voice.mode === 'input' && voice.state !== 'error' ? <Square size={15} /> : <Mic size={15} />}
-                  <span>{voice.mode === 'input' && voice.state !== 'error' ? 'Dừng' : 'Giọng nói'}</span>
+                  <X size={16} />
                 </button>
                 <button
                   type="button"
-                  className="finai-pill-btn is-soft"
-                  aria-pressed={false}
-                  disabled={isLoading || !!deletingConversation || voice.mode === 'input'}
-                  onClick={() => voice.start('conversation', currentConversationId)}
-                  title="Trò chuyện Voice với FinAI"
+                  className="btn-voice-stop-circle"
+                  onClick={() =>
+                    voice.state === 'listening' || voice.state === 'recording'
+                      ? voice.finish()
+                      : voice.stop()
+                  }
+                  disabled={voice.state === 'processing'}
+                  title={voice.state === 'error' ? 'Đóng' : 'Xong'}
+                  aria-label={voice.state === 'error' ? 'Đóng' : 'Dừng và chuyển thành văn bản'}
                 >
-                  <AudioLines size={16} />
-                  <span>Voice</span>
+                  <Square size={14} fill="currentColor" />
                 </button>
               </div>
-            )}
-            {isLoading && requestAbortRef.current ? (
-              <button
-                key="stop"
-                type="button"
-                onClick={handleCancelWait}
-                className="btn-send-message btn-stop-message"
-                title="Dừng phản hồi"
-                aria-label="Dừng phản hồi"
-              >
-                <span className="stop-square-icon" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                key="send"
-                type="submit"
-                disabled={!query.trim() || isLoading}
-                className="btn-send-message"
-                title="Gửi tin nhắn (Enter)"
-                aria-label="Gửi tin nhắn"
-              >
-                <ArrowRight size={18} strokeWidth={2.2} />
-              </button>
-            )}
-          </form>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="ai-input-card">
+              <textarea
+                ref={inputRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSubmit()
+                  }
+                }}
+                rows={1}
+                placeholder="Hỏi hoặc ra lệnh cho FinAI..."
+                className="ai-textarea"
+              />
+              {query.length > 0 && !isLoading && (
+                <button
+                  type="button"
+                  className="btn-clear-input"
+                  onClick={() => {
+                    setQuery('')
+                    inputRef.current?.focus()
+                  }}
+                  title="Xóa nội dung"
+                  aria-label="Xóa nội dung"
+                >
+                  <X size={16} />
+                </button>
+              )}
+              {voiceEnabled && voice.mode !== 'conversation' && (
+                <div className="finai-input-voice-actions" aria-label="Chế độ giọng nói">
+                  <button
+                    type="button"
+                    className="finai-pill-btn is-outline"
+                    aria-pressed={false}
+                    disabled={isLoading}
+                    onClick={() => voice.start('input')}
+                    title="Nhập giọng nói"
+                  >
+                    <Mic size={15} />
+                    <span>Giọng nói</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="finai-pill-btn is-soft"
+                    aria-pressed={false}
+                    disabled={isLoading || !!deletingConversation}
+                    onClick={() => voice.start('conversation', currentConversationId)}
+                    title="Trò chuyện Voice với FinAI"
+                  >
+                    <AudioLines size={16} />
+                    <span>Voice</span>
+                  </button>
+                </div>
+              )}
+              {isLoading && requestAbortRef.current ? (
+                <button
+                  key="stop"
+                  type="button"
+                  onClick={handleCancelWait}
+                  className="btn-send-message btn-stop-message"
+                  title="Dừng phản hồi"
+                  aria-label="Dừng phản hồi"
+                >
+                  <span className="stop-square-icon" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  key="send"
+                  type="submit"
+                  disabled={!query.trim() || isLoading}
+                  className="btn-send-message"
+                  title="Gửi tin nhắn (Enter)"
+                  aria-label="Gửi tin nhắn"
+                >
+                  <ArrowRight size={18} strokeWidth={2.2} />
+                </button>
+              )}
+            </form>
+          )}
         </div>
           </div>
         </div>
