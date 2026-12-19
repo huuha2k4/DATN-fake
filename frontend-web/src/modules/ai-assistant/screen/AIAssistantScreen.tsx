@@ -241,6 +241,15 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
     return `${mins}:${secs.toString().padStart(2, '0')}`
   }
 
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const nextHeight = Math.min(el.scrollHeight, 160)
+    el.style.height = `${nextHeight}px`
+    el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden'
+  }, [query, voice.mode])
+
   const loadConversations = async () => {
     try {
       const data = await finAiAgentApi.getConversations()
@@ -930,11 +939,11 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
                   </span>
                 ) : (
                   <div className="ai-voice-waveform" aria-label="Đang ghi âm">
-                    {Array.from({ length: 14 }).map((_, i) => (
+                    {Array.from({ length: 32 }).map((_, i) => (
                       <span
                         key={i}
                         className="ai-voice-bar"
-                        style={{ animationDelay: `${(i % 7) * 0.11}s` }}
+                        style={{ animationDelay: `${(i % 9) * 0.09}s` }}
                       />
                     ))}
                   </div>
@@ -1000,7 +1009,7 @@ export function AIAssistantScreen({ onNotify }: { onNotify: (message: string) =>
                   <X size={16} />
                 </button>
               )}
-              {voiceEnabled && voice.mode !== 'conversation' && (
+              {voiceEnabled && voice.mode !== 'conversation' && query.length === 0 && (
                 <div className="finai-input-voice-actions" aria-label="Chế độ giọng nói">
                   <button
                     type="button"

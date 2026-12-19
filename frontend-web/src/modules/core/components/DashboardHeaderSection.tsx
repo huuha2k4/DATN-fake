@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
+import { Newspaper } from 'lucide-react'
 import { FinanceIcon } from './FinanceIcon'
 import { UserAvatar } from '../../profile/components/UserAvatar'
 import { NotificationDropdown } from '../../notification/components/NotificationDropdown'
@@ -48,6 +50,16 @@ export function DashboardHeaderSection({ onNotify, onOpenProfile, onOpenChangePa
   const isWalletPage = location.pathname === '/wallets' || location.pathname === '/accounts';
 
   const isDark = theme === 'dark';
+  const [hasBriefingBadge, setHasBriefingBadge] = useState(false);
+
+  useEffect(() => {
+    const onBadge = (e: Event) => {
+      const custom = e as CustomEvent<boolean>;
+      setHasBriefingBadge(Boolean(custom.detail));
+    };
+    window.addEventListener('finora:briefing-badge', onBadge);
+    return () => window.removeEventListener('finora:briefing-badge', onBadge);
+  }, []);
 
   return (
     <header className="topbar sticky top-0 z-30 flex min-h-14 sm:min-h-16 items-center justify-between gap-2 sm:gap-3 px-2.5 sm:pl-3.5 sm:pr-6 backdrop-blur">
@@ -109,6 +121,31 @@ export function DashboardHeaderSection({ onNotify, onOpenProfile, onOpenChangePa
         >
           {/* Khi đang ở chế độ Sáng thì hiển thị biểu tượng Mặt trời (Sun) thể hiện rõ đang là Light Mode. Khi ở Tối thì hiển thị Mặt trăng (Moon) */}
           <FinanceIcon name={isDark ? 'moon' : 'sun'} size={18} />
+        </button>
+
+        <button
+          className="icon-button theme-toggle-btn relative"
+          type="button"
+          aria-label="Bản tin tài chính hôm nay"
+          title="Bản tin tài chính hôm nay"
+          onClick={() => window.dispatchEvent(new CustomEvent('finora:open-briefing'))}
+        >
+          <Newspaper size={18} />
+          {hasBriefingBadge && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 6,
+                right: 6,
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                backgroundColor: '#e59524',
+                border: '1.5px solid #ffffff',
+              }}
+            />
+          )}
         </button>
 
         <NotificationDropdown onNotify={onNotify} />

@@ -781,6 +781,7 @@ export function FloatingChatIcons({
   return (
     <>
       {/* 2 ICON NỔI TRÒN BÊN GÓC PHẢI DƯỚI MÀN HÌNH */}
+      {!(activePopup === 'AI' && voiceEnabled) && (
       <View style={[styles.floatingStackContainer, { bottom: bottomPosition }]} pointerEvents="box-none">
         {/* ICON TRÊN: TRÒ CHUYỆN TIN NHẮN CÁC NHÓM */}
         <Pressable
@@ -846,6 +847,7 @@ export function FloatingChatIcons({
           )}
         </Pressable>
       </View>
+      )}
 
       {/* POPUP NỔI PHONG CÁCH EMERALD BÊN CẠNH ICON */}
       {activePopup && (

@@ -38,7 +38,7 @@ const NativeVoiceScreen = React.lazy(() => import('../voice/NativeVoiceScreen'))
 const voiceEnabled = process.env.EXPO_PUBLIC_FINAI_VOICE_ENABLED !== 'false';
 
 function InlineVoiceWaveform() {
-  const anims = useRef(Array.from({ length: 12 }, (_, i) => new Animated.Value(0.35 + (i % 3) * 0.2))).current;
+  const anims = useRef(Array.from({ length: 22 }, (_, i) => new Animated.Value(0.35 + (i % 4) * 0.18))).current;
 
   useEffect(() => {
     const loops = anims.map((val, idx) =>
@@ -868,7 +868,7 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
                 <X size={15} color={isDark ? '#94A3B8' : '#64748B'} />
               </Pressable>
             )}
-            {voiceEnabled && (
+            {voiceEnabled && inputQuery.length === 0 && (
               <View style={styles.composerVoiceActions}>
                 <Pressable
                   onPress={() => voiceInput.start('input')}
@@ -877,7 +877,7 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
                   accessibilityLabel="Nhập giọng nói"
                   style={[
                     styles.composerVoicePill,
-                    isDark && { backgroundColor: '#1E293B', borderColor: '#334155' },
+                    isDark && { backgroundColor: 'rgba(16,185,129,0.16)', borderColor: 'rgba(16,185,129,0.35)' },
                     isLoading && { opacity: 0.5 },
                   ]}
                 >
@@ -890,7 +890,6 @@ export function AiAssistantScreen({ onBack, fromBriefing }: Props) {
                   accessibilityLabel="Trò chuyện Voice với FinAI"
                   style={[
                     styles.composerVoicePill,
-                    styles.composerVoicePillSoft,
                     isDark && { backgroundColor: 'rgba(16,185,129,0.16)', borderColor: 'rgba(16,185,129,0.35)' },
                     isLoading && { opacity: 0.5 },
                   ]}
@@ -1053,12 +1052,9 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     borderWidth: 1,
     borderColor: '#CCEBD8',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#ECFDF5',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  composerVoicePillSoft: {
-    backgroundColor: '#ECFDF5',
   },
   clearInputBtn: {
     width: 26,
@@ -1087,9 +1083,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   voiceWaveform: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'space-between',
+    paddingRight: 10,
     height: 26,
   },
   voiceWaveBar: {

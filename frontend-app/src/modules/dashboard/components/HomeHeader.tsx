@@ -1,7 +1,7 @@
 import { usePolledResource } from '../../group/api/restPolling';
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Bell } from 'lucide-react-native';
+import { Bell, Newspaper } from 'lucide-react-native';
 import { authStorage } from '../../auth/api/authApi';
 import { userProfileApi } from '../../profile/api/userProfileApi';
 import { notificationApi } from '../../notifications/api';
@@ -9,6 +9,8 @@ import { useAppTheme } from '../../../context/ThemeContext';
 
 type Props = {
   onNotifications?: () => void;
+  onOpenBriefing?: () => void;
+  hasBriefingBadge?: boolean;
   onProfile?: () => void;
 };
 
@@ -22,7 +24,7 @@ function getGreetingByHour(hours: number): string {
   return 'Chào buổi tối';
 }
 
-export function HomeHeader({ onNotifications, onProfile }: Props) {
+export function HomeHeader({ onNotifications, onOpenBriefing, hasBriefingBadge, onProfile }: Props) {
   const { isDark, colors: themeColors } = useAppTheme();
   const [greeting, setGreeting] = useState(() => getGreetingByHour(new Date().getHours()));
   const [userProfile, setUserProfile] = useState(() => authStorage.getUser());
@@ -102,8 +104,28 @@ export function HomeHeader({ onNotifications, onProfile }: Props) {
         </View>
       </Pressable>
 
-      {/* Cụm phải: Nút Chuông thông báo nền trắng, icon xanh thương hiệu */}
+      {/* Cụm phải: Nút Bản tin & Chuông thông báo nền trắng, icon xanh thương hiệu */}
       <View style={styles.rightActions}>
+        {onOpenBriefing && (
+          <Pressable
+            onPress={onOpenBriefing}
+            style={({ pressed }) => [
+              styles.settingsBtnOuter,
+              {
+                backgroundColor: themeColors.surface,
+                borderColor: themeColors.cardBorder,
+              },
+              pressed && styles.pressed,
+            ]}
+            hitSlop={8}
+            accessibilityLabel="Bản tin tài chính hôm nay"
+          >
+            <Newspaper size={20} color={themeColors.primary} strokeWidth={2.1} />
+            {hasBriefingBadge && (
+              <View style={[styles.briefingDot, { borderColor: themeColors.surface }]} />
+            )}
+          </Pressable>
+        )}
         <Pressable
           onPress={onNotifications}
           style={({ pressed }) => [
@@ -181,6 +203,7 @@ const styles = StyleSheet.create({
   rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   settingsBtnOuter: {
     width: 44,
@@ -206,6 +229,17 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     backgroundColor: '#DC2626',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  briefingDot: {
+    position: 'absolute',
+    top: 6,
+    right: 7,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#E59524',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
   },

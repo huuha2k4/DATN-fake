@@ -48,6 +48,9 @@ export function useNativeVoice(
   const callback = useRef<((data: ArrayBuffer, rate: number, channels: number) => void) | null>(null)
   const stopOutput = useRef<(() => void) | null>(null)
   const captureVersion = useRef(0)
+  const capturingRef = useRef(false)
+  const pausedForPlaybackRef = useRef(false)
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onDraftRef = useRef(onDraft)
   const onResultRef = useRef(onResult)
   onDraftRef.current = onDraft
@@ -57,10 +60,30 @@ export function useNativeVoice(
     sampleRate: 16000, channels: 1, encoding: 'int16',
     onBuffer: buffer => callback.current?.(buffer.data, buffer.sampleRate, buffer.channels),
   })
+  const streamRef = useRef(stream)
+  streamRef.current = stream
 
   const stopPlayback = useCallback(() => {
     stopOutput.current?.()
     stopOutput.current = null
+    if (!pausedForPlaybackRef.current) return
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current)
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null
+      if (stopOutput.current || !pausedForPlaybackRef.current || !capturingRef.current) return
+      pausedForPlaybackRef.current = false
+      void setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'doNotMix',
+      })
+        .then(() => {
+          if (!stopOutput.current && capturingRef.current) return streamRef.current.start()
+        })
+        .catch(() => {})
+    }, 80)
   }, [])
 
   const stop = useCallback(() => {
@@ -128,12 +151,23 @@ export function useNativeVoice(
           throw new Error('cancelled')
         }
         callback.current = consume
-        try { await stream.start() } catch (error) {
+        capturingRef.current = true
+        pausedForPlaybackRef.current = false
+        try {
+          await stream.start()
+        } catch (error) {
+          capturingRef.current = false
           callback.current = null
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw error
         }
         return () => {
+          capturingRef.current = false
+          pausedForPlaybackRef.current = false
+          if (resumeTimerRef.current) {
+            clearTimeout(resumeTimerRef.current)
+            resumeTimerRef.current = null
+          }
           if (callback.current === consume) callback.current = null
           try { stream.stop() } finally {
             void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
@@ -142,6 +176,20 @@ export function useNativeVoice(
       },
       stopPlayback,
       play: async (bytes, done, started) => {
+        if (resumeTimerRef.current) {
+          clearTimeout(resumeTimerRef.current)
+          resumeTimerRef.current = null
+        }
+        if (capturingRef.current && !pausedForPlaybackRef.current) {
+          pausedForPlaybackRef.current = true
+          try { streamRef.current.stop() } catch { /* ignore */ }
+        }
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          interruptionMode: 'doNotMix',
+        }).catch(() => {})
         const file = new File(Paths.cache, 'finai-voice-' + Date.now() + '.mp3')
         let player: ReturnType<typeof createAudioPlayer> | undefined
         let subscription: { remove: () => void } | undefined
@@ -214,15 +262,38 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
   const callback = useRef<((data: ArrayBuffer, rate: number, channels: number) => void) | null>(null)
   const stopOutput = useRef<(() => void) | null>(null)
   const captureVersion = useRef(0)
+  const capturingRef = useRef(false)
+  const pausedForPlaybackRef = useRef(false)
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeConversation = useRef(conversationId)
   const { stream } = useAudioStream({
     sampleRate: 16000, channels: 1, encoding: 'int16',
     onBuffer: buffer => callback.current?.(buffer.data, buffer.sampleRate, buffer.channels),
   })
+  const streamRef = useRef(stream)
+  streamRef.current = stream
 
   function stopPlayback() {
     stopOutput.current?.()
     stopOutput.current = null
+    if (!pausedForPlaybackRef.current) return
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current)
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null
+      if (stopOutput.current || !pausedForPlaybackRef.current || !capturingRef.current) return
+      pausedForPlaybackRef.current = false
+      void setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'doNotMix',
+      })
+        .then(() => {
+          if (!stopOutput.current && capturingRef.current) return streamRef.current.start()
+        })
+        .catch(() => {})
+    }, 80)
   }
 
   function close() {
@@ -233,6 +304,7 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
   }
 
   useEffect(() => {
+    start()
     const sub = AppState.addEventListener('change', next => {
       if (next === 'background') {
         ++captureVersion.current
@@ -278,12 +350,23 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
           throw new Error('cancelled')
         }
         callback.current = consume
-        try { await stream.start() } catch (error) {
+        capturingRef.current = true
+        pausedForPlaybackRef.current = false
+        try {
+          await stream.start()
+        } catch (error) {
+          capturingRef.current = false
           callback.current = null
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw error
         }
         return () => {
+          capturingRef.current = false
+          pausedForPlaybackRef.current = false
+          if (resumeTimerRef.current) {
+            clearTimeout(resumeTimerRef.current)
+            resumeTimerRef.current = null
+          }
           if (callback.current === consume) callback.current = null
           try { stream.stop() } finally {
             void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
@@ -292,6 +375,20 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
       },
       stopPlayback,
       play: async (bytes, done, started) => {
+        if (resumeTimerRef.current) {
+          clearTimeout(resumeTimerRef.current)
+          resumeTimerRef.current = null
+        }
+        if (capturingRef.current && !pausedForPlaybackRef.current) {
+          pausedForPlaybackRef.current = true
+          try { streamRef.current.stop() } catch { /* ignore */ }
+        }
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          interruptionMode: 'doNotMix',
+        }).catch(() => {})
         const file = new File(Paths.cache, 'finai-voice-' + Date.now() + '.mp3')
         let player: ReturnType<typeof createAudioPlayer> | undefined
         let subscription: { remove: () => void } | undefined
@@ -375,7 +472,16 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
           <Text style={{ color: foreground, fontWeight: '700' }}>Bạn vừa nói</Text>
           <Text style={{ color: foreground, lineHeight: 22 }}>{transcript}</Text>
         </View>}
-        {!!reply && <View style={styles.response}><Text style={{ color: foreground, lineHeight: 23 }}>{reply}</Text>{children}</View>}
+        {!!reply && (
+          <View style={[
+            styles.responseCard,
+            isDark && { backgroundColor: colors.surface, borderColor: colors.cardBorder },
+          ]}>
+            <Text style={[styles.responseLabel, isDark && { color: '#6EE7B7' }]}>FinAI</Text>
+            <Text style={[styles.responseText, { color: foreground }]}>{reply}</Text>
+            {children}
+          </View>
+        )}
         {!!notice && <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: isDark ? '#ffc59b' : '#963e21' }]}>{notice}</Text>}
       </ScrollView>
       <View style={styles.controls}>
@@ -420,7 +526,29 @@ const styles = StyleSheet.create({
   status: { textAlign: 'center', fontSize: 23, fontWeight: '700', letterSpacing: -.5 },
   guide: { textAlign: 'center', opacity: .8, marginHorizontal: 16 },
   transcript: { width: '100%', padding: 15, gap: 5, borderRadius: 14, backgroundColor: '#dff3e7' },
-  response: { width: '100%', gap: 10, paddingHorizontal: 6 },
+  responseCard: {
+    width: '100%',
+    padding: 15,
+    gap: 8,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  responseLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#087248',
+  },
+  responseText: {
+    fontSize: 14.5,
+    lineHeight: 22,
+  },
   notice: { textAlign: 'center', lineHeight: 20 },
   controls: { flexDirection: 'row', justifyContent: 'center', gap: 10, alignItems: 'center', minHeight: 70 },
   control: { minWidth: 72, minHeight: 54, alignItems: 'center', justifyContent: 'center', gap: 5 },

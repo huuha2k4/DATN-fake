@@ -108,6 +108,7 @@ export function DailyBriefing() {
         if (!current) return
         setPrefs(settings)
         setBriefing(data?.id ? data : undefined)
+        window.dispatchEvent(new CustomEvent('finora:briefing-badge', { detail: Boolean(data?.id && !data.dismissed) }))
         const fromInbox = new URLSearchParams(location.search).get('briefing') === 'today'
         if (fromInbox) setOpen(true)
         else if (data?.id && !data.dismissed) setPreviewOpen(true)
@@ -117,7 +118,17 @@ export function DailyBriefing() {
     }
     void load()
     window.addEventListener('focus', load)
-    return () => { current = false; window.removeEventListener('focus', load) }
+    const handleOpen = () => {
+      setPreviewOpen(false)
+      setShowSettings(false)
+      setOpen(true)
+    }
+    window.addEventListener('finora:open-briefing', handleOpen)
+    return () => {
+      current = false
+      window.removeEventListener('focus', load)
+      window.removeEventListener('finora:open-briefing', handleOpen)
+    }
   }, [location.search])
 
   useEffect(() => {
@@ -226,14 +237,6 @@ export function DailyBriefing() {
     .find(Boolean)
 
   return <>
-    {isDashboard && <button type="button" onClick={() => {
-      setError('')
-      setPreviewOpen(prev => !prev)
-    }} className="daily-briefing-entry">
-      <span>Bản tin tài chính</span>
-      {hasUnread && <span className="daily-briefing-unread-dot" aria-label="Chưa xem" />}
-    </button>}
-
     {showFloatingCard && (
       <aside className="daily-briefing-card" aria-label="Bản tin tài chính hôm nay">
         <header className="daily-briefing-card-header">

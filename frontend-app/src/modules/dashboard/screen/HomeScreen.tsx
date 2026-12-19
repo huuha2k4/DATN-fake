@@ -20,6 +20,7 @@ import { FinAIBanner } from '../components/FinAIBanner';
 import { BalanceForecastBanner } from '../components/BalanceForecastBanner';
 import { RecentTransactions } from '../components/RecentTransactions';
 import { GreenWaveBackground } from '../components/GreenWaveBackground';
+import { DailyBriefing } from '../../notifications/screen/DailyBriefing';
 
 type Props = {
   onViewTransactions: () => void;
@@ -70,6 +71,8 @@ export function HomeScreen({
   const isChildAccount = Boolean(currentUser?.childAccount);
 
   const [showBalance, setShowBalance] = useState(true);
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [hasBriefingBadge, setHasBriefingBadge] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -278,11 +281,13 @@ export function HomeScreen({
           style={styles.headerWaveBackdrop}
         />
 
-        {/* 1.1 Header Top Bar: Avatar, Lời chào, Tên người dùng & Nút Cài đặt */}
+        {/* 1.1 Header Top Bar: Avatar, Lời chào, Tên người dùng & Nút Bản tin / Thông báo */}
         <HomeHeader
           onNotifications={
             onNotifications ? onNotifications : () => Alert.alert('Thông báo', 'Bạn có 2 thông báo mới.')
           }
+          onOpenBriefing={!isChildAccount ? () => setBriefingOpen(true) : undefined}
+          hasBriefingBadge={hasBriefingBadge}
           onProfile={onProfile}
         />
 
@@ -373,6 +378,17 @@ export function HomeScreen({
       />
 
       {/* ── 4. BỘ ĐÔI BANNER THÔNG MINH AI (ẨN DỰ BÁO ĐỐI VỚI VÍ TRẺ EM) ── */}
+      {/* 4.0 Bản tin tài chính hôm nay */}
+      {!isChildAccount && (
+        <DailyBriefing
+          showEntry={false}
+          notificationOpen={briefingOpen}
+          onChat={onViewAiAssistant}
+          onClose={() => setBriefingOpen(false)}
+          onUnreadChange={setHasBriefingBadge}
+        />
+      )}
+
       {/* 4.1 Trợ lý trò chuyện FinAI Copilot */}
       <FinAIBanner onPress={onViewAiAssistant} />
 
