@@ -48,6 +48,8 @@ export function useNativeVoice(
   const callback = useRef<((data: ArrayBuffer, rate: number, channels: number) => void) | null>(null)
   const stopOutput = useRef<(() => void) | null>(null)
   const captureVersion = useRef(0)
+  const capturingRef = useRef(false)
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onDraftRef = useRef(onDraft)
   const onResultRef = useRef(onResult)
   onDraftRef.current = onDraft
@@ -61,7 +63,23 @@ export function useNativeVoice(
   const stopPlayback = useCallback(() => {
     stopOutput.current?.()
     stopOutput.current = null
-  }, [])
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current)
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null
+      if (stopOutput.current || !capturingRef.current) return
+      void setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+        shouldRouteThroughEarpiece: false,
+        interruptionMode: 'doNotMix',
+      })
+        .then(() => {
+          if (!stopOutput.current && capturingRef.current) return stream.start()
+        })
+        .catch(() => {})
+    }, 80)
+  }, [stream])
 
   const stop = useCallback(() => {
     ++captureVersion.current
@@ -128,12 +146,19 @@ export function useNativeVoice(
           throw new Error('cancelled')
         }
         callback.current = consume
+        capturingRef.current = true
         try { await stream.start() } catch (error) {
+          capturingRef.current = false
           callback.current = null
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw error
         }
         return () => {
+          capturingRef.current = false
+          if (resumeTimerRef.current) {
+            clearTimeout(resumeTimerRef.current)
+            resumeTimerRef.current = null
+          }
           if (callback.current === consume) callback.current = null
           try { stream.stop() } finally {
             void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
@@ -142,6 +167,19 @@ export function useNativeVoice(
       },
       stopPlayback,
       play: async (bytes, done, started) => {
+        if (resumeTimerRef.current) {
+          clearTimeout(resumeTimerRef.current)
+          resumeTimerRef.current = null
+        }
+        if (capturingRef.current) {
+          try { stream.stop() } catch { /* ignore */ }
+        }
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          interruptionMode: 'doNotMix',
+        }).catch(() => {})
         const file = new File(Paths.cache, 'finai-voice-' + Date.now() + '.mp3')
         let player: ReturnType<typeof createAudioPlayer> | undefined
         let subscription: { remove: () => void } | undefined
@@ -214,6 +252,8 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
   const callback = useRef<((data: ArrayBuffer, rate: number, channels: number) => void) | null>(null)
   const stopOutput = useRef<(() => void) | null>(null)
   const captureVersion = useRef(0)
+  const capturingRef = useRef(false)
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeConversation = useRef(conversationId)
   const { stream } = useAudioStream({
     sampleRate: 16000, channels: 1, encoding: 'int16',
@@ -278,12 +318,19 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
           throw new Error('cancelled')
         }
         callback.current = consume
+        capturingRef.current = true
         try { await stream.start() } catch (error) {
+          capturingRef.current = false
           callback.current = null
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw error
         }
         return () => {
+          capturingRef.current = false
+          if (resumeTimerRef.current) {
+            clearTimeout(resumeTimerRef.current)
+            resumeTimerRef.current = null
+          }
           if (callback.current === consume) callback.current = null
           try { stream.stop() } finally {
             void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
@@ -292,6 +339,19 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
       },
       stopPlayback,
       play: async (bytes, done, started) => {
+        if (resumeTimerRef.current) {
+          clearTimeout(resumeTimerRef.current)
+          resumeTimerRef.current = null
+        }
+        if (capturingRef.current) {
+          try { stream.stop() } catch { /* ignore */ }
+        }
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          interruptionMode: 'doNotMix',
+        }).catch(() => {})
         const file = new File(Paths.cache, 'finai-voice-' + Date.now() + '.mp3')
         let player: ReturnType<typeof createAudioPlayer> | undefined
         let subscription: { remove: () => void } | undefined
