@@ -116,7 +116,13 @@ export function useNativeVoice(
         const version = ++captureVersion.current
         if (!(await requestRecordingPermissionsAsync()).granted) throw new Error('permission')
         if (version !== captureVersion.current) throw new Error('cancelled')
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false })
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          shouldRouteThroughEarpiece: false,
+          interruptionMode: 'doNotMix',
+        })
         if (version !== captureVersion.current) {
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw new Error('cancelled')
@@ -148,6 +154,7 @@ export function useNativeVoice(
           file.create()
           file.write(bytes)
           player = createAudioPlayer(file.uri)
+          player.volume = 1.0
           subscription = player.addListener('playbackStatusUpdate', status => {
             if (stopOutput.current !== clean) return
             if (status.playing) started?.()
@@ -259,7 +266,13 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
         const version = ++captureVersion.current
         if (!(await requestRecordingPermissionsAsync()).granted) throw new Error('permission')
         if (version !== captureVersion.current) throw new Error('cancelled')
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false })
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+          shouldPlayInBackground: false,
+          shouldRouteThroughEarpiece: false,
+          interruptionMode: 'doNotMix',
+        })
         if (version !== captureVersion.current) {
           void setAudioModeAsync({ allowsRecording: false }).catch(() => {})
           throw new Error('cancelled')
@@ -291,6 +304,7 @@ export default function NativeVoiceScreen({ mode, conversationId, onClose, onDra
           file.create()
           file.write(bytes)
           player = createAudioPlayer(file.uri)
+          player.volume = 1.0
           subscription = player.addListener('playbackStatusUpdate', status => {
             if (stopOutput.current !== clean) return
             if (status.playing) started?.()
