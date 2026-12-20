@@ -10,6 +10,7 @@ import {
   type CategoryItem
 } from '../api/transactionApi';
 import { accountApi, type AccountItem } from '../../account-management/api/accountApi';
+import { reportApi } from '../../financial-reports/api/reportApi';
 import { findBankOrWalletPreset } from '../../account-management/constants/banksData';
 import { getStoredUser } from '../../auth/api/authApi';
 import { groupApi } from '../../group/api/groupApi';
@@ -26,12 +27,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
   const isChildAccount = Boolean(currentUser?.childAccount && currentUser.childWalletId && currentUser.childWalletGroupId);
   // Data states
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
-  const [summary, setSummary] = useState<TransactionSummaryData>({
-    totalIncome: 0,
-    totalExpense: 0,
-    netCashFlow: 0,
-    transactionCount: 0,
-  });
+  const [summary, setSummary] = useState<TransactionSummaryData | null>(null);
+  const transactionRequest = useRef(0);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -191,6 +188,8 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
   // Debounce search query so users don't have to manually press Enter or wait
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const usesMonthlyReport = !isChildAccount && selectedMonth !== 'ALL' &&
+    activeTab === 'ALL' && selectedCategory === 'ALL' && selectedAccount === 'ALL' && !debouncedSearch;
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
@@ -200,6 +199,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
 
   // Load Transactions with active filters
   const loadTransactions = async () => {
+    const request = ++transactionRequest.current;
     try {
       setLoading(true);
       if (isChildAccount) {
@@ -209,6 +209,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
           groupApi.getSpendRequests(groupId, walletId),
           groupApi.getChildWallet(groupId, walletId).catch(() => null),
         ]);
+        if (request !== transactionRequest.current) return;
         const mapped = childWalletTransactions(entries, {
           id: walletId,
           name: 'Ví của em',
@@ -260,33 +261,40 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
         toDate = `${selectedMonth}-${String(lastDay).padStart(2, '0')}`;
       }
 
-      const res = await transactionApi.getTransactions({
-        page: currentPage,
-        pageSize: 10,
-        search: debouncedSearch || undefined,
-        transactionType: activeTab === 'ALL' ? undefined : activeTab,
-        categoryId: selectedCategory === 'ALL' ? undefined : selectedCategory,
-        accountId: selectedAccount === 'ALL' ? undefined : selectedAccount,
-        fromDate,
-        toDate,
-        sortBy: 'transactionDate',
-        sortOrder: 'desc',
-      });
+      const [res, monthlyReport] = await Promise.all([
+        transactionApi.getTransactions({
+          page: currentPage,
+          pageSize: 10,
+          search: debouncedSearch || undefined,
+          transactionType: activeTab === 'ALL' ? undefined : activeTab,
+          categoryId: selectedCategory === 'ALL' ? undefined : selectedCategory,
+          accountId: selectedAccount === 'ALL' ? undefined : selectedAccount,
+          fromDate,
+          toDate,
+          sortBy: 'transactionDate',
+          sortOrder: 'desc',
+        }),
+        usesMonthlyReport && fromDate && toDate
+          ? reportApi.getSummary({ fromDate, toDate }).catch(() => null)
+          : null,
+      ]);
+      if (request !== transactionRequest.current) return;
 
       if (res && res.transactions) {
         setTransactions(res.transactions);
-        if (res.summary) {
-          setSummary(res.summary);
-        }
+        setSummary(usesMonthlyReport ? monthlyReport?.summary ?? null : res.summary ?? null);
         if (res.pagination) {
           setTotalPages(res.pagination.totalPages || 1);
           setTotalItems(Number(res.pagination.totalItems) || res.transactions.length);
         }
       }
     } catch {
-      onNotify('Không thể tải danh sách giao dịch từ máy chủ');
+      if (request === transactionRequest.current) {
+        setSummary(null);
+        onNotify('Không thể tải danh sách giao dịch từ máy chủ');
+      }
     } finally {
-      setLoading(false);
+      if (request === transactionRequest.current) setLoading(false);
     }
   };
 
@@ -320,7 +328,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
       loadMetadata();
     });
     const unsubscribeSwr = subscribeQueryRevalidated(
-      ['transactions:', 'categories:', 'accounts:'],
+      ['transactions:', 'categories:', 'accounts:', 'reports:summary:'],
       () => {
         loadTransactions();
         loadMetadata();
@@ -812,7 +820,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#64748B]">TỔNG THU NHẬP</span>
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200 shrink-0">
-                Dòng tiền vào
+                {usesMonthlyReport ? 'Theo báo cáo' : 'Dòng tiền vào'}
               </span>
             </div>
             <div className="mt-2 flex items-center gap-3">
@@ -820,13 +828,15 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 <FinanceIcon name="income" size={18} />
               </span>
               <h3 className="text-xl font-bold text-emerald-700 sm:text-2xl truncate">
-                +{formatVND(summary.totalIncome)}
+                {summary ? `+${formatVND(summary.totalIncome)}` : '—'}
               </h3>
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-[#f0f4f1] pt-3 text-[11px] text-[#64748B]">
-            <span>Đã ghi nhận trong kỳ</span>
-            <span className="font-semibold text-[#0F172A]">{summary.transactionCount} giao dịch</span>
+            <span>{usesMonthlyReport ? 'Số liệu ghi nhận trong báo cáo' : 'Đã ghi nhận trong kỳ'}</span>
+            <span className="font-semibold text-[#0F172A]">
+              {summary ? `${summary.transactionCount} ${usesMonthlyReport ? 'khoản thu chi' : 'giao dịch'}` : '—'}
+            </span>
           </div>
         </div>
 
@@ -839,7 +849,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#64748B]">TỔNG CHI TIÊU</span>
               <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200 shrink-0">
-                Dòng tiền ra
+                {usesMonthlyReport ? 'Theo báo cáo' : 'Dòng tiền ra'}
               </span>
             </div>
             <div className="mt-2 flex items-center gap-3">
@@ -847,14 +857,14 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 <FinanceIcon name="expense" size={18} />
               </span>
               <h3 className="text-xl font-bold text-rose-600 sm:text-2xl truncate">
-                -{formatVND(summary.totalExpense)}
+                {summary ? `-${formatVND(summary.totalExpense)}` : '—'}
               </h3>
             </div>
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-[#f0f4f1] pt-3 text-[11px] text-[#64748B]">
             <span>Tỷ lệ chi / thu</span>
             <span className="font-semibold text-rose-600">
-              {summary.totalIncome > 0 ? Math.round((summary.totalExpense / summary.totalIncome) * 100) : 0}%
+              {summary ? `${summary.totalIncome > 0 ? Math.round((summary.totalExpense / summary.totalIncome) * 100) : 0}%` : '—'}
             </span>
           </div>
         </div>
@@ -867,17 +877,17 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
                 THẶNG DƯ RÒNG (NET CASHFLOW)
               </span>
               <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-md border border-white/20 shrink-0">
-                {summary.netCashFlow >= 0 ? 'Thặng dư tích lũy' : 'Thâm hụt dòng tiền'}
+                {summary ? (summary.netCashFlow >= 0 ? 'Thặng dư tích lũy' : 'Thâm hụt dòng tiền') : 'Chưa có số liệu'}
               </span>
             </div>
             <h3 className="text-2xl font-bold text-white sm:text-3xl mt-2 drop-shadow-sm truncate">
-              {summary.netCashFlow >= 0 ? `+${formatVND(summary.netCashFlow)}` : `-${formatVND(Math.abs(summary.netCashFlow))}`}
+              {summary ? `${summary.netCashFlow >= 0 ? '+' : '-'}${formatVND(Math.abs(summary.netCashFlow))}` : '—'}
             </h3>
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-white/15 pt-3 text-[11px] text-emerald-100">
             <span>Trạng thái tài chính:</span>
             <span className="font-bold text-white">
-              {summary.netCashFlow >= 0 ? 'Dương tiền an toàn' : 'Cần thắt chặt chi tiêu'}
+              {summary ? (summary.netCashFlow >= 0 ? 'Dương tiền an toàn' : 'Cần thắt chặt chi tiêu') : '—'}
             </span>
           </div>
         </div>

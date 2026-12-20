@@ -37,8 +37,8 @@ class UserApi {
   /**
    * Get current user profile
    */
-  async getCurrentUser(): Promise<UserProfile> {
-    const response = await api.get<UserProfile>('/users/me');
+  async getCurrentUser(signal?: AbortSignal): Promise<UserProfile> {
+    const response = await api.get<UserProfile>('/users/me', { signal });
     return response.data;
   }
 

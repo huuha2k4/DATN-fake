@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getStoredUser } from '../../auth/api/authApi';
+import { getStoredUser, USER_PROFILE_UPDATED } from '../../auth/api/authApi';
 import { userApi } from '../../user/api/userApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import './UserAvatar.css';
@@ -60,6 +60,7 @@ export function UserAvatar({ onOpenProfile, onOpenChangePassword, onOpenFeedback
 
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('focus', handleStorageChange);
+    window.addEventListener(USER_PROFILE_UPDATED, handleStorageChange);
 
     // If no user in state, try to fetch current user profile
     if (!user) {
@@ -77,6 +78,7 @@ export function UserAvatar({ onOpenProfile, onOpenChangePassword, onOpenFeedback
       clearInterval(timer);
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('focus', handleStorageChange);
+      window.removeEventListener(USER_PROFILE_UPDATED, handleStorageChange);
     };
   }, []);
 

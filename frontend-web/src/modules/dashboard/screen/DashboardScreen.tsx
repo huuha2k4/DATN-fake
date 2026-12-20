@@ -204,7 +204,7 @@ export function DashboardScreen({ onNotify, onAddTransaction }: Props) {
       loadDashboardData(true);
     });
     const unsubscribeSwr = subscribeQueryRevalidated(
-      ['accounts:', 'transactions:', 'budgets:', 'debts:'],
+      ['accounts:', 'transactions:', 'budgets:', 'debts:', 'reports:summary:'],
       () => {
         loadDashboardData(true);
       }

@@ -245,4 +245,11 @@ export const getStoredUser = (): User | null => {
   return userData ? JSON.parse(userData) : null;
 };
 
+export const USER_PROFILE_UPDATED = 'finora:user-profile-updated';
+
+export function storeUpdatedUser(user: User) {
+  localStorage.setItem('user', JSON.stringify(user));
+  window.dispatchEvent(new Event(USER_PROFILE_UPDATED));
+}
+
 export const isAuthenticated = (): boolean => !!getWebAccessToken();

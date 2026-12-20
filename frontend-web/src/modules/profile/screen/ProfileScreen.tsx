@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { getStoredUser, type User } from '../../auth/api/authApi';
-import { userApi, type UpdateProfileRequest } from '../../user/api/userApi';
+import { getStoredUser, storeUpdatedUser, type User } from '../../auth/api/authApi';
+import { getWebSessionEpoch } from '../../core/api/sessionSignal';
+import { userApi, type UpdateProfileRequest, type UserProfile } from '../../user/api/userApi';
 import { FinanceIcon } from '../../core/components/FinanceIcon';
 import { BirthDatePicker } from '../../core/components/BirthDatePicker';
 import './ProfileScreen.css';
@@ -20,20 +21,43 @@ function formatCleanUsername(username?: string | null, email?: string | null): s
   return username || '';
 }
 
-export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
-  const [user, setUser] = useState<User | null>(getStoredUser());
-  const [formData, setFormData] = useState({
+function profileForm(user: User | null) {
+  return {
     fullName: user?.fullName || '',
     username: formatCleanUsername(user?.username, user?.email),
     email: user?.email || '',
     phone: user?.phone || '',
-    dateOfBirth: (user as any)?.dateOfBirth || '',
+    dateOfBirth: user?.dateOfBirth || '',
     preferredCurrency: user?.preferredCurrency || 'VND',
     timezone: user?.timezone || 'Asia/Ho_Chi_Minh',
     language: user?.language || 'vi-VN',
-  });
-  
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(() => userApi.getAvatarUrl(user?.avatarUrl));
+  };
+}
+
+function profileUpdate(form: ReturnType<typeof profileForm>): UpdateProfileRequest {
+  return {
+    fullName: form.fullName.trim(),
+    phone: form.phone.trim() || undefined,
+    dateOfBirth: form.dateOfBirth || undefined,
+    preferredCurrency: form.preferredCurrency,
+    timezone: form.timezone,
+    language: form.language,
+  };
+}
+
+function mergeProfile(current: User, profile: UserProfile): User {
+  return {
+    ...current,
+    ...profile,
+    username: formatCleanUsername(profile.username, profile.email),
+    lastLoginAt: profile.lastLoginAt ?? current.lastLoginAt,
+  };
+}
+
+export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
+  const [user, setUser] = useState<User | null>(getStoredUser);
+  const [formData, setFormData] = useState(() => profileForm(user));
+  const avatarPreview = userApi.getAvatarUrl(user?.avatarUrl);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [localAvatarPreview, setLocalAvatarPreview] = useState<string | null>(null);
 
@@ -46,45 +70,27 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const profileRead = useRef<AbortController | null>(null);
 
   const isAdmin = user?.systemRole === 'ADMIN';
 
-  // Sync avatar and latest profile on mount
   useEffect(() => {
-    setAvatarPreview(userApi.getAvatarUrl(user?.avatarUrl));
-
-    // Fetch latest user details from server to ensure fresh state
-    userApi.getCurrentUser()
+    const controller = new AbortController();
+    profileRead.current = controller;
+    const epoch = getWebSessionEpoch();
+    userApi.getCurrentUser(controller.signal)
       .then((fresh) => {
-        const cleanUsername = formatCleanUsername(fresh.username, fresh.email);
-        setUser(prev => {
-          const merged: User = {
-            ...prev!,
-            ...fresh,
-            username: cleanUsername,
-            avatarUrl: fresh.avatarUrl || null,
-            lastLoginAt: fresh.lastLoginAt || prev?.lastLoginAt || new Date().toISOString(),
-          };
-          localStorage.setItem('user', JSON.stringify(merged));
-          return merged;
-        });
-        setFormData({
-          fullName: fresh.fullName || '',
-          username: cleanUsername,
-          email: fresh.email || '',
-          phone: fresh.phone || '',
-          dateOfBirth: fresh.dateOfBirth || '',
-          preferredCurrency: fresh.preferredCurrency || 'VND',
-          timezone: fresh.timezone || 'Asia/Ho_Chi_Minh',
-          language: fresh.language || 'vi-VN',
-        });
-        if (fresh.avatarUrl) {
-          setAvatarPreview(userApi.getAvatarUrl(fresh.avatarUrl));
-        }
+        const current = getStoredUser();
+        if (controller.signal.aborted || getWebSessionEpoch() !== epoch || current?.id !== fresh.id) return;
+        const merged = mergeProfile(current, fresh);
+        setUser(merged);
+        setFormData(profileForm(merged));
+        storeUpdatedUser(merged);
       })
       .catch((err) => {
-        console.warn('Could not sync current user profile:', err);
+        if (!controller.signal.aborted) console.warn('Could not sync current user profile:', err);
       });
+    return () => controller.abort();
   }, []);
 
   const handleAvatarClick = () => {
@@ -93,6 +99,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       if (file.size > 100 * 1024 * 1024) {
         setError('Kích thước ảnh đại diện không được vượt quá 100MB');
@@ -113,17 +120,20 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
   };
 
   const handleRemoveAvatar = async () => {
+    if (!user || loading) return;
+    profileRead.current?.abort();
+    const epoch = getWebSessionEpoch();
+    setError('');
+    setSuccess('');
     try {
       setLoading(true);
       await userApi.deleteAvatar();
+      if (getWebSessionEpoch() !== epoch || getStoredUser()?.id !== user.id) return;
       setSelectedFile(null);
       setLocalAvatarPreview(null);
-      setAvatarPreview(null);
-      if (user) {
-        const updated: User = { ...user, avatarUrl: null };
-        setUser(updated);
-        localStorage.setItem('user', JSON.stringify(updated));
-      }
+      const updated = { ...user, avatarUrl: null };
+      setUser(updated);
+      storeUpdatedUser(updated);
       setSuccess('Đã xóa ảnh đại diện thành công');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Không thể xóa ảnh đại diện');
@@ -134,56 +144,41 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user || loading) return;
+    profileRead.current?.abort();
+    const epoch = getWebSessionEpoch();
+    const stillCurrent = () => getWebSessionEpoch() === epoch && getStoredUser()?.id === user.id;
+    const update = profileUpdate(formData);
     setError('');
     setSuccess('');
     setLoading(true);
 
     try {
-      let latestAvatarUrl = user?.avatarUrl || null;
-
-      // 1. Upload avatar if new file is selected
       if (selectedFile) {
         try {
           const avatarResponse = await userApi.uploadAvatar(selectedFile);
-          latestAvatarUrl = avatarResponse.avatarUrl || null;
+          if (!stillCurrent()) return;
+          if (!avatarResponse.avatarUrl) throw new Error('Máy chủ chưa trả về ảnh đại diện mới.');
+          const updated = { ...user, avatarUrl: avatarResponse.avatarUrl };
+          setUser(updated);
+          storeUpdatedUser(updated);
           setSelectedFile(null);
+          setLocalAvatarPreview(null);
+          setSuccess('Đã cập nhật ảnh đại diện.');
+          if (JSON.stringify(update) === JSON.stringify(profileUpdate(profileForm(user)))) return;
         } catch (uploadErr: any) {
           const uploadMsg = uploadErr.response?.data?.message || uploadErr.message || 'Lỗi khi tải ảnh đại diện';
           setError(`Lỗi ảnh đại diện: ${uploadMsg}`);
-          setLoading(false);
           return;
         }
       }
 
-      // 2. Update profile information
-      const profileUpdate: UpdateProfileRequest = {
-        fullName: formData.fullName.trim(),
-        phone: formData.phone.trim() || undefined,
-        dateOfBirth: formData.dateOfBirth || undefined,
-        preferredCurrency: formData.preferredCurrency,
-        timezone: formData.timezone,
-        language: formData.language,
-      };
-
-      const response = await userApi.updateProfile(profileUpdate);
-      
-      // Update local stored user
-      if (user) {
-        const updatedUser: User = {
-          ...user,
-          fullName: response.fullName,
-          username: response.username || '',
-          phone: response.phone || '',
-          dateOfBirth: response.dateOfBirth || undefined,
-          preferredCurrency: response.preferredCurrency,
-          timezone: response.timezone,
-          language: response.language,
-          avatarUrl: latestAvatarUrl,
-        };
-        setUser(updatedUser);
-        localStorage.setItem('user', JSON.stringify(updatedUser));
-      }
-      
+      const response = await userApi.updateProfile(update);
+      const current = getStoredUser();
+      if (!stillCurrent() || !current) return;
+      const updated = mergeProfile(current, response);
+      setUser(updated);
+      storeUpdatedUser(updated);
       setSuccess('Cập nhật thông tin hồ sơ thành công!');
     } catch (err: any) {
       console.error('Update profile error:', err);
@@ -219,10 +214,12 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
           <div className="avatar-wrapper-relative">
             <div className="avatar-image-inner">
               <img
-                src={localAvatarPreview || avatarPreview || '/default-avatar.png'}
+                src={localAvatarPreview || avatarPreview}
                 alt={user.fullName || 'Avatar'}
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/default-avatar.png';
+                  if (e.currentTarget.getAttribute('src') !== '/default-avatar.png') {
+                    e.currentTarget.src = '/default-avatar.png';
+                  }
                 }}
               />
             </div>
@@ -230,6 +227,7 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
               type="button"
               className="avatar-badge-btn"
               onClick={handleAvatarClick}
+              disabled={loading}
               title="Đổi ảnh đại diện"
               aria-label="Đổi ảnh đại diện"
             >
@@ -262,11 +260,11 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
             </div>
 
             <div className="avatar-action-links">
-              <button type="button" className="btn-upload-text" onClick={handleAvatarClick}>
+              <button type="button" className="btn-upload-text" onClick={handleAvatarClick} disabled={loading}>
                 Tải ảnh mới
               </button>
-              {(localAvatarPreview || avatarPreview) && (
-                <button type="button" className="btn-remove-avatar" onClick={handleRemoveAvatar}>
+              {(localAvatarPreview || user.avatarUrl) && (
+                <button type="button" className="btn-remove-avatar" onClick={handleRemoveAvatar} disabled={loading}>
                   Xóa ảnh đại diện
                 </button>
               )}
@@ -343,20 +341,11 @@ export function ProfileScreen({ onLogout: _onLogout }: ProfileScreenProps) {
             <button
               type="button"
               className="btn-reset-changes"
+              disabled={loading}
               onClick={() => {
-                setFormData({
-                  fullName: user?.fullName || '',
-                  username: user?.username || '',
-                  email: user?.email || '',
-                  phone: user?.phone || '',
-                  dateOfBirth: (user as any)?.dateOfBirth || '',
-                  preferredCurrency: user?.preferredCurrency || 'VND',
-                  timezone: user?.timezone || 'Asia/Ho_Chi_Minh',
-                  language: user?.language || 'vi-VN',
-                });
+                setFormData(profileForm(user));
                 setSelectedFile(null);
                 setLocalAvatarPreview(null);
-                setAvatarPreview(user?.avatarUrl ? userApi.getAvatarUrl(user.avatarUrl) : null);
                 setError('');
                 setSuccess('');
               }}

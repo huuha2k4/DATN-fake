@@ -1,5 +1,5 @@
 import { AppAlert as Alert } from '../../../context/DialogContext';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
@@ -25,7 +25,7 @@ import {
   type CategoryItem,
   type TransactionType,
 } from '../../add-transaction/api/transactionApi';
-import { API_BASE_URL, authStorage } from '../../auth/api/authApi';
+import { API_BASE_URL, authFetch, authStorage } from '../../auth/api/authApi';
 import { groupApi } from '../../group/api/groupApi';
 import { finAiSyncEmitter } from '../../ai-assistant/api/finAiSyncEmitter';
 import { accountApi, type AccountItem, type AccountTypeCode } from '../../accounts/api/accountApi';
@@ -95,12 +95,8 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
-  const [summary, setSummary] = useState<CashflowSummary>({
-    totalIncome: 0,
-    totalExpense: 0,
-    netCashFlow: 0,
-    transactionCount: 0,
-  });
+  const [monthlyReport, setMonthlyReport] = useState<{ month: string; summary: CashflowSummary } | null>(null);
+  const transactionRequest = useRef(0);
 
   const [monthModalVisible, setMonthModalVisible] = useState(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
@@ -426,6 +422,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
 
   // Fetch dữ liệu giao dịch từ API thực tế Backend (/api/v1/transactions hoặc child spend-requests)
   const fetchTransactions = async (isRefresh = false) => {
+    const request = ++transactionRequest.current;
     const token = authStorage.getToken();
     const user = authStorage.getUser();
     if (isRefresh) setRefreshing(true);
@@ -467,8 +464,6 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               return tb.localeCompare(ta) || String(b.id || '').localeCompare(String(a.id || ''));
             });
 
-          let inc = 0;
-          let exp = 0;
           const mapped: TransactionItem[] = approved.map((item: any) => {
             const isDeposit = item.description?.startsWith('[INCOME_DEPOSIT] ');
             const isChoreReward = item.description?.startsWith('[INCOME_CHORE] ');
@@ -483,8 +478,6 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
             else if (isMoneyReq) displayDesc = `Bố/mẹ cấp tiền: ${item.description.replace('[MONEY_REQUEST] ', '')}`;
 
             const amt = Math.abs(Number(item.amount || 0));
-            if (income) inc += amt;
-            else exp += amt;
 
             const balanceAfter = runningBalanceAfter;
             const balanceBefore =
@@ -548,13 +541,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
             finalFiltered = mapped.filter((t) => t.transactionDate.startsWith(selectedMonth));
           }
 
-          setTransactions(finalFiltered);
-          setSummary({
-            totalIncome: inc,
-            totalExpense: exp,
-            netCashFlow: inc - exp,
-            transactionCount: finalFiltered.length,
-          });
+          if (request === transactionRequest.current) setTransactions(finalFiltered);
         }
         return;
       }
@@ -562,54 +549,37 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
       const url = new URL(`${API_BASE_URL}/transactions`);
       url.searchParams.append('pageSize', '100');
 
+      let reportRequest: Promise<CashflowSummary | null> | null = null;
       if (selectedMonth && selectedMonth !== 'ALL') {
         const [year, month] = selectedMonth.split('-');
         const lastDay = new Date(parseInt(year, 10), parseInt(month, 10), 0).getDate();
-        url.searchParams.append('fromDate', `${selectedMonth}-01`);
-        url.searchParams.append('toDate', `${selectedMonth}-${String(lastDay).padStart(2, '0')}`);
+        const period = new URLSearchParams({
+          fromDate: `${selectedMonth}-01`,
+          toDate: `${selectedMonth}-${String(lastDay).padStart(2, '0')}`,
+        });
+        period.forEach((value, key) => url.searchParams.set(key, value));
+        reportRequest = authFetch(`${API_BASE_URL}/transactions/summary?${period}`)
+          .then(async (response) => response.ok ? (await response.json()).summary ?? null : null)
+          .catch(() => null);
       }
 
-      const res = await fetch(url.toString(), {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-
+      const [res, report] = await Promise.all([authFetch(url.toString()), reportRequest]);
       if (res.ok) {
         const json = await res.json();
-        const txList = json?.transactions || json?.data?.transactions || [];
-        const sum = json?.summary || json?.data?.summary;
-
-        setTransactions(txList);
-        if (sum) {
-          setSummary({
-            totalIncome: sum.totalIncome || 0,
-            totalExpense: sum.totalExpense || 0,
-            netCashFlow: (sum.totalIncome || 0) - (sum.totalExpense || 0),
-            transactionCount: sum.transactionCount || txList.length,
-          });
-        } else {
-          // Tính toán thủ công nếu backend không trả summary
-          let inc = 0;
-          let exp = 0;
-          txList.forEach((t: TransactionItem) => {
-            if (t.transactionType === 'INCOME') inc += t.amount;
-            else if (t.transactionType === 'EXPENSE') exp += t.amount;
-          });
-          setSummary({
-            totalIncome: inc,
-            totalExpense: exp,
-            netCashFlow: inc - exp,
-            transactionCount: txList.length,
-          });
+        if (request === transactionRequest.current) {
+          setTransactions(json?.transactions || json?.data?.transactions || []);
         }
       }
+      if (request === transactionRequest.current) {
+        setMonthlyReport(report ? { month: selectedMonth, summary: report } : null);
+      }
     } catch {
-      // Fallback
+      if (request === transactionRequest.current) setMonthlyReport(null);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === transactionRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
@@ -653,7 +623,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
   }, [transactions, activeTab, searchQuery, selectedAccount]);
 
   // Tính lại tổng dòng tiền dựa trên danh sách giao dịch đã lọc theo ví
-  const displayedSummary = useMemo(() => {
+  const filteredSummary = useMemo(() => {
     let inc = 0;
     let exp = 0;
     filteredTransactions.forEach((t) => {
@@ -667,6 +637,13 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
       transactionCount: filteredTransactions.length,
     };
   }, [filteredTransactions]);
+
+  const usesMonthlyReport = !isChildAccount && selectedMonth !== 'ALL' &&
+    activeTab === 'ALL' && selectedAccount === 'ALL' && !searchQuery.trim();
+  const displayedSummary = usesMonthlyReport
+    ? (monthlyReport?.month === selectedMonth ? monthlyReport.summary : null)
+    : filteredSummary;
+  const netCashFlow = displayedSummary?.netCashFlow;
 
   // Gom nhóm giao dịch theo Ngày (DD/MM/YYYY)
   const groupedTransactions = useMemo(() => {
@@ -784,7 +761,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                 <FinanceIcon name="income" size={16} color={isDark ? '#34D399' : '#137333'} />
               </View>
               <Text style={[styles.summaryCardBadgeText, isDark && { color: '#34D399' }]}>
-                Dòng tiền vào
+                {usesMonthlyReport ? 'Theo báo cáo' : 'Dòng tiền vào'}
               </Text>
             </View>
             <Text style={[styles.summaryCardLabel, isDark && { color: themeColors.textSecondary }]}>
@@ -797,7 +774,9 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               ]}
               numberOfLines={1}
             >
-              +{formatVND(displayedSummary.totalIncome)} <Text style={styles.unitSmall}>đ</Text>
+              {displayedSummary ? (
+                <>+{formatVND(displayedSummary.totalIncome)} <Text style={styles.unitSmall}>đ</Text></>
+              ) : '—'}
             </Text>
           </View>
 
@@ -822,7 +801,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                 <FinanceIcon name="expense" size={16} color={isDark ? '#F87171' : '#C5221F'} />
               </View>
               <Text style={[styles.summaryCardBadgeText, { color: isDark ? '#F87171' : '#C5221F' }]}>
-                Dòng tiền ra
+                {usesMonthlyReport ? 'Theo báo cáo' : 'Dòng tiền ra'}
               </Text>
             </View>
             <Text style={[styles.summaryCardLabel, isDark && { color: themeColors.textSecondary }]}>
@@ -835,7 +814,9 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
               ]}
               numberOfLines={1}
             >
-              -{formatVND(displayedSummary.totalExpense)} <Text style={styles.unitSmall}>đ</Text>
+              {displayedSummary ? (
+                <>-{formatVND(displayedSummary.totalExpense)} <Text style={styles.unitSmall}>đ</Text></>
+              ) : '—'}
             </Text>
           </View>
         </View>
@@ -856,7 +837,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
           <Text
             style={[
               styles.netCashflowValue,
-              displayedSummary.netCashFlow >= 0
+              (netCashFlow ?? 0) >= 0
                 ? isDark
                   ? { color: '#34D399' }
                   : styles.netPositive
@@ -865,8 +846,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                 : styles.netNegative,
             ]}
           >
-            {displayedSummary.netCashFlow >= 0 ? '+' : ''}
-            {formatVND(displayedSummary.netCashFlow)} đ
+            {netCashFlow == null ? '—' : `${netCashFlow >= 0 ? '+' : ''}${formatVND(netCashFlow)} đ`}
           </Text>
         </View>
 
@@ -946,7 +926,7 @@ export function TransactionsScreen({ onBack, onAddTransaction }: Props) {
                 searchQuery: searchQuery.trim(),
                 activeTab,
                 selectedMonth,
-                summary: displayedSummary,
+                summary: filteredSummary,
               });
             }}
             style={[

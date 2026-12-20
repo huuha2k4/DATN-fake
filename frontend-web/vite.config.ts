@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/ws/realtime': { target: backendTarget, ws: true, changeOrigin: true },
         ...(env.VITE_FINAI_VOICE_ENABLED === 'true' ? { '/ws/voice': { target: backendTarget, ws: true } } : {}),
+        '/uploads/avatars/': { target: backendTarget, changeOrigin: true },
         '/api': {
           target: backendTarget,
           changeOrigin: true,
