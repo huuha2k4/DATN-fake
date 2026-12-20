@@ -1299,14 +1299,16 @@ public class TransactionService {
     }
     
     /**
-     * Totals of the listed transactions: every filter of the list applies. Without any date the
-     * period is the current month (as before); a single bound is kept open as in the list.
+     * Totals of the listed transactions: every filter of the list applies. A request with no date
+     * bounds defaults to the current month unless it explicitly asks for an all-time summary.
+     * A single bound is kept open as in the list.
      * The period used is returned with the totals.
      */
     private TransactionListResponse.SummaryDto calculateSummary(UUID userId, TransactionFilter filter) {
-        boolean noDates = filter.getFromDate() == null && filter.getToDate() == null;
-        LocalDate fromDate = noDates ? LocalDate.now().withDayOfMonth(1) : filter.getFromDate();
-        LocalDate toDate = noDates ? LocalDate.now() : filter.getToDate();
+        boolean defaultMonth = filter.getFromDate() == null && filter.getToDate() == null && !filter.isAllTimeSummary();
+        LocalDate today = LocalDate.now();
+        LocalDate fromDate = defaultMonth ? today.withDayOfMonth(1) : filter.getFromDate();
+        LocalDate toDate = defaultMonth ? today : filter.getToDate();
         
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;

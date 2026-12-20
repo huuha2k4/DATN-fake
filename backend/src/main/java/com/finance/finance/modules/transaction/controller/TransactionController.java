@@ -62,6 +62,7 @@ public class TransactionController {
             @RequestParam(required = false, defaultValue = "20") Integer pageSize,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(defaultValue = "false") boolean allTimeSummary,
             @RequestParam(required = false) UUID accountId,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) String transactionType,
@@ -82,6 +83,7 @@ public class TransactionController {
                 .pageSize(pageSize)
                 .fromDate(fromDate)
                 .toDate(toDate)
+                .allTimeSummary(allTimeSummary)
                 .accountId(accountId)
                 .categoryId(categoryId)
                 .transactionType(transactionType != null ? 

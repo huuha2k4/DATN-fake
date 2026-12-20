@@ -271,6 +271,7 @@ export function CashFlowManagementScreen({ onNotify, onAddTransaction }: Props) 
           accountId: selectedAccount === 'ALL' ? undefined : selectedAccount,
           fromDate,
           toDate,
+          allTimeSummary: selectedMonth === 'ALL' ? true : undefined,
           sortBy: 'transactionDate',
           sortOrder: 'desc',
         }),

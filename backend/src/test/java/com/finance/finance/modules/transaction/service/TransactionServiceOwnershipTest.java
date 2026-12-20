@@ -21,6 +21,7 @@ import com.finance.finance.modules.notification.service.NotificationService;
 import com.finance.finance.modules.notification.engine.BudgetAlerts;
 import com.finance.finance.modules.ocr.repository.ReceiptRepository;
 import com.finance.finance.modules.transaction.dto.request.CreateTransactionRequest;
+import com.finance.finance.modules.transaction.dto.request.TransactionFilter;
 import com.finance.finance.modules.schedule.repository.ScheduleOccurrenceRepository;
 import com.finance.finance.modules.transaction.dto.request.UpdateTransactionRequest;
 import com.finance.finance.modules.transaction.entity.Transaction;
@@ -30,6 +31,7 @@ import com.finance.finance.common.upload.FileUploadValidator;
 import com.finance.finance.common.upload.ImageCompressionHelper;
 import com.finance.finance.modules.goal.entity.Goal;
 import com.finance.finance.modules.goal.entity.GoalContribution;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -49,8 +51,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -284,6 +289,41 @@ class TransactionServiceOwnershipTest {
         when(goalRepository.save(any(Goal.class))).thenThrow(new IllegalStateException("DB sync error"));
 
         assertThrows(IllegalStateException.class, () -> service.deleteTransaction(userId, transactionId, 0L));
+    }
+
+    @Test
+    void allTimeSummaryUsesTheWholeFilteredLedgerInsteadOfTheCurrentMonthOrPage() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        var filter = TransactionFilter.builder().pageSize(1).accountId(accountId).allTimeSummary(true).build();
+
+        when(transactionRepository.findWithFilters(
+                eq(userId), isNull(), isNull(), eq(accountId), isNull(), isNull(),
+                isNull(), isNull(), isNull(), isNull(), isNull(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+        when(transactionRepository.getFilteredSummary(userId, null, null, accountId, null, null, null, null, null, null, null))
+                .thenReturn(new Object[]{new BigDecimal("32000000"), new BigDecimal("23000000"), 95L});
+
+        var summary = service.listTransactions(userId, filter).getSummary();
+
+        assertEquals(new BigDecimal("32000000"), summary.getTotalIncome());
+        assertEquals(new BigDecimal("23000000"), summary.getTotalExpense());
+        assertEquals(new BigDecimal("9000000"), summary.getNetCashFlow());
+        assertEquals(95, summary.getTransactionCount());
+        assertNull(summary.getFromDate());
+        assertNull(summary.getToDate());
+    }
+
+    @Test
+    void transactionsWithoutDatesKeepTheCurrentMonthSummaryByDefault() {
+        UUID userId = UUID.randomUUID();
+        when(transactionRepository.findByUserId(eq(userId), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        var summary = service.listTransactions(userId, TransactionFilter.builder().build()).getSummary();
+
+        assertEquals(LocalDate.now(), summary.getToDate());
+        assertEquals(summary.getToDate().withDayOfMonth(1), summary.getFromDate());
     }
 
     @Test

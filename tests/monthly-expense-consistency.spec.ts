@@ -4,6 +4,7 @@ const origin = process.env.FINORA_TEST_WEB_URL || 'http://127.0.0.1:5737';
 
 test('monthly cash-flow cards use the dashboard report and filtered cards use the ledger', async ({ page }) => {
   const reportPeriods: { fromDate: string | null; toDate: string | null }[] = [];
+  const ledgerQueries: URLSearchParams[] = [];
   let summaryUnavailable = false;
 
   await page.addInitScript(() => {
@@ -30,11 +31,15 @@ test('monthly cash-flow cards use the dashboard report and filtered cards use th
         }
         break;
       case '/api/v1/transactions': {
-        const totalIncome = url.searchParams.get('transactionType') === 'EXPENSE' ? 0 : 1_000_000;
+        ledgerQueries.push(url.searchParams);
+        const allTime = url.searchParams.get('allTimeSummary') === 'true';
+        const isExpense = url.searchParams.get('transactionType') === 'EXPENSE';
+        const totalIncome = isExpense ? 0 : allTime ? 32_000_000 : 1_000_000;
+        const totalExpense = allTime ? 23_000_000 : 600_000;
         await route.fulfill({ json: {
           transactions: [],
-          summary: { totalIncome, totalExpense: 600_000, netCashFlow: totalIncome - 600_000, transactionCount: 1 },
-          pagination: { totalPages: 1, totalItems: 0 },
+          summary: { totalIncome, totalExpense, netCashFlow: totalIncome - totalExpense, transactionCount: allTime ? 95 : 1 },
+          pagination: { totalPages: allTime ? 10 : 1, totalItems: allTime ? 95 : 0 },
         } });
         break;
       }
@@ -56,6 +61,19 @@ test('monthly cash-flow cards use the dashboard report and filtered cards use th
   await expect(expenseCard).toContainText('600.000');
   await page.getByRole('button', { name: 'Tất cả', exact: true }).click();
   await expect(expenseCard).toContainText('200.000');
+
+  await page.getByRole('button', { name: /^Thời gian:/ }).click();
+  await page.getByRole('button', { name: 'Tất cả thời gian', exact: true }).click();
+  await expect(page.locator('.cashflow-metric-card.is-income')).toContainText('32.000.000');
+  await expect(expenseCard).toContainText('23.000.000');
+  await expect(page.locator('.cashflow-metric-card.is-income')).toContainText('95 giao dịch');
+  expect(ledgerQueries.at(-1)?.has('fromDate')).toBe(false);
+  expect(ledgerQueries.at(-1)?.has('toDate')).toBe(false);
+
+  await page.getByRole('button', { name: 'Khoản chi', exact: true }).click();
+  await expect(page.locator('.cashflow-metric-card.is-income h3')).toContainText('+0');
+  expect(ledgerQueries.at(-1)?.get('transactionType')).toBe('EXPENSE');
+  expect(ledgerQueries.at(-1)?.get('allTimeSummary')).toBe('true');
 
   summaryUnavailable = true;
   const failedReport = page.waitForResponse((response) => response.url().includes('/transactions/summary?') && response.status() === 503);

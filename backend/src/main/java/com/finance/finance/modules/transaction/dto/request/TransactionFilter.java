@@ -28,6 +28,7 @@ public class TransactionFilter {
     // Date range
     private LocalDate fromDate;
     private LocalDate toDate;
+    private boolean allTimeSummary;
     
     // Filters
     private UUID accountId;

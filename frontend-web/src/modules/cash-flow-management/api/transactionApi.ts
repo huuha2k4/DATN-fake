@@ -72,6 +72,7 @@ export interface TransactionFilterParams {
   pageSize?: number;
   fromDate?: string;
   toDate?: string;
+  allTimeSummary?: boolean;
   accountId?: string;
   categoryId?: string;
   transactionType?: TransactionType;
