@@ -2,11 +2,13 @@ package com.finance.finance.modules.budget.service;
 
 import com.finance.finance.common.enums.BudgetPeriodType;
 import com.finance.finance.common.enums.BudgetStatus;
+import com.finance.finance.common.enums.CategoryKind;
 import com.finance.finance.modules.budget.entity.Budget;
 import com.finance.finance.modules.budget.entity.BudgetItem;
 import com.finance.finance.modules.budget.repository.BudgetItemRepository;
 import com.finance.finance.modules.budget.repository.BudgetRepository;
 import com.finance.finance.modules.budget.dto.request.CreateBudgetRequest;
+import com.finance.finance.modules.budget.dto.request.BudgetItemRequest;
 import com.finance.finance.modules.budget.exception.DuplicateCategoryInBudgetException;
 import com.finance.finance.modules.budget.exception.OverlappingBudgetException;
 import com.finance.finance.modules.category.entity.Category;
@@ -25,10 +27,60 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BudgetServiceTest {
+    @Test
+    void templateKeepsAnExistingLimitAndAddsTheOtherCategoriesToTheSameMonth() {
+        var budgets = mock(BudgetRepository.class);
+        var items = mock(BudgetItemRepository.class);
+        var categories = mock(CategoryRepository.class);
+        var service = new BudgetService(budgets, items, mock(BudgetAlerts.class),
+                categories, mock(TransactionRepository.class));
+        UUID user = UUID.randomUUID(), food = UUID.randomUUID(), utilities = UUID.randomUUID();
+        var month = YearMonth.of(2031, 1);
+        var budget = Budget.builder().id(UUID.randomUUID()).userId(user).startDate(month.atDay(1))
+                .endDate(month.atEndOfMonth()).totalAmount(new BigDecimal("2000000")).build();
+        var oldItem = BudgetItem.builder().categoryId(food).amount(new BigDecimal("2000000")).build();
+        budget.addItem(oldItem);
+        when(budgets.findBudgetForMonth(user, 2031, 1)).thenReturn(List.of(budget));
+        when(budgets.findByIdAndUserId(budget.getId(), user)).thenReturn(Optional.of(budget));
+        when(items.existsByBudgetIdAndCategoryId(budget.getId(), food, null)).thenReturn(true);
+        var expense = Category.builder().kind(CategoryKind.EXPENSE).build();
+        when(categories.findByIdAndUserIdOrSystem(food, user)).thenReturn(Optional.of(expense));
+        when(categories.findByIdAndUserIdOrSystem(utilities, user)).thenReturn(Optional.of(expense));
+        when(items.save(any(BudgetItem.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var result = service.addMissingTemplateItems(user, 2031, 1, List.of(
+                BudgetItemRequest.builder().categoryId(food).amount(new BigDecimal("2400000")).build(),
+                BudgetItemRequest.builder().categoryId(utilities).amount(new BigDecimal("1200000")).build()));
+
+        assertThat(result).isEqualTo(new BudgetService.TemplateApplication(1, 1));
+        assertThat(oldItem.getAmount()).isEqualByComparingTo("2000000");
+        assertThat(budget.getItems()).extracting(BudgetItem::getCategoryId).containsExactly(food, utilities);
+        assertThat(budget.getTotalAmount()).isEqualByComparingTo("3200000");
+    }
+
+    @Test
+    void templateRejectsADuplicateCategoryBeforeCreatingOrAddingAnyItem() {
+        var budgets = mock(BudgetRepository.class);
+        var items = mock(BudgetItemRepository.class);
+        var categories = mock(CategoryRepository.class);
+        var service = new BudgetService(budgets, items, mock(BudgetAlerts.class),
+                categories, mock(TransactionRepository.class));
+        UUID user = UUID.randomUUID(), food = UUID.randomUUID();
+        when(categories.findByIdAndUserIdOrSystem(food, user))
+                .thenReturn(Optional.of(Category.builder().kind(CategoryKind.EXPENSE).build()));
+        var item = BudgetItemRequest.builder().categoryId(food).amount(BigDecimal.TEN).build();
+
+        assertThatThrownBy(() -> service.addMissingTemplateItems(user, 2031, 1, List.of(item, item)))
+                .isInstanceOf(DuplicateCategoryInBudgetException.class);
+        verifyNoInteractions(items);
+        org.mockito.Mockito.verify(budgets, org.mockito.Mockito.never()).save(any(Budget.class));
+    }
+
     @Test
     void monthlyAllocationPreviewDistinguishesAddingReplacingAndIncreasing() {
         var budgets = mock(BudgetRepository.class);

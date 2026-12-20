@@ -111,6 +111,7 @@ export interface BudgetSummaryOverview {
 
 export interface CreateBudgetItemRequest {
   categoryId: string;
+  name?: string;
   amount: number;
   alertThresholdPercentage?: number;
 }
@@ -136,6 +137,16 @@ export interface UpdateBudgetPayload {
 }
 
 export const budgetApi = {
+  applyTemplate: async (year: number, month: number, items: CreateBudgetItemRequest[]) => {
+    const res = await api.post<{ data: { added: number; skipped: number } }>(
+      '/budgets/category-items',
+      { items },
+      { params: { year, month } },
+    );
+    invalidateQueryCache('budgets:');
+    return res.data.data;
+  },
+
   // Lấy danh sách ngân sách
   getBudgets: async (params?: {
     status?: BudgetStatus;

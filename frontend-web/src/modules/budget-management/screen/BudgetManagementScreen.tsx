@@ -3,7 +3,7 @@ import { useQueryRevalidation } from '../../core/utils/useQueryRevalidation';
 import { FinanceIcon, resolveCategoryIconName, type IconName } from '../../core/components/FinanceIcon';
 import { ConfirmDeleteModal } from '../../core/components/ConfirmDeleteModal';
 import { subscribeFinAiActionCompleted } from '../../core/utils/finaiSyncEvents';
-import { budgetApi, type BudgetResponse, type BudgetItemResponse } from '../api/budgetApi';
+import { budgetApi, type BudgetResponse, type BudgetItemResponse, type CreateBudgetItemRequest } from '../api/budgetApi';
 import { transactionApi, type CategoryItem, type TransactionItem } from '../../cash-flow-management/api/transactionApi';
 import './BudgetManagementScreen.css';
 
@@ -321,62 +321,67 @@ export function BudgetManagementScreen({ onNotify }: Props) {
   const templateAllocations = useMemo(() => {
     if (selectedTemplateKey === '50_30_20') {
       return [
-        { name: 'Ăn uống', percent: 25, amount: Math.round(incomeNumber * 0.25), icon: 'utensils' as IconName, color: '#EF4444', group: '50% Nhu cầu thiết yếu' },
-        { name: 'Sinh hoạt & Hóa đơn', percent: 15, amount: Math.round(incomeNumber * 0.15), icon: 'home' as IconName, color: '#10B981', group: '50% Nhu cầu thiết yếu' },
-        { name: 'Di chuyển & Xăng xe', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'car' as IconName, color: '#0EA5E9', group: '50% Nhu cầu thiết yếu' },
-        { name: 'Mua sắm cá nhân', percent: 15, amount: Math.round(incomeNumber * 0.15), icon: 'shopping-bag' as IconName, color: '#8B5CF6', group: '30% Mong muốn cá nhân' },
-        { name: 'Giải trí & Du lịch', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'film' as IconName, color: '#F59E0B', group: '30% Mong muốn cá nhân' },
-        { name: 'Sức khỏe & Khác', percent: 5, amount: Math.round(incomeNumber * 0.05), icon: 'heart' as IconName, color: '#EC4899', group: '30% Mong muốn cá nhân' },
+        { name: 'Ăn uống', categoryCode: 'FOOD_DRINK', percent: 25, amount: Math.round(incomeNumber * 0.25), icon: 'utensils' as IconName, color: '#EF4444', group: '50% Nhu cầu thiết yếu' },
+        { name: 'Sinh hoạt & Hóa đơn', categoryCode: 'UTILITIES', percent: 15, amount: Math.round(incomeNumber * 0.15), icon: 'home' as IconName, color: '#10B981', group: '50% Nhu cầu thiết yếu' },
+        { name: 'Di chuyển & Xăng xe', categoryCode: 'TRANSPORTATION', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'car' as IconName, color: '#0EA5E9', group: '50% Nhu cầu thiết yếu' },
+        { name: 'Mua sắm cá nhân', categoryCode: 'SHOPPING', percent: 15, amount: Math.round(incomeNumber * 0.15), icon: 'shopping-bag' as IconName, color: '#8B5CF6', group: '30% Mong muốn cá nhân' },
+        { name: 'Giải trí & Du lịch', categoryCode: 'ENTERTAINMENT', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'film' as IconName, color: '#F59E0B', group: '30% Mong muốn cá nhân' },
+        { name: 'Sức khỏe & Khác', categoryCode: 'HEALTHCARE', percent: 5, amount: Math.round(incomeNumber * 0.05), icon: 'heart' as IconName, color: '#EC4899', group: '30% Mong muốn cá nhân' },
       ];
     }
     return [
-      { name: 'Chi tiêu thiết yếu (Ăn uống, nhà cửa, xăng xe)', percent: 55, amount: Math.round(incomeNumber * 0.55), icon: 'home' as IconName, color: '#EF4444', group: 'Hũ 1: Thiết yếu (NEC - 55%)' },
-      { name: 'Tiết kiệm dài hạn (Mua xe, mua nhà, dự phòng)', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'coin-stack' as IconName, color: '#10B981', group: 'Hũ 2: Tiết kiệm dài hạn (LTSS - 10%)' },
-      { name: 'Tự do tài chính (Đầu tư, kinh doanh sinh lời)', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'chart' as IconName, color: '#007F53', group: 'Hũ 3: Tự do tài chính (FFA - 10%)' },
-      { name: 'Giáo dục & Học tập (Sách vở, khóa học, kỹ năng)', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'book' as IconName, color: '#0EA5E9', group: 'Hũ 4: Giáo dục (EDUC - 10%)' },
-      { name: 'Hưởng thụ cá nhân (Mua sắm, ăn ngon, du lịch)', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'shopping-bag' as IconName, color: '#8B5CF6', group: 'Hũ 5: Hưởng thụ (PLAY - 10%)' },
-      { name: 'Cho đi & Từ thiện (Quà tặng, giúp đỡ gia đình)', percent: 5, amount: Math.round(incomeNumber * 0.05), icon: 'gift' as IconName, color: '#F59E0B', group: 'Hũ 6: Cho đi (GIVE - 5%)' },
+      { name: 'Chi tiêu thiết yếu (Ăn uống, nhà cửa, xăng xe)', categoryCode: 'FOOD_DRINK', percent: 55, amount: Math.round(incomeNumber * 0.55), icon: 'home' as IconName, color: '#EF4444', group: 'Hũ 1: Thiết yếu (NEC - 55%)' },
+      { name: 'Tiết kiệm dài hạn (Mua xe, mua nhà, dự phòng)', categoryCode: 'SAVINGS_INVESTMENT', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'coin-stack' as IconName, color: '#10B981', group: 'Hũ 2: Tiết kiệm dài hạn (LTSS - 10%)' },
+      { name: 'Tự do tài chính (Đầu tư, kinh doanh sinh lời)', categoryCode: 'SAVINGS_INVESTMENT', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'chart' as IconName, color: '#007F53', group: 'Hũ 3: Tự do tài chính (FFA - 10%)' },
+      { name: 'Giáo dục & Học tập (Sách vở, khóa học, kỹ năng)', categoryCode: 'EDUCATION', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'book' as IconName, color: '#0EA5E9', group: 'Hũ 4: Giáo dục (EDUC - 10%)' },
+      { name: 'Hưởng thụ cá nhân (Mua sắm, ăn ngon, du lịch)', categoryCode: 'SHOPPING', percent: 10, amount: Math.round(incomeNumber * 0.10), icon: 'shopping-bag' as IconName, color: '#8B5CF6', group: 'Hũ 5: Hưởng thụ (PLAY - 10%)' },
+      { name: 'Cho đi & Từ thiện (Quà tặng, giúp đỡ gia đình)', categoryCode: 'FAMILY', percent: 5, amount: Math.round(incomeNumber * 0.05), icon: 'gift' as IconName, color: '#F59E0B', group: 'Hũ 6: Cho đi (GIVE - 5%)' },
     ];
   }, [incomeNumber, selectedTemplateKey]);
 
+  const templateCategories = useMemo(() => {
+    const byCode = new Map<string, CategoryItem>();
+    for (const category of categories) {
+      if (category.code && !byCode.has(category.code)) byCode.set(category.code, category);
+    }
+    return byCode;
+  }, [categories]);
+
   // Áp dụng mẫu phân bổ vào ngân sách tháng
   const handleApplyTemplate = async () => {
-    if (incomeNumber <= 0) {
+    if (isApplyingTemplate) return;
+    if (!Number.isSafeInteger(incomeNumber) || incomeNumber <= 0) {
       onNotify('Vui lòng nhập số tiền thu nhập dự kiến');
       return;
     }
+    const items = new Map<string, CreateBudgetItemRequest>();
+    for (const alloc of templateAllocations) {
+      const category = templateCategories.get(alloc.categoryCode);
+      if (!category) {
+        onNotify(`Chưa có danh mục phù hợp cho “${alloc.name}”. Mẫu chưa được lưu.`);
+        return;
+      }
+      const existing = items.get(category.id);
+      if (existing) existing.amount += alloc.amount;
+      else items.set(category.id, { categoryId: category.id, name: category.name, amount: alloc.amount });
+    }
+    const positiveItems = [...items.values()].filter(item => item.amount > 0);
+    if (!positiveItems.length) {
+      onNotify('Thu nhập dự kiến quá nhỏ để phân bổ hạn mức.');
+      return;
+    }
+
     try {
       setIsApplyingTemplate(true);
-      const [yStr, mStr] = selectedMonth.split('-');
-      const year = parseInt(yStr, 10);
-      const month = parseInt(mStr, 10);
-
-      for (let i = 0; i < templateAllocations.length; i++) {
-        const alloc = templateAllocations[i];
-        const matched =
-          categories.find(
-            (c) =>
-              c.name.toLowerCase().includes(alloc.name.toLowerCase()) ||
-              alloc.name.toLowerCase().includes(c.name.toLowerCase())
-          ) || categories[i % categories.length];
-
-        if (matched) {
-          await budgetApi.addCategoryBudgetForMonth({
-            year,
-            month,
-            categoryId: matched.id,
-            name: alloc.name,
-            amount: alloc.amount,
-            alertThresholdPercentage: 80,
-          });
-        }
-      }
-
-      onNotify(`Đã áp dụng mẫu ngân sách thành công cho tháng ${month}/${year}!`);
+      const [year, month] = selectedMonth.split('-').map(Number);
+      const { added, skipped } = await budgetApi.applyTemplate(year, month, positiveItems);
+      const preserved = skipped ? ` Giữ nguyên ${skipped} hạn mức đã có.` : '';
+      onNotify(added ? `Đã thêm ${added} hạn mức cho tháng ${month}/${year}.${preserved}` : 'Tháng này đã có đủ hạn mức trong mẫu.');
       setIsTemplateModalOpen(false);
-      loadBudgetForSelectedMonth();
+      await loadBudgetForSelectedMonth();
     } catch (err: any) {
       onNotify(err.response?.data?.message || 'Không thể áp dụng mẫu ngân sách.');
+      await loadBudgetForSelectedMonth();
     } finally {
       setIsApplyingTemplate(false);
     }
@@ -1208,7 +1213,9 @@ export function BudgetManagementScreen({ onNotify }: Props) {
                               {alloc.percent}%
                             </span>
                           </div>
-                          <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">{alloc.group}</p>
+                          <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                            {alloc.group} · {templateCategories.get(alloc.categoryCode)?.name ?? 'Chưa có danh mục phù hợp'}
+                          </p>
                         </div>
                       </div>
                       <span className="text-xs font-bold text-[#007F53] dark:text-emerald-400 shrink-0">

@@ -3,6 +3,7 @@ package com.finance.finance.modules.budget.service;
 import com.finance.finance.common.enums.AlertLevel;
 import com.finance.finance.common.enums.BudgetPeriodType;
 import com.finance.finance.common.enums.BudgetStatus;
+import com.finance.finance.common.enums.CategoryKind;
 import com.finance.finance.modules.audit.model.AuditEventType;
 import com.finance.finance.modules.audit.service.AuditEventRequest;
 import com.finance.finance.modules.audit.service.SystemAuditService;
@@ -327,35 +328,55 @@ public class BudgetService {
             BudgetItemRequest request) {
         log.info("Adding category budget for month {}/{} user: {}", month, year, userId);
 
-        LocalDate startDate = LocalDate.of(year, month, 1);
-        LocalDate endDate = startDate.plusMonths(1).minusDays(1);
-
         budgetRepository.lockBudgetWrites(userId);
-        var existingBudget = monthlyBudget(userId, YearMonth.of(year, month));
-        Budget targetBudget;
+        var period = YearMonth.of(year, month);
+        var budget = monthlyBudget(userId, period).orElseGet(() -> createMonthlyBudgetShell(userId, period));
+        return addBudgetItem(userId, budget.getId(), request);
+    }
 
-        if (existingBudget.isPresent()) {
-            targetBudget = existingBudget.get();
-        } else {
-            // Tự động tạo ngân sách khung cho tháng
-            String budgetName = monthlyBudgetName(YearMonth.of(year, month));
-            targetBudget = Budget.builder()
-                    .userId(userId)
-                    .name(budgetName)
-                    .periodType(BudgetPeriodType.MONTHLY)
-                    .startDate(startDate)
-                    .endDate(endDate)
-                    .totalAmount(BigDecimal.ZERO)
-                    .currencyCode("VND")
-                    .rolloverEnabled(false)
-                    .alertThresholdPercentage(80)
-                    .spentAmount(BigDecimal.ZERO)
-                    .status(BudgetStatus.ON_TRACK)
-                    .build();
-            targetBudget = budgetRepository.save(targetBudget);
+    public record TemplateApplication(int added, int skipped) {}
+
+    @Transactional
+    public TemplateApplication addMissingTemplateItems(UUID userId, int year, int month,
+                                                        List<BudgetItemRequest> requests) {
+        var period = YearMonth.of(year, month);
+        budgetRepository.lockBudgetWrites(userId);
+
+        var categoryIds = new HashSet<UUID>();
+        for (var item : requests) {
+            if (!categoryIds.add(item.getCategoryId())) {
+                throw new DuplicateCategoryInBudgetException("Mẫu ngân sách chứa danh mục trùng lặp");
+            }
+            categoryRepository.findByIdAndUserIdOrSystem(item.getCategoryId(), userId)
+                    .filter(category -> category.getKind() == CategoryKind.EXPENSE)
+                    .orElseThrow(() -> new IllegalArgumentException("Danh mục chi tiêu không tồn tại"));
         }
 
-        return addBudgetItem(userId, targetBudget.getId(), request);
+        var budget = monthlyBudget(userId, period).orElseGet(() -> createMonthlyBudgetShell(userId, period));
+        int added = 0;
+        for (var item : requests) {
+            if (!budgetItemRepository.existsByBudgetIdAndCategoryId(budget.getId(), item.getCategoryId(), null)) {
+                addBudgetItem(userId, budget.getId(), item);
+                added++;
+            }
+        }
+        return new TemplateApplication(added, requests.size() - added);
+    }
+
+    private Budget createMonthlyBudgetShell(UUID userId, YearMonth month) {
+        return budgetRepository.save(Budget.builder()
+                .userId(userId)
+                .name(monthlyBudgetName(month))
+                .periodType(BudgetPeriodType.MONTHLY)
+                .startDate(month.atDay(1))
+                .endDate(month.atEndOfMonth())
+                .totalAmount(BigDecimal.ZERO)
+                .currencyCode("VND")
+                .rolloverEnabled(false)
+                .alertThresholdPercentage(80)
+                .spentAmount(BigDecimal.ZERO)
+                .status(BudgetStatus.ON_TRACK)
+                .build());
     }
 
     /**

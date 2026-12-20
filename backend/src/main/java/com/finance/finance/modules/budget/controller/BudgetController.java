@@ -77,6 +77,16 @@ public class BudgetController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @PostMapping("/category-items")
+    public ResponseEntity<Map<String, Object>> applyBudgetTemplate(
+            @AuthenticationPrincipal User user,
+            @RequestParam Integer year,
+            @RequestParam Integer month,
+            @Valid @RequestBody ApplyBudgetTemplateRequest request) {
+        var result = budgetService.addMissingTemplateItems(user.getId(), year, month, request.items());
+        return ResponseEntity.ok(Map.of("success", true, "data", result));
+    }
+
     /**
      * Lấy danh sách ngân sách
      * GET /api/v1/budgets

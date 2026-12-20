@@ -291,3 +291,59 @@ test('monthly budget setup skips configured categories and preserves the entered
   await expect.poll(() => posts.map(({ categoryId, amount }) => [categoryId, amount])).toEqual([['new-one', 501], ['new-two', 500]]);
   expect(listType).toBe('MONTHLY');
 });
+
+test('budget templates send one batch with real, unique category IDs', async ({ page }) => {
+  const categories = [
+    ['FAMILY', 'Gia đình & Con cái'],
+    ['FOOD_DRINK', 'Ăn uống'],
+    ['OTHER_EXPENSE', 'Chi phí khác'],
+    ['SHOPPING', 'Mua sắm'],
+    ['TRANSPORTATION', 'Đi lại'],
+    ['UTILITIES', 'Hóa đơn, tiện ích'],
+    ['ENTERTAINMENT', 'Giải trí'],
+    ['HEALTHCARE', 'Y tế, sức khỏe'],
+    ['EDUCATION', 'Giáo dục'],
+    ['SAVINGS_INVESTMENT', 'Tiết kiệm, đầu tư'],
+  ].map(([code, name]) => ({ id: code, code, name, kind: 'EXPENSE' }));
+  const batches: Array<Array<{ categoryId: string; amount: number }>> = [];
+  let legacyPosts = 0;
+  await page.route('**/api/v1/budgets?*', route => route.fulfill({ json: {
+    data: { budgets: [{ id: 'monthly' }] },
+  } }));
+  await page.route('**/api/v1/budgets/monthly', route => route.fulfill({ json: { data: {
+    id: 'monthly', totalAmount: 2_000_000, spentAmount: 820_000, remaining: 1_180_000, percentageUsed: 41,
+    items: [{ id: 'existing-food', category: { id: 'FOOD_DRINK', name: 'Ăn uống' }, amount: 2_000_000 }],
+  } } }));
+  await page.route(/\/api\/v1\/categories(?:\?|$)/, route => route.fulfill({ json: { data: { categories } } }));
+  await page.route('**/api/v1/budgets/category-item?*', route => {
+    legacyPosts++;
+    return route.fulfill({ status: 409, json: { message: 'Danh mục đã tồn tại trong ngân sách' } });
+  });
+  await page.route('**/api/v1/budgets/category-items?*', route => {
+    const { items } = route.request().postDataJSON();
+    batches.push(items);
+    return route.fulfill({ json: { data: { added: items.length - 1, skipped: 1 } } });
+  });
+
+  await page.goto(`${origin}/budget`);
+  await page.locator('.walkthrough-content-topbar button').click({ timeout: 2000 }).catch(() => {});
+  const showTemplate = page.getByRole('button', { name: 'Mẫu ngân sách', exact: true });
+  const apply = page.getByRole('button', { name: 'Áp dụng mẫu này' });
+  await showTemplate.click();
+  await apply.click();
+  await expect(page.getByText(/Giữ nguyên 1 hạn mức đã có/)).toBeVisible();
+  expect(batches).toHaveLength(1);
+  expect(batches[0].map(x => x.categoryId)).toEqual([
+    'FOOD_DRINK', 'UTILITIES', 'TRANSPORTATION', 'SHOPPING', 'ENTERTAINMENT', 'HEALTHCARE',
+  ]);
+
+  await showTemplate.click();
+  await page.getByRole('button', { name: /6 Chiếc Hũ/ }).click();
+  await apply.click();
+  await expect.poll(() => batches.length).toBe(2);
+  expect(new Set(batches[1].map(x => x.categoryId)).size).toBe(batches[1].length);
+  expect(batches[1].filter(x => x.categoryId === 'SAVINGS_INVESTMENT')).toMatchObject([
+    { amount: 3_000_000 },
+  ]);
+  expect(legacyPosts).toBe(0);
+});
