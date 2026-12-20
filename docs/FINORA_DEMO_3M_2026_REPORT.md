@@ -223,4 +223,21 @@ Trước khi bổ sung, ví có 7.800.000 ₫ và chưa có giao dịch từ 01�
 | 2026-12-19 | EXPENSE | Hóa đơn, tiện ích | Thanh toán Internet tháng 12 | 250.000 | `094c87eb-45d3-467e-b1e9-7cbd8e7bcd52` |
 | 2026-12-20 | EXPENSE | Ăn uống | Siêu thị mua đồ nấu bữa tối | 105.000 | `2d119d18-a133-45aa-8f43-b6296fb5d057` |
 
-Đã đối soát đủ 95 ID giao dịch của hai lô. Không phát hiện giao dịch trùng, thay đổi ở 76 giao dịch ban đầu, hoặc giao dịch của ví từ 21–31/12. Mọi giao dịch bổ sung có note `DEMO_3M_2026`. Không tạo thêm ngân sách, mục tiêu, nợ hay lịch trong lần bổ sung.
+Đã đối soát đủ 95 ID giao dịch của hai lô. Không phát hiện giao dịch trùng, thay đổi ở 76 giao dịch ban đầu, hoặc giao dịch của ví từ 21–31/12. Mọi giao dịch bổ sung có note `DEMO_3M_2026`. Ngân sách tháng 12 được điền riêng sau khi người dùng xác nhận.
+
+### Ngân sách tháng 12/2026
+
+Người dùng xác nhận điền hạn mức vào ngân sách tháng 12 đang trống sau khi đối chiếu. Giữ ID ngân sách `876a9210-72fa-4dcf-882d-e8fc2b2c81c7`. Kỳ ngân sách từ 01–31/12, giao dịch demo chỉ từ 01–20/12.
+
+| Danh mục | Hạn mức (VND) | Đã dùng (VND) | ID hạn mức |
+|---|---:|---:|---|
+| Nhà ở | 2.500.000 | 2.500.000 | `eba30672-8b4e-43a3-bb62-4a4974c491f5` |
+| Ăn uống | 1.700.000 | 820.000 | `787b71f6-28cf-4fc5-8833-5b1ac71c9dfc` |
+| Hóa đơn, tiện ích | 600.000 | 490.000 | `def13185-e599-4046-a46b-85f0fd1aa4c2` |
+| Đi lại | 600.000 | 300.000 | `73e9504b-fbfb-4ee5-b0fe-9f9c6493086a` |
+| Mua sắm | 500.000 | 210.000 | `480f8d4e-5867-4076-91b4-cc23418f192a` |
+| Giải trí | 300.000 | 0 | `53a8a7f1-4485-418a-a32a-f5b60c961d65` |
+| Y tế, sức khỏe | 200.000 | 140.000 | `8b154fb9-6600-4d6b-b98c-e0a705603b9d` |
+| **Tổng** | **6.400.000** | **4.460.000** | |
+
+Còn lại **1.940.000 ₫**. Ngân sách chỉ cộng các danh mục được phân bổ. Chi Gia đình & Con cái và Giáo dục nằm ngoài mẫu này, nên tổng chi sổ ví vẫn là 4.800.000 ₫ trên 19 giao dịch gồm cả khoản thu. Số dư ví giữ nguyên 11.000.000 ₫.
