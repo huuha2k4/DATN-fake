@@ -230,6 +230,12 @@ export function AddTransactionScreen({ onCancel, onNotify, onOpenInvoiceScanner,
     return index === self.findIndex((c) => getCategoryCanonicalKey(c.kind, c.name) === key)
   })
 
+  const foodCategoryIndex = uniqueCategories.findIndex((cat) => cat.kind === 'EXPENSE'
+    && (cat.code === 'FOOD_DRINK' || getCategoryCanonicalKey(cat.kind, cat.name) === 'EXPENSE_food'))
+  if (foodCategoryIndex > 0) {
+    uniqueCategories.unshift(...uniqueCategories.splice(foodCategoryIndex, 1))
+  }
+
   // Categories available for current mode & role
   const availableCategories = isChildAccount && type === 'INCOME'
     ? KID_INCOME_CATEGORIES
